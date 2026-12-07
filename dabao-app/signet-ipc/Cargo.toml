@@ -1,0 +1,10 @@
+[package]
+name = "signet-ipc"
+version = "0.1.0"
+edition = "2021"
+description = "Bounded Xous IPC contract between signet-comms and signet-vault"
+
+[dependencies]
+num-derive = { version = "0.4.2", default-features = false }
+num-traits = { version = "0.2.14", default-features = false }
+rkyv = { version = "0.8.8", default-features = false, features = ["alloc", "bytecheck"] }

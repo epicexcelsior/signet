@@ -1,0 +1,22 @@
+>> reusing image 'bio-sim'  (use --rebuild after editing rtl/ or sim/)
+[trace] writing waveform/quad_encoder.fst
+[cfg] fclk=700.000 MHz  pclk=fclk/16 (43.750 MHz)
+Addressing configuration for axil_crossbar_addr instance TOP.bio_bdma_wrapper.bio_bdma.axil_demux.axil_crossbar_wr_inst.s_ifaces[0].addr_inst
+ 0 ( 0): 40000000 / 29 -- 40000000-5fffffff
+ 1 ( 0): 60000000 / 29 -- 60000000-7fffffff
+Addressing configuration for axil_crossbar_addr instance TOP.bio_bdma_wrapper.bio_bdma.axil_demux.axil_crossbar_rd_inst.s_ifaces[0].addr_inst
+ 0 ( 0): 40000000 / 29 -- 40000000-5fffffff
+ 1 ( 0): 60000000 / 29 -- 60000000-7fffffff
+[selftest] sfr_cfginfo @0x04 = 0x10000408 (expect 0x10000408) -> PASS
+[load] sw/quad_encoder/quad_encoder.bin -> core 0 (69 words)
+[clock] core 0 <= 10000000 Hz (int)  div_int=70 div_frac=0  (qdiv=0x00460000)  actual=10000000 Hz (+0 ppm)
+[start] sfr_ctrl @0x00 <= 0x111 (en=0x1 restart=0x1 clkdiv=0x1)
+[fifo_write] bank 0 via sfr @0x010 (3 words)
+[inject] scheduled 36 event(s)
+[run] up to 34000 cycles (stop on trap)
+[peek] sfr @0x090 = 0x000000a2
+[fifo_drain] bank 0 level=3, reading 3
+[fifo_drain]   [0] = 0x00000001  (s16=1)
+[fifo_drain]   [1] = 0x00000001  (s16=1)
+[fifo_drain]   [2] = 0xffffffff  (s16=-1)
+[done] sim_time = 58410912 ps  (34000 cycles)

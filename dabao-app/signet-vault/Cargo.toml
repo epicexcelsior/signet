@@ -1,0 +1,33 @@
+[package]
+name = "signet-vault"
+version = "0.1.0"
+edition = "2021"
+description = "Xous MMU-isolated policy, EIP-3009 hashing, OWC quota, and signing vault for Signet"
+
+[dependencies]
+k256 = { version = "0.13", default-features = false, features = ["ecdsa"] }
+log = "0.4.14"
+log-server = { package = "xous-api-log", version = "0.1.71" }
+num-traits = { version = "0.2.14", default-features = false }
+serde_json = "1.0"
+signet-ipc = { path = "../signet-ipc" }
+signet-proto = { path = "../../crates/signet-proto", features = ["std"] }
+ticktimer = { package = "xous-api-ticktimer", version = "0.9.72" }
+xous = "0.9.71"
+xous-ipc = "0.10.12"
+xous-names = { package = "xous-api-names", version = "0.9.73" }
+
+# Reference paths from the Signet checkout.
+bao1x-api = { path = "../../_refs/xous-core/libs/bao1x-api", optional = true }
+bao1x-hal-service = { path = "../../_refs/xous-core/services/bao1x-hal-service", optional = true }
+keystore = { path = "../../_refs/xous-core/services/keystore", features = ["board-dabao"], optional = true }
+utralib = { version = "0.1.27", optional = true, default-features = false }
+
+[target.'cfg(not(target_os = "xous"))'.dependencies]
+rand_core = { version = "0.6.4", features = ["getrandom"] }
+
+[features]
+bao1x = ["utralib/bao1x"]
+board-dabao = ["dep:bao1x-api", "bao1x-hal-service/board-dabao", "dep:keystore"]
+dev-sim-armed = []
+default = []

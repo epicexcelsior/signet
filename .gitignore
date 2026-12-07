@@ -1,0 +1,11 @@
+_refs/
+target/
+*.db
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+.DS_Store
+*.swp
+.env
+.claude/settings.local.json

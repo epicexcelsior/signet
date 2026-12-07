@@ -1,0 +1,457 @@
+//! MMU-isolated policy and signing process on CrossBar Dabao.
+//!
+//! The key uses an application RRAM slot and positive payment quota is backed
+//! by Xous keystore's hardware one-way counter. GPIO assignments are tracked
+//! in docs/HARDWARE_PINOUT.md.
+
+use k256::ecdsa::signature::hazmat::PrehashSigner;
+use k256::ecdsa::{Signature, SigningKey};
+use num_traits::FromPrimitive;
+use signet_ipc::{VaultIpcExchange, VaultOpcode, SERVER_NAME_SIGNET_VAULT};
+use signet_proto::{
+    canonical_receipt_digest, signing_digest, ActionKind, AllowedRecipient, ChallengeRequest,
+    Decision, FrictionInput, FrictionSession, FrictionStatus, HeartbeatPong, PolicyConfig,
+    PolicyRejection, PolicyState, RiskTier, SignedReceipt, WireFrame, PROTOCOL_VERSION,
+};
+use xous_ipc::Buffer;
+
+/// Relative index in keystore's APPLICATION range, beyond the Dabao BIO slots.
+#[cfg(feature = "board-dabao")]
+const SIGNET_KEY_SLOT_INDEX: usize = 140;
+#[cfg(feature = "board-dabao")]
+const SIGNET_SPEND_OWC_OFFSET: usize = bao1x_api::APP_OWC_BEGIN;
+
+const DEFAULT_ALLOWLISTED_RECIPIENT: [u8; 20] = [0x11; 20];
+
+#[cfg(feature = "board-dabao")]
+fn load_or_provision_signing_key(
+    ks: &keystore::Keystore,
+    xns: &xous_names::XousNames,
+) -> SigningKey {
+    let raw = ks
+        .read_app_key(SIGNET_KEY_SLOT_INDEX)
+        .expect("signet-vault: failed to read signing key slot");
+    if raw != [0; 32] && raw != [0xff; 32] {
+        return SigningKey::from_slice(&raw).expect("signet-vault: invalid stored signing key");
+    }
+
+    let trng = bao1x_hal_service::trng::Trng::new(xns).expect("signet-vault: TRNG init failed");
+    let mut seed = [0u8; 32];
+    for chunk in seed.chunks_exact_mut(4) {
+        chunk.copy_from_slice(
+            &trng
+                .get_u32()
+                .expect("signet-vault: TRNG read failed")
+                .to_le_bytes(),
+        );
+    }
+    let key = SigningKey::from_slice(&seed).expect("signet-vault: invalid generated signing key");
+    ks.write_app_key(SIGNET_KEY_SLOT_INDEX, &seed)
+        .expect("signet-vault: failed to persist signing key");
+    key
+}
+
+#[cfg(all(not(feature = "board-dabao"), not(target_os = "xous")))]
+fn ephemeral_signing_key() -> SigningKey {
+    SigningKey::random(&mut rand_core::OsRng)
+}
+
+#[cfg(all(not(feature = "board-dabao"), target_os = "xous"))]
+compile_error!("signet-vault requires board-dabao when built for Xous");
+
+/// Unwired hardware stays disarmed. The opt-in is for bench builds only.
+fn read_hardware_stop_switch_armed() -> bool {
+    cfg!(feature = "dev-sim-armed")
+}
+
+/// Physical display and T1–T3 controls remain unwired.
+fn run_physical_friction_prompt(session: &mut FrictionSession) {
+    session.handle_input(FrictionInput::PressDeny);
+}
+
+struct SpendCounter {
+    #[cfg(feature = "board-dabao")]
+    keystore: keystore::Keystore,
+    #[cfg(not(feature = "board-dabao"))]
+    ticks: u32,
+}
+
+impl SpendCounter {
+    fn read_policy(&self, config: PolicyConfig) -> (PolicyState, bool) {
+        #[cfg(not(feature = "board-dabao"))]
+        {
+            (PolicyState::from_owc_ticks(config, self.ticks), false)
+        }
+        #[cfg(feature = "board-dabao")]
+        match self.keystore.get_owc(SIGNET_SPEND_OWC_OFFSET) {
+            Ok(ticks) => (PolicyState::from_owc_ticks(config, ticks), false),
+            Err(err) => {
+                log::error!("signet-vault: spend OWC read failed: {:?}", err);
+                let cap = config.max_cumulative_micro_usdc;
+                (PolicyState::new(config, cap), true)
+            }
+        }
+    }
+
+    fn increment(&mut self, ticks: u32) -> bool {
+        #[cfg(not(feature = "board-dabao"))]
+        {
+            let Some(updated) = self.ticks.checked_add(ticks) else {
+                return false;
+            };
+            self.ticks = updated;
+        }
+        #[cfg(feature = "board-dabao")]
+        for _ in 0..ticks {
+            // SAFETY: This is an application offset, outside the system OWC range.
+            if let Err(err) = unsafe { self.keystore.inc_owc(SIGNET_SPEND_OWC_OFFSET) } {
+                log::error!("signet-vault: spend OWC increment failed: {:?}", err);
+                return false;
+            }
+        }
+        true
+    }
+}
+
+struct Vault {
+    signing_key: SigningKey,
+    counter: SpendCounter,
+    policy: PolicyState,
+    counter_faulted: bool,
+}
+
+impl Vault {
+    fn resync_after_commit_failure(&mut self) {
+        (self.policy, _) = self.counter.read_policy(self.policy.config().clone());
+        // Rehydrating from ticks loses the in-memory replay cache. Require a
+        // vault restart before any subsequent approvals after a commit fault.
+        self.counter_faulted = true;
+    }
+
+    fn decide(
+        &mut self,
+        req: &ChallengeRequest,
+        tt: &ticktimer::Ticktimer,
+        recv_ms: u64,
+        deadline_ms: u64,
+    ) -> (RiskTier, Decision, bool) {
+        self.policy.set_armed(read_hardware_stop_switch_armed());
+        if !self.policy.is_armed() {
+            return (req.host_claimed_tier, Decision::KillSwitch, false);
+        }
+        if recv_ms > deadline_ms {
+            return (req.host_claimed_tier, Decision::Timeout, false);
+        }
+        let initial_verdict = match self.policy.evaluate_with_elapsed(req, 0) {
+            Ok(verdict) => verdict,
+            Err(err) => return (RiskTier::T3, rejection_decision(err), false),
+        };
+        let tier = initial_verdict.effective_tier;
+        if self.counter_faulted {
+            return (tier, Decision::Deny, false);
+        }
+
+        let mut session = FrictionSession::new(
+            tier,
+            self.policy.is_armed(),
+            req.summary_lines.len(),
+            req.confirm_code.as_deref(),
+            &req.nonce,
+        );
+        if !session.is_terminal() {
+            run_physical_friction_prompt(&mut session);
+        }
+        self.policy.set_armed(read_hardware_stop_switch_armed());
+        if !self.policy.is_armed() {
+            return (tier, Decision::KillSwitch, false);
+        }
+        let now_ms = tt.elapsed_ms();
+        let elapsed_ms = now_ms.saturating_sub(recv_ms);
+        if now_ms > deadline_ms {
+            return (tier, Decision::Timeout, false);
+        }
+        match session.status() {
+            FrictionStatus::AutoApproved | FrictionStatus::Approved => {}
+            FrictionStatus::Denied {
+                request_voice_steer,
+            } => {
+                return (tier, Decision::Deny, request_voice_steer);
+            }
+            FrictionStatus::KillSwitch => return (tier, Decision::KillSwitch, false),
+            FrictionStatus::TimedOut => return (tier, Decision::Timeout, false),
+            FrictionStatus::AwaitingInput => return (tier, Decision::Deny, false),
+        }
+
+        let (verdict, owc_delta) = match self.policy.plan_commit_with_elapsed(req, elapsed_ms) {
+            Ok(plan) => plan,
+            Err(err) => return (tier, rejection_decision(err), false),
+        };
+        if !self.counter.increment(owc_delta) {
+            self.resync_after_commit_failure();
+            return (tier, Decision::Deny, false);
+        }
+        if let Err(err) = self.policy.apply_committed_approval(req, verdict) {
+            log::error!("signet-vault: failed to apply spend commit: {:?}", err);
+            self.resync_after_commit_failure();
+            return (tier, Decision::Deny, false);
+        }
+
+        self.policy.set_armed(read_hardware_stop_switch_armed());
+        if !self.policy.is_armed() {
+            return (tier, Decision::KillSwitch, false);
+        }
+        let committed_ms = tt.elapsed_ms();
+        if committed_ms > deadline_ms || committed_ms.saturating_sub(recv_ms) > req.ttl_ms {
+            return (tier, Decision::Timeout, false);
+        }
+        (tier, Decision::Allow, false)
+    }
+
+    fn handle_challenge(
+        &mut self,
+        req: ChallengeRequest,
+        tt: &ticktimer::Ticktimer,
+        recv_ms: u64,
+        deadline_ms: u64,
+    ) -> SignedReceipt {
+        let digest = match (req.kind, &req.eip3009) {
+            (ActionKind::X402Payment, Some(intent)) => signing_digest(intent),
+            _ => req.action_hash,
+        };
+        let (effective_tier, decision, request_voice_steer) =
+            self.decide(&req, tt, recv_ms, deadline_ms);
+        let mut receipt = SignedReceipt {
+            v: PROTOCOL_VERSION,
+            challenge_id: req.challenge_id,
+            effective_tier,
+            decision,
+            request_voice_steer,
+            voice_steer_note: None,
+            signed_digest: digest,
+            signature: Vec::new(),
+            eip3009_signature: None,
+            signer_pubkey: self
+                .signing_key
+                .verifying_key()
+                .to_encoded_point(true)
+                .as_bytes()
+                .to_vec(),
+            policy_epoch: self.policy.policy_epoch(),
+            cumulative_spent_micro_usdc: self.policy.cumulative_spent_micro_usdc(),
+            device_ts_ms: tt.elapsed_ms(),
+        };
+        if !self.counter_faulted && sign_receipt(&self.signing_key, req.kind, &mut receipt).is_err()
+        {
+            log::error!("signet-vault: failed to sign receipt");
+            receipt.decision = Decision::Deny;
+        }
+        receipt
+    }
+}
+
+fn rejection_decision(rejection: PolicyRejection) -> Decision {
+    match rejection {
+        PolicyRejection::KillSwitchDisarmed => Decision::KillSwitch,
+        PolicyRejection::ExpiredChallenge => Decision::Timeout,
+        _ => Decision::Deny,
+    }
+}
+
+fn sign_receipt(
+    key: &SigningKey,
+    kind: ActionKind,
+    receipt: &mut SignedReceipt,
+) -> Result<(), k256::ecdsa::Error> {
+    if receipt.decision == Decision::KillSwitch {
+        return Ok(());
+    }
+
+    let authorization = if kind == ActionKind::X402Payment && receipt.decision == Decision::Allow {
+        let (sig, recovery_id) = key.sign_prehash_recoverable(&receipt.signed_digest)?;
+        // Ethereum's ecrecover accepts recovery values 27 and 28.
+        if recovery_id.is_x_reduced() {
+            return Err(k256::ecdsa::Error::new());
+        }
+        let mut authorization = sig.to_bytes().to_vec();
+        authorization.push(27 + recovery_id.to_byte());
+        Some(authorization)
+    } else {
+        None
+    };
+    let digest = canonical_receipt_digest(
+        receipt.v,
+        &receipt.challenge_id,
+        receipt.effective_tier,
+        receipt.decision,
+        receipt.request_voice_steer,
+        receipt.voice_steer_note.as_deref(),
+        &receipt.signed_digest,
+        authorization.as_deref(),
+        receipt.policy_epoch,
+        receipt.cumulative_spent_micro_usdc,
+        receipt.device_ts_ms,
+    );
+    let signature: Signature = key.sign_prehash(&digest)?;
+    receipt.signature = signature.to_bytes().to_vec();
+    receipt.eip3009_signature = authorization;
+    Ok(())
+}
+
+fn main() -> ! {
+    log_server::init_wait().unwrap();
+    log::set_max_level(log::LevelFilter::Info);
+    log::info!("signet-vault started (PID={})", xous::process::id());
+
+    let xns = xous_names::XousNames::new().unwrap();
+    let tt = ticktimer::Ticktimer::new().unwrap();
+    #[cfg(feature = "board-dabao")]
+    let (signing_key, counter) = {
+        let keystore = keystore::Keystore::new(&xns);
+        let signing_key = load_or_provision_signing_key(&keystore, &xns);
+        (signing_key, SpendCounter { keystore })
+    };
+    #[cfg(not(feature = "board-dabao"))]
+    let (signing_key, counter) = (ephemeral_signing_key(), SpendCounter { ticks: 0 });
+
+    let config = PolicyConfig {
+        allowlist: vec![AllowedRecipient::base_usdc(DEFAULT_ALLOWLISTED_RECIPIENT)],
+        ..PolicyConfig::default()
+    };
+    let (policy, counter_faulted) = counter.read_policy(config);
+    let mut vault = Vault {
+        signing_key,
+        counter,
+        policy,
+        counter_faulted,
+    };
+    log::info!(
+        "signet-vault ready: spent_micro_usdc={}",
+        vault.policy.cumulative_spent_micro_usdc()
+    );
+
+    // Reserve one name-server connection for comms. The limit is first-come.
+    let sid = xns
+        .register_name(SERVER_NAME_SIGNET_VAULT, Some(1))
+        .expect("signet-vault: failed to register IPC server");
+    loop {
+        let mut msg = xous::receive_message(sid).unwrap();
+        let recv_ms = tt.elapsed_ms();
+        let Some(opcode) = VaultOpcode::from_usize(msg.body.id()) else {
+            continue;
+        };
+        let xous::Message::MutableBorrow(mem) = &mut msg.body else {
+            continue;
+        };
+        // SAFETY: The kernel lends this mapping exclusively until msg is dropped.
+        let mut buf = unsafe { Buffer::from_memory_message_mut(mem) };
+        let Ok(mut ex) = buf.to_original::<VaultIpcExchange, _>() else {
+            continue;
+        };
+
+        let frame = ex
+            .payload
+            .get(..ex.req_len as usize)
+            .and_then(|bytes| serde_json::from_slice::<WireFrame>(bytes).ok());
+        let response = match (opcode, frame) {
+            (VaultOpcode::Ping, Some(WireFrame::Ping(ping))) if ping.v == PROTOCOL_VERSION => {
+                serde_json::to_vec(&HeartbeatPong {
+                    v: PROTOCOL_VERSION,
+                    armed: read_hardware_stop_switch_armed(),
+                    cumulative_spent_micro_usdc: vault.policy.cumulative_spent_micro_usdc(),
+                    device_ts_ms: recv_ms,
+                })
+                .ok()
+            }
+            (VaultOpcode::EvaluateChallenge, Some(WireFrame::Challenge(req))) => {
+                let receipt = vault.handle_challenge(req, &tt, recv_ms, ex.heartbeat_deadline_ms);
+                serde_json::to_vec(&receipt).ok()
+            }
+            _ => None,
+        };
+        ex.ok = false;
+        ex.resp_len = 0;
+        if let Some(bytes) = response {
+            if let Some(dest) = ex.payload.get_mut(..bytes.len()) {
+                dest.copy_from_slice(&bytes);
+                ex.ok = true;
+                ex.resp_len = bytes.len() as u32;
+            }
+        }
+        if buf.replace(ex).is_err() {
+            log::error!("signet-vault: could not write IPC response");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use k256::ecdsa::signature::hazmat::PrehashVerifier;
+    use k256::ecdsa::{RecoveryId, VerifyingKey};
+
+    fn unsigned_receipt(decision: Decision) -> SignedReceipt {
+        SignedReceipt {
+            v: PROTOCOL_VERSION,
+            challenge_id: "challenge".into(),
+            effective_tier: RiskTier::T0,
+            decision,
+            request_voice_steer: false,
+            voice_steer_note: None,
+            signed_digest: [42; 32],
+            signature: Vec::new(),
+            eip3009_signature: None,
+            signer_pubkey: Vec::new(),
+            policy_epoch: 1,
+            cumulative_spent_micro_usdc: 10_000,
+            device_ts_ms: 500,
+        }
+    }
+
+    #[test]
+    fn kill_switch_receipt_is_unsigned() {
+        let key = SigningKey::from_slice(&[1; 32]).unwrap();
+        let mut receipt = unsigned_receipt(Decision::KillSwitch);
+        sign_receipt(&key, ActionKind::X402Payment, &mut receipt).unwrap();
+        assert!(receipt.signature.is_empty());
+        assert_eq!(receipt.eip3009_signature, None);
+    }
+
+    #[test]
+    fn payment_signature_recovers_vault_key_and_is_bound_to_receipt() {
+        let key = SigningKey::from_slice(&[1; 32]).unwrap();
+        let mut receipt = unsigned_receipt(Decision::Allow);
+        sign_receipt(&key, ActionKind::X402Payment, &mut receipt).unwrap();
+
+        let payment = receipt.eip3009_signature.as_deref().unwrap();
+        assert_eq!(payment.len(), 65);
+        assert!(matches!(payment[64], 27 | 28));
+        let recovered = VerifyingKey::recover_from_prehash(
+            &receipt.signed_digest,
+            &Signature::from_slice(&payment[..64]).unwrap(),
+            RecoveryId::from_byte(payment[64] - 27).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(&recovered, key.verifying_key());
+
+        let digest = |authorization| {
+            canonical_receipt_digest(
+                receipt.v,
+                &receipt.challenge_id,
+                receipt.effective_tier,
+                receipt.decision,
+                receipt.request_voice_steer,
+                receipt.voice_steer_note.as_deref(),
+                &receipt.signed_digest,
+                authorization,
+                receipt.policy_epoch,
+                receipt.cumulative_spent_micro_usdc,
+                receipt.device_ts_ms,
+            )
+        };
+        let signature = Signature::from_slice(&receipt.signature).unwrap();
+        assert!(recovered
+            .verify_prehash(&digest(Some(payment)), &signature)
+            .is_ok());
+        assert!(recovered.verify_prehash(&digest(None), &signature).is_err());
+    }
+}

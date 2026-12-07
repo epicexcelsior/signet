@@ -1,0 +1,17 @@
+[package]
+name = "signet-proto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "no_std protocol, EIP-3009 on-device hashing, policy engine, and T0-T3 friction FSM for Signet"
+
+[features]
+default = ["alloc"]
+alloc = ["serde/alloc", "serde_json/alloc", "hex/alloc"]
+std = ["alloc", "serde/std", "serde_json/std"]
+
+[dependencies]
+hex = { version = "0.4", default-features = false }
+serde = { version = "1.0", default-features = false, features = ["derive"] }
+serde_json = { version = "1.0", default-features = false }
+sha3 = { version = "0.10", default-features = false }

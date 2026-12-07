@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cargo run --quiet --manifest-path /home/epic/Documents/Projects/signet/Cargo.toml -p host-proxy --bin signet-proxy -- hook-claude --db /home/epic/Documents/Projects/signet/signet_audit.db"
+          }
+        ]
+      }
+    ]
+  }
+}

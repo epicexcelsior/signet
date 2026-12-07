@@ -1,0 +1,115 @@
+// Signet 700 MHz BIO Quadrature Encoder RTL Testbench (bio-sim)
+//
+// Core 0 runs at 700 MHz fclk divided to 10 MHz sampling quantum (70 fclk cycles/sample).
+// Channel A = BIO pin 26 (candidate PC10), Channel B = BIO pin 25 (candidate PC9).
+// Debounce threshold = 4 consecutive samples. Allow ~350+ fclk cycles per stable phase.
+//
+// Stimulus sequence:
+//   1) Idle at (A=0, B=0)
+//   2) CW Detent #1 with realistic contact-bounce glitches on B and A -> expect FIFO0 = +1 (0x00000001)
+//   3) Pure noise/glitch burst (1-sample spikes on A and B) -> expect NO output
+//   4) CW Detent #2 (clean 00 -> 01 -> 11 -> 10 -> 00) -> expect FIFO0 = +1 (0x00000001)
+//   5) CCW Detent #1 with contact bounce (00 -> 10 -> 11 -> 01 -> 00) -> expect FIFO0 = -1 (0xffffffff)
+//   6) Debounced 2-bit jumps (00 -> 01 -> 11 -> 00 -> 01 -> 11 -> 00) -> expect NO output
+//
+// Expected RX FIFO0 drain: 3 words -> [+1, +1, -1] (0x00000001, 0x00000001, 0xffffffff)
+{
+  "fclk_mhz": 700.0,
+  "trace": {
+    "file": "quad_encoder.fst"
+  },
+  "commands": [
+    {
+      "cmd": "load",
+      "core": 0,
+      "bin": "sw/quad_encoder/quad_encoder.bin"
+    },
+    {
+      "cmd": "clock",
+      "core": 0,
+      "style": "int",
+      "freq_hz": 10000000
+    },
+    {
+      "cmd": "start",
+      "cores": [0]
+    },
+    {
+      // Init FIFO0: pin_a_shift=26, pin_b_shift=25, debounce_samples=4
+      "cmd": "fifo_write",
+      "bank": 0,
+      "data": [26, 25, 4]
+    },
+    {
+      "cmd": "inject",
+      "events": [
+        // Initial idle state: A=0, B=0
+        { "cycle": 0,     "pin": 26, "value": 0 },
+        { "cycle": 0,     "pin": 25, "value": 0 },
+
+        // --- CW Detent #1: 00 -> 01 (with bounce) -> 11 -> 10 (with bounce) -> 00 ---
+        // B bounces 0->1->0->1 before settling high
+        { "cycle": 2000,  "pin": 25, "value": 1 },
+        { "cycle": 2080,  "pin": 25, "value": 0 },
+        { "cycle": 2160,  "pin": 25, "value": 1 },
+        // A rises (01 -> 11)
+        { "cycle": 3500,  "pin": 26, "value": 1 },
+        // B falls with contact bounce (11 -> 10)
+        { "cycle": 5000,  "pin": 25, "value": 0 },
+        { "cycle": 5070,  "pin": 25, "value": 1 },
+        { "cycle": 5140,  "pin": 25, "value": 0 },
+        // A falls (10 -> 00) -> completes CW Detent #1 (+1)
+        { "cycle": 6500,  "pin": 26, "value": 0 },
+
+        // --- Glitch burst (short 70-cycle / 1-sample spikes; must be rejected!) ---
+        { "cycle": 8500,  "pin": 26, "value": 1 },
+        { "cycle": 8570,  "pin": 26, "value": 0 },
+        { "cycle": 8900,  "pin": 25, "value": 1 },
+        { "cycle": 8970,  "pin": 25, "value": 0 },
+        { "cycle": 9300,  "pin": 26, "value": 1 },
+        { "cycle": 9300,  "pin": 25, "value": 1 },
+        { "cycle": 9370,  "pin": 26, "value": 0 },
+        { "cycle": 9370,  "pin": 25, "value": 0 },
+
+        // --- CW Detent #2: clean 00 -> 01 -> 11 -> 10 -> 00 (+1) ---
+        { "cycle": 11000, "pin": 25, "value": 1 },
+        { "cycle": 12500, "pin": 26, "value": 1 },
+        { "cycle": 14000, "pin": 25, "value": 0 },
+        { "cycle": 15500, "pin": 26, "value": 0 },
+
+        // --- CCW Detent #1: 00 -> 10 (with bounce) -> 11 -> 01 -> 00 (-1) ---
+        { "cycle": 18000, "pin": 26, "value": 1 },
+        { "cycle": 18070, "pin": 26, "value": 0 },
+        { "cycle": 18140, "pin": 26, "value": 1 },
+        { "cycle": 19500, "pin": 25, "value": 1 },
+        { "cycle": 21000, "pin": 26, "value": 0 },
+        { "cycle": 22500, "pin": 25, "value": 0 },
+
+        // --- Illegal 11 -> 00 jumps must discard the two preceding CW steps. ---
+        // Begin at 00 at cycle 23500 and hold each phase for 1500 fclk cycles.
+        { "cycle": 25000, "pin": 25, "value": 1 },
+        { "cycle": 26500, "pin": 26, "value": 1 },
+        { "cycle": 28000, "pin": 26, "value": 0 },
+        { "cycle": 28000, "pin": 25, "value": 0 },
+        { "cycle": 29500, "pin": 25, "value": 1 },
+        { "cycle": 31000, "pin": 26, "value": 1 },
+        { "cycle": 32500, "pin": 26, "value": 0 },
+        { "cycle": 32500, "pin": 25, "value": 0 }
+      ]
+    },
+    {
+      "cmd": "run",
+      "cycles": 34000,
+      "stop_on_trap": true
+    },
+    {
+      // sfr_dbg0 bit 12 is the core 0 trap flag.
+      "cmd": "peek",
+      "offset": "0x90"
+    },
+    {
+      "cmd": "fifo_drain",
+      "bank": 0
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+# Signet Lab Log
+
+## 2026-12-06 — Pre-Hardware Foundation, Host Proxy & Silicon Prep Session
+- **Hardware connected:** None (pre-wiring software, protocol, simulator, and silicon-prep build).
+- **References cloned (`_refs/`, gitignored):**
+  - `betrusted-io/xous-core` (with git tags; commit `96ea021`)
+  - `baochip/bio-sim` (unmodified `bio_bdma` ASIC RTL + Verilator harness)
+  - `baochip/dabao` (`dabao_v3c` pinout CSV, KiCad schematics, `baochip0-es.STEP` & `dabao_v3c_step.zip`)
+  - `btchip/devcon8` (Devcon 8 Dabao workshop slides & Universal Signer slot references)
+- **Locked hardware safety & pinout decisions:**
+  - Strict 3.3V logic only; reserved pins locked (`PB13`/`PB14` UART2 console, `PC13` USB SE0/boot, `PB11`/`PB12` I2C0, `PB4`).
+  - ALPS rotary encoder confirmed as 360-deg mechanical quadrature encoder; decoded on BIO Core 0.
+  - Display & peripheral GPIOs kept `TBD` pending user backplate photo (2.42" SSD1309 OLED vs. 1.8" RB-TFT1.8-T).
+- **Reference Xous build:** `RUSTUP_TOOLCHAIN=1.100.1 cargo xtask dabao dabao-console --no-timestamp` passed during the prep session. The reference build artifacts were present at review (`loader.uf2` 237K, `xous.uf2` 2.3M, `apps.uf2` 594K). This is the `dabao-console` image. The separate Signet detached applications remain a bring-up item.
+
+## 2026-12-06 — Six-agent audit and Wave 1/Wave 2 fixes
+
+The six-agent Codex (`gpt-6.2-sol`) audit led to a hardened v1 receipt contract, recoverable x402 authorization signatures, signer and request binding, audit checkpoints, relative TTL validation, sequential T3 review, domain-bound allowlisting, and safer OWC approval ordering. The review also exposed the upstream Dabao keystore access-control gap and distinguished the hardware approval target from simulator behavior. [Protocol](PROTOCOL.md), [Threat model](THREAT_MODEL.md)
+
+- `cargo test -p signet-proto --locked` passed all 12 golden-vector tests.
+- `cargo check -p signet-proto --locked --no-default-features --features alloc` passed.
+- `cargo test --workspace --locked` passed 28 tests (12 protocol, 15 host integration, and 1 host unit). `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo fmt --all -- --check` passed.
+- **Detached Signet Xous build:** Verified `cargo +1.100.1 xtask dabao signet-comms signet-vault --no-timestamp` compiles both MMU-isolated processes into `loader.uf2`, `xous.uf2`, and `apps.uf2` (on-board USB/GPIO/TRNG/OWC testing pending hardware).
+- The `demo-x402` smoke run returned HTTP 200/T0 ALLOW for the quote and HTTP 402/T3 DENY for the trap. `verify-log` verified both rows against the signer pin, head, and minimum count, and rejected a higher minimum. All four protocol examples round-tripped through the host NDJSON codec.
+- **BIO Verilator:** Reproduced the saved `debounce_samples = 4` run with a 700 MHz fabric clock and 10 MHz sampling quantum. The simulator loaded the 274-byte binary as 69 words after zero padding to a word boundary. After 34,000 cycles, including adversarial `11 → 00` two-bit jumps, RX FIFO0 drained exactly `[0x00000001, 0x00000001, 0xffffffff]` (`[+1, +1, -1]`). In a temporary copy of the same config, changing the TX FIFO0 initialization words from `[26, 25, 4]` to `[26, 25, 1]` reproduced the same 69-word load, 34,000 cycles, and three FIFO results. The second run exercises the two-bit transition rejection with single-sample acceptance. [Saved four-sample run](bio_sim_proof.txt), [Test configuration](../bio/quad_encoder/quad_encoder.jsonc)
+
+## 2026-12-07 — First Live Hardware Bring-Up (Step 0 & Step 1 Complete)
+
+- **Live Dabao verified (Step 1 PASS):** Plugged in bare CrossBar Dabao (`SN: HMV91R`, Stepping `A0`) over USB-C. Confirmed `1d50:6196` `boot1` (`v0.10.0-61-g5397e1b48`) mounts `/run/media/epic/BAOCHIP` and responds to `audit` on `/dev/ttyACM0`. Booted installed factory Xous `dabao-console` (`1d50:6197`), verified `/dev/ttyACM0` responds with `Commands: echo, ver, i2cdetect, test, ws2812, touch, bio`.
+- **Screen #1 backplate verified & locked (Step 0 PASS):** Inspected user photo of `JOY-IT COM-OLED2.42` (`OEL1M0268FPC-C1-E`, SSD1309 128×64). Confirmed `R19(0)` (`102`) and `R21(0)` (`102`) are populated (`BS1=0, BS2=0` = **4-wire SPI**, 3.3V native). Locked 7-wire `SPI2` pinout (`PC0` SCLK, `PC1` MOSI, `PC2` DC/`A0`, `PC3` CS, `PC12` RST, `3.3V`, `GND` Pin 13) matching `bao1x-hal::board::baosec::setup_display_pins`.
+- **Saved visual documentation:** Stored raw hardware photos and generated annotated 7-wire visual wiring guide in `docs/hardware_photos/` (`com-oled2.42-backplate.jpg`, `dabao-board-top.jpg`, `step2-oled-spi-wiring.png`).
+- **Next:** Solder 2.54 mm pin headers onto bare Dabao & OLED pads (if using these boards), wire Screen #1 alone per `step2-oled-spi-wiring.png`, visually verify before power, and run SSD1309 SPI2 smoke test.

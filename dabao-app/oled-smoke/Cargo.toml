@@ -1,0 +1,25 @@
+[package]
+name = "oled-smoke"
+version = "0.1.0"
+edition = "2021"
+description = "Minimal isolated SSD1309 4-wire SPI2 smoke test for CrossBar Dabao (Signet Step 2)"
+
+[dependencies]
+bao1x-api = { path = "../../_refs/xous-core/libs/bao1x-api" }
+bao1x-hal = { path = "../../_refs/xous-core/libs/bao1x-hal", features = ["std"] }
+bao1x-hal-service = { path = "../../_refs/xous-core/services/bao1x-hal-service" }
+log = "0.4.14"
+log-server = { package = "xous-api-log", version = "0.1.71" }
+ticktimer = { package = "xous-api-ticktimer", version = "0.9.72" }
+usb-bao1x = { path = "../../_refs/xous-core/services/usb-bao1x" }
+utralib = { version = "0.1.27", optional = true, default-features = false }
+xous = "0.9.71"
+
+[features]
+bao1x = ["utralib/bao1x", "usb-bao1x/bao1x"]
+board-dabao = [
+    "bao1x-hal/board-dabao",
+    "bao1x-hal-service/board-dabao",
+    "usb-bao1x/board-dabao",
+]
+default = []

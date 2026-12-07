@@ -1,0 +1,35 @@
+---
+name: signet-dabao-bringup
+description: Verified CrossBar Dabao (Baochip-1x + Xous + BIO) build, safe flashing, SPI2/GPIO/BIO bring-up, and Orca Codex orchestration procedures for the Signet repository.
+---
+
+# Signet Dabao Bring-Up & Verification Runbook
+
+Project-local procedural skill derived from verified lab runs and audits on `CrossBar Dabao` (`HMV91R`, Stepping `A0`) and `_refs/xous-core` (`96ea021`).
+
+## 1. Xous Dabao Toolchain & Safe Flashing
+- **Toolchain pin:** Upstream `_refs/xous-core` requires Rust `>= 1.94` (`AtomicU32::try_update` in `services/bao1x-hal-service/src/trng/dabao.rs`). Always invoke Xous builds with the side-by-side toolchain:
+  ```bash
+  cargo +1.100.1 xtask dabao <app...> --no-timestamp
+  ```
+- **Copy-based detached build (never symlink):** Symlinking `dabao-app/*` into `_refs/xous-core/apps-dabao/` breaks relative paths (`../../crates/signet-proto`). Use `./scripts/flash_dabao.sh <target> [--build-only] [--full]`, which copies all 7 `dabao-app/*` crates (so sibling `#[path = "..."]` modules resolve), rewrites `Cargo.toml` and `quad_encoder.bin` paths across `src/**/*.rs`, builds, and restores `_refs/xous-core` via an `EXIT` trap.
+- **Heartbeat vs. interactive review deadline:** `signet-vault` enforces the 3-second host heartbeat (`heartbeat_deadline_ms`) on challenge arrival and for autonomous `T0` signing, while bounding interactive `T1`–`T3` physical review by `req.ttl_ms` (capped `<= 300 s`) with continuous hardware stop-switch polling so human scrolling/dialing never times out at 3 seconds.
+- **Linux `BAOCHIP` flashing safety:**
+  - First custom flash (or after any kernel/loader change): copy `loader.uf2`, `xous.uf2`, AND `apps.uf2` with `sync` after each file.
+  - Subsequent app-only iterations: copy `apps.uf2` only.
+  - Always `sync` and unmount (`udisksctl unmount -b /dev/sda1`) and verify `MOUNTPOINT` is empty **before** pressing `PROG`.
+  - Never unplug USB-C during a `boot1` updater run.
+- **USB serial console contention:** Never bundle `dabao-console` together with `signet-comms` in `apps.uf2` — both contend for `usb-bao1x`'s single serial RX hook.
+
+## 2. Verified Baochip-1x Hardware Driver Traps
+- **SPI2 `DC`/`A0` timing invariant (`COM-OLED2.42`, SSD1309):** On Baochip-1x UDMA SPIM, `tx_data_await` can return before the final byte finishes shifting out on the wire. Always allocate equal TX and dummy-RX IFRAM buffers and use `spim.txrx_data_async(...)` + `spim.txrx_await(false)` before toggling `PC2` (`A0`/DC).
+- **Locked Screen #1 SPI2 pins (verified live 2026-12-07):** `PC0` SCLK (`AF2`), `PC1` MOSI (`AF2`), `PC2` DC (`Gpio`), `PC3` CS (`AF2`), `PC12` RST (`Gpio`), `3.3V` (Pin 36), `GND` (Pin 13). Never wire 5V (`VBUS`) or reserved pins (`PC13`, `PB13`, `PB14`, `PB11`, `PB12`, `PB4`).
+- **BIO Quadrature Encoder (`bio/quad_encoder/`):**
+  - Build with `uv run --with ziglang==0.15.2 python3 -m ziglang build -Dmodule=quad_encoder -Demit-listing=false` inside `_refs/bio-sim/sw/` so `clang2rustasm.py` auto-patches PicoRV32 BUG1/BUG2 errata.
+  - Simulate against unmodified ASIC RTL via `CONTAINER_ENGINE=docker ./container-run configs/quad_encoder.jsonc` (requires `ghcr.io/baochip/bio-sim:latest` tagged `bio-sim`).
+  - Hardware clock divider note: `ClockMode::TargetFreqInt` uses a 16-bit integer divider off 700 MHz `fclk` (min ~10.7 kHz). For physical mechanical ALPS encoders, use `20_000 Hz` (50 µs/sample) with `debounce_samples = 16` (`0.8 ms` debounce).
+- **Live serial peek:** Use `python3 scripts/serial_peek.py --seconds 5` (pure stdlib; tolerates USB re-enumeration after `PROG`/`RESET`).
+
+## 3. Orca Codex Orchestration Gotcha (Local Machine)
+- This host's interactive bash defines `alias codex='codex --yolo'`, which collides with Orca's automatic `--dangerously-bypass-approvals-and-sandbox` injection (`cannot be used multiple times`).
+- Workaround: create a plain shell terminal (`orca terminal create --environment local --worktree current --json`), send `codex -m gpt-6.2-sol -c model_reasoning_effort="high"` via `orca terminal send --enter`, dismiss any Codex update banner with Escape (`\x1b`), wait for `tui-idle`, then attach via `orca orchestration worker-start --terminal <handle>`.

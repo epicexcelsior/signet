@@ -10,10 +10,13 @@ use num_traits::FromPrimitive;
 use signet_ipc::{VaultIpcExchange, VaultOpcode, SERVER_NAME_SIGNET_VAULT};
 use signet_proto::{
     canonical_receipt_digest, signing_digest, ActionKind, AllowedRecipient, ChallengeRequest,
-    Decision, FrictionInput, FrictionSession, FrictionStatus, HeartbeatPong, PolicyConfig,
-    PolicyRejection, PolicyState, RiskTier, SignedReceipt, WireFrame, PROTOCOL_VERSION,
+    Decision, FrictionSession, FrictionStatus, HeartbeatPong, PolicyConfig, PolicyRejection,
+    PolicyState, RiskTier, SignedReceipt, WireFrame, PROTOCOL_VERSION,
 };
 use xous_ipc::Buffer;
+
+mod hardware;
+use hardware::{review_pages, Hardware};
 
 /// Relative index in keystore's APPLICATION range, beyond the Dabao BIO slots.
 #[cfg(feature = "board-dabao")]
@@ -58,16 +61,6 @@ fn ephemeral_signing_key() -> SigningKey {
 
 #[cfg(all(not(feature = "board-dabao"), target_os = "xous"))]
 compile_error!("signet-vault requires board-dabao when built for Xous");
-
-/// Unwired hardware stays disarmed. The opt-in is for bench builds only.
-fn read_hardware_stop_switch_armed() -> bool {
-    cfg!(feature = "dev-sim-armed")
-}
-
-/// Physical display and T1–T3 controls remain unwired.
-fn run_physical_friction_prompt(session: &mut FrictionSession) {
-    session.handle_input(FrictionInput::PressDeny);
-}
 
 struct SpendCounter {
     #[cfg(feature = "board-dabao")]
@@ -118,6 +111,7 @@ struct Vault {
     counter: SpendCounter,
     policy: PolicyState,
     counter_faulted: bool,
+    hardware: Hardware,
 }
 
 impl Vault {
@@ -135,7 +129,8 @@ impl Vault {
         recv_ms: u64,
         deadline_ms: u64,
     ) -> (RiskTier, Decision, bool) {
-        self.policy.set_armed(read_hardware_stop_switch_armed());
+        self.policy
+            .set_armed(self.hardware.read_hardware_stop_switch_armed());
         if !self.policy.is_armed() {
             return (req.host_claimed_tier, Decision::KillSwitch, false);
         }
@@ -151,23 +146,43 @@ impl Vault {
             return (tier, Decision::Deny, false);
         }
 
+        let pages = if tier == RiskTier::T0 {
+            Vec::new()
+        } else {
+            review_pages(req)
+        };
         let mut session = FrictionSession::new(
             tier,
             self.policy.is_armed(),
-            req.summary_lines.len(),
+            pages.len(),
             req.confirm_code.as_deref(),
             &req.nonce,
         );
-        if !session.is_terminal() {
-            run_physical_friction_prompt(&mut session);
+        let challenge_deadline_ms = recv_ms.saturating_add(req.ttl_ms);
+        let is_interactive = !session.is_terminal();
+        if is_interactive {
+            self.hardware.run_physical_friction_prompt(
+                &mut session,
+                &pages,
+                tt,
+                challenge_deadline_ms,
+            );
         }
-        self.policy.set_armed(read_hardware_stop_switch_armed());
+        self.policy
+            .set_armed(self.hardware.read_hardware_stop_switch_armed());
         if !self.policy.is_armed() {
             return (tier, Decision::KillSwitch, false);
         }
+        // Entry already enforced the 3s host heartbeat; interactive human review
+        // runs up to req.ttl_ms, while autonomous T0 remains bounded by heartbeat.
+        let effective_deadline_ms = if is_interactive {
+            challenge_deadline_ms
+        } else {
+            deadline_ms.min(challenge_deadline_ms)
+        };
         let now_ms = tt.elapsed_ms();
         let elapsed_ms = now_ms.saturating_sub(recv_ms);
-        if now_ms > deadline_ms {
+        if now_ms > effective_deadline_ms {
             return (tier, Decision::Timeout, false);
         }
         match session.status() {
@@ -196,12 +211,14 @@ impl Vault {
             return (tier, Decision::Deny, false);
         }
 
-        self.policy.set_armed(read_hardware_stop_switch_armed());
+        self.policy
+            .set_armed(self.hardware.read_hardware_stop_switch_armed());
         if !self.policy.is_armed() {
             return (tier, Decision::KillSwitch, false);
         }
         let committed_ms = tt.elapsed_ms();
-        if committed_ms > deadline_ms || committed_ms.saturating_sub(recv_ms) > req.ttl_ms {
+        if committed_ms > effective_deadline_ms || committed_ms.saturating_sub(recv_ms) > req.ttl_ms
+        {
             return (tier, Decision::Timeout, false);
         }
         (tier, Decision::Allow, false)
@@ -323,6 +340,7 @@ fn main() -> ! {
         counter,
         policy,
         counter_faulted,
+        hardware: Hardware::new(&tt),
     };
     log::info!(
         "signet-vault ready: spent_micro_usdc={}",
@@ -333,7 +351,31 @@ fn main() -> ! {
     let sid = xns
         .register_name(SERVER_NAME_SIGNET_VAULT, Some(1))
         .expect("signet-vault: failed to register IPC server");
+    #[cfg(feature = "hw-oled")]
+    let (mut idle_screen, mut result_until_ms) = (None, 0);
     loop {
+        #[cfg(feature = "hw-oled")]
+        let mut msg = if vault.hardware.has_display() {
+            if tt.elapsed_ms() >= result_until_ms {
+                let armed = vault.hardware.read_hardware_stop_switch_armed();
+                let spent = vault.policy.cumulative_spent_micro_usdc();
+                if idle_screen != Some((armed, spent)) {
+                    vault
+                        .hardware
+                        .update_display(|oled| oled.render_idle(armed, spent));
+                    idle_screen = Some((armed, spent));
+                }
+            }
+            let Some(msg) = xous::try_receive_message(sid).unwrap() else {
+                tt.sleep_ms(20)
+                    .expect("signet-vault: idle poll delay failed");
+                continue;
+            };
+            msg
+        } else {
+            xous::receive_message(sid).unwrap()
+        };
+        #[cfg(not(feature = "hw-oled"))]
         let mut msg = xous::receive_message(sid).unwrap();
         let recv_ms = tt.elapsed_ms();
         let Some(opcode) = VaultOpcode::from_usize(msg.body.id()) else {
@@ -352,11 +394,13 @@ fn main() -> ! {
             .payload
             .get(..ex.req_len as usize)
             .and_then(|bytes| serde_json::from_slice::<WireFrame>(bytes).ok());
+        #[cfg(feature = "hw-oled")]
+        let mut display_result = None;
         let response = match (opcode, frame) {
             (VaultOpcode::Ping, Some(WireFrame::Ping(ping))) if ping.v == PROTOCOL_VERSION => {
                 serde_json::to_vec(&HeartbeatPong {
                     v: PROTOCOL_VERSION,
-                    armed: read_hardware_stop_switch_armed(),
+                    armed: vault.hardware.read_hardware_stop_switch_armed(),
                     cumulative_spent_micro_usdc: vault.policy.cumulative_spent_micro_usdc(),
                     device_ts_ms: recv_ms,
                 })
@@ -364,6 +408,10 @@ fn main() -> ! {
             }
             (VaultOpcode::EvaluateChallenge, Some(WireFrame::Challenge(req))) => {
                 let receipt = vault.handle_challenge(req, &tt, recv_ms, ex.heartbeat_deadline_ms);
+                #[cfg(feature = "hw-oled")]
+                {
+                    display_result = Some((receipt.decision, receipt.effective_tier));
+                }
                 serde_json::to_vec(&receipt).ok()
             }
             _ => None,
@@ -379,6 +427,17 @@ fn main() -> ! {
         }
         if buf.replace(ex).is_err() {
             log::error!("signet-vault: could not write IPC response");
+        }
+        #[cfg(feature = "hw-oled")]
+        if let Some((decision, tier)) = display_result {
+            // Release the IPC loan so the comms process can return the receipt immediately.
+            drop(buf);
+            drop(msg);
+            vault
+                .hardware
+                .update_display(|oled| oled.render_result(decision.as_str(), tier.as_str()));
+            result_until_ms = tt.elapsed_ms().saturating_add(1_000);
+            idle_screen = None;
         }
     }
 }
@@ -405,6 +464,16 @@ mod tests {
             cumulative_spent_micro_usdc: 10_000,
             device_ts_ms: 500,
         }
+    }
+
+    #[cfg(not(any(
+        feature = "hw-controls",
+        feature = "hw-oled",
+        feature = "dev-sim-armed"
+    )))]
+    #[test]
+    fn default_hardware_is_disarmed() {
+        assert!(!Hardware {}.read_hardware_stop_switch_armed());
     }
 
     #[test]

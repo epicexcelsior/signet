@@ -14,8 +14,9 @@ These rules govern every coding, documentation, and hardware bring-up session in
   - `PC13` (Pin 1 / BIO29): Dabao USB SE0 switch & boot pin (`setup_usb_pins` / `setup_boot_pin` in `bao1x-hal`).
   - `PB11` (Pin 27 / BIO11 / I2C0SCL) and `PB12` (Pin 26 / BIO12 / I2C0SDA): I2C0 bus reserved for I2C peripherals.
   - `PB4` (Pin 34 / BIO4): Reserved per project pinout policy.
-- **Flashing safety:** Always run `sync` and cleanly unmount the `BAOCHIP` USB mass-storage volume before pressing `PROG` (or `RESET`) on Linux. Never unplug during a `boot1` updater run.
-- **Screen #1 (`JOY-IT COM-OLED2.42`, SSD1309, 4-wire SPI) is LOCKED** to `SPI2` (`PC0`/`PC1`/`PC2`/`PC3` + `PC12` RST + `3V3`/`GND`) per `docs/HARDWARE_PINOUT.md`. Encoder, button, and stop-switch pins remain `TBD` until their isolated bring-up steps.
+- **Flashing safety:** Always run `sync` and cleanly unmount the `BAOCHIP` USB mass-storage volume before pressing `PROG` (or `RESET`) on Linux. Prefer `./scripts/flash_dabao.sh <target>` (uses `cargo +1.100.1` and enforces `sync` + `udisksctl unmount` + `_refs/xous-core` cleanup). Never unplug during a `boot1` updater run.
+- **Screen #1 (`JOY-IT COM-OLED2.42`, SSD1309, 4-wire SPI) is LOCKED & LIVE-VERIFIED (2026-12-07)** on `SPI2` (`PC0`/`PC1`/`PC2`/`PC3` + `PC12` RST + `3V3`/`GND`) per `docs/HARDWARE_PINOUT.md`. Step 3 (`OK` `PC7`, `DENY` `PB1`, `PIEZO` `PB2`) and Step 4 (`ALPS A` `PC10`/`BIO26`, `B` `PC9`/`BIO25`, `Stop-Switch` `PC8`) are pre-built candidate pinouts pending isolated hardware verification.
+- See `.agents/skills/signet-dabao-bringup/SKILL.md` for verified Baochip-1x SPI2/BIO/Xous driver traps and flashing runbooks.
 
 ## 3. Lab Bring-Up & Mentor Mode
 - **Isolate 1 peripheral per change.** Never wire or test two new peripherals (e.g., OLED + rotary encoder) in the same step. Verify each peripheral independently before integration.

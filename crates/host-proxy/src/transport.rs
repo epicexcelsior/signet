@@ -3,13 +3,23 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[cfg(unix)]
+use std::{
+    fs::OpenOptions,
+    io::Read,
+    os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
+    time::Instant,
+};
+
 use crossterm::event::{self, Event, KeyCode};
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
+#[cfg(unix)]
+use signet_proto::HeartbeatPing;
 use signet_proto::{
     canonical_receipt_digest, signing_digest, ActionKind, ChallengeRequest, Decision,
-    EscalationReason, FrictionInput, FrictionSession, FrictionStatus, HeartbeatPing, HeartbeatPong,
-    PolicyConfig, PolicyRejection, PolicyState, RiskTier, SignedReceipt, WireFrame,
-    HEARTBEAT_TIMEOUT_MS, MAX_FRAME_BYTES, PROTOCOL_VERSION,
+    EscalationReason, FrictionInput, FrictionSession, FrictionStatus, HeartbeatPong, PolicyConfig,
+    PolicyRejection, PolicyState, RiskTier, SignedReceipt, WireFrame, HEARTBEAT_TIMEOUT_MS,
+    MAX_FRAME_BYTES, PROTOCOL_VERSION,
 };
 
 use crate::crypto::LocalSigner;
@@ -496,16 +506,13 @@ fn truncate(s: &str, max_chars: usize) -> String {
     }
 }
 
-/// NDJSON-over-USB-CDC transport stub targeting real CrossBar Dabao hardware (`signet-comms`).
-///
-/// Swapping from `MockTuiTransport` to physical Dabao requires opening the USB-CDC
-/// device node (e.g. `/dev/ttyACM0`) and streaming newline-delimited `WireFrame` JSON
-/// with strict `HEARTBEAT_TIMEOUT_MS` (3000 ms) fail-closed enforcement.
+/// NDJSON over a Unix USB-CDC device such as `/dev/ttyACM0`.
 #[derive(Debug, Clone)]
 pub struct UsbSerialTransport {
     pub device_path: String,
     pub timeout_ms: u64,
-    expected_pubkey: Option<Vec<u8>>,
+    pub approval_timeout_ms: u64,
+    pub expected_pubkey: Option<Vec<u8>>,
 }
 
 impl UsbSerialTransport {
@@ -513,12 +520,18 @@ impl UsbSerialTransport {
         Self {
             device_path: device_path.into(),
             timeout_ms: HEARTBEAT_TIMEOUT_MS,
+            approval_timeout_ms: 65_000,
             expected_pubkey: None,
         }
     }
 
     pub fn with_expected_pubkey(mut self, expected_pubkey: Vec<u8>) -> Self {
         self.expected_pubkey = Some(expected_pubkey);
+        self
+    }
+
+    pub fn with_timeout_ms(mut self, timeout_ms: u64) -> Self {
+        self.timeout_ms = timeout_ms;
         self
     }
 
@@ -564,6 +577,36 @@ impl UsbSerialTransport {
         }
         Ok(())
     }
+
+    #[cfg(unix)]
+    fn with_serial<T>(
+        &self,
+        exchange: impl FnOnce(&mut File) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let run = || {
+            let mut serial = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK)
+                .open(&self.device_path)
+                .map_err(|e| format!("open failed: {e}"))?;
+            configure_serial(&serial).map_err(|e| format!("configure failed: {e}"))?;
+            exchange(&mut serial)
+        };
+        run().map_err(|e| format!("FAIL-CLOSED: Dabao USB-CDC '{}': {e}", self.device_path))
+    }
+
+    #[cfg(unix)]
+    fn ping_serial(&self, serial: &mut File) -> Result<HeartbeatPong, String> {
+        let ping = WireFrame::Ping(HeartbeatPing {
+            v: PROTOCOL_VERSION,
+            ts_ms: now_ms(),
+        });
+        let WireFrame::Pong(pong) = exchange_serial_frame(serial, &ping, self.timeout_ms)? else {
+            return Err("expected a Pong frame".into());
+        };
+        Ok(pong)
+    }
 }
 
 impl SignetTransport for UsbSerialTransport {
@@ -571,23 +614,177 @@ impl SignetTransport for UsbSerialTransport {
         self.expected_pubkey.as_deref()
     }
 
+    #[cfg(unix)]
     fn ping(&mut self) -> Result<HeartbeatPong, String> {
-        let _wire = Self::encode_ndjson_frame(&WireFrame::Ping(HeartbeatPing {
-            v: PROTOCOL_VERSION,
-            ts_ms: now_ms(),
-        }))?;
-        Err(format!(
-            "FAIL-CLOSED: Dabao USB-CDC device '{}' not attached (timeout {} ms)",
-            self.device_path, self.timeout_ms
-        ))
+        self.with_serial(|serial| self.ping_serial(serial))
     }
 
+    #[cfg(not(unix))]
+    fn ping(&mut self) -> Result<HeartbeatPong, String> {
+        Err("FAIL-CLOSED: Dabao USB-CDC requires Unix serial support".into())
+    }
+
+    #[cfg(unix)]
     fn request_approval(&mut self, req: &ChallengeRequest) -> Result<SignedReceipt, String> {
-        let _wire = Self::encode_ndjson_frame(&WireFrame::Challenge(req.clone()))?;
-        Err(format!(
-            "FAIL-CLOSED: Dabao USB-CDC device '{}' not attached (timeout {} ms)",
-            self.device_path, self.timeout_ms
-        ))
+        self.with_serial(|serial| {
+            // Keep the link open across both frames. The vault owns the stop-switch decision.
+            self.ping_serial(serial)
+                .map_err(|e| format!("heartbeat failed: {e}"))?;
+            let timeout_ms = req
+                .ttl_ms
+                .min(self.approval_timeout_ms)
+                .max(self.timeout_ms);
+            let challenge = WireFrame::Challenge(req.clone());
+            let WireFrame::Receipt(receipt) =
+                exchange_serial_frame(serial, &challenge, timeout_ms)?
+            else {
+                return Err("expected a Receipt frame".into());
+            };
+            Ok(receipt)
+        })
+    }
+
+    #[cfg(not(unix))]
+    fn request_approval(&mut self, _req: &ChallengeRequest) -> Result<SignedReceipt, String> {
+        Err("FAIL-CLOSED: Dabao USB-CDC requires Unix serial support".into())
+    }
+}
+
+#[cfg(unix)]
+fn configure_serial(serial: &File) -> io::Result<()> {
+    let fd = serial.as_raw_fd();
+    let mut settings = std::mem::MaybeUninit::uninit();
+    // The File owns fd, and tcgetattr initializes settings on success.
+    if unsafe { libc::tcgetattr(fd, settings.as_mut_ptr()) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut settings = unsafe { settings.assume_init() };
+    unsafe { libc::cfmakeraw(&mut settings) };
+    settings.c_cflag &= !(libc::CSIZE | libc::PARENB | libc::CSTOPB);
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        settings.c_cflag &= !libc::CRTSCTS;
+    }
+    settings.c_cflag |= libc::CS8 | libc::CLOCAL | libc::CREAD;
+    settings.c_iflag &= !(libc::IXON | libc::IXOFF | libc::IXANY);
+    // Each call uses the initialized settings for a live serial descriptor.
+    if unsafe { libc::cfsetispeed(&mut settings, libc::B115200) } == -1
+        || unsafe { libc::cfsetospeed(&mut settings, libc::B115200) } == -1
+        || unsafe { libc::tcsetattr(fd, libc::TCSANOW, &settings) } == -1
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn exchange_serial_frame(
+    serial: &mut File,
+    frame: &WireFrame,
+    timeout_ms: u64,
+) -> Result<WireFrame, String> {
+    let request = UsbSerialTransport::encode_ndjson_frame(frame)?;
+    let deadline = Instant::now()
+        .checked_add(Duration::from_millis(timeout_ms))
+        .ok_or("serial timeout is too large")?;
+    // Flush unread tty input before sending so a queued reply cannot satisfy this exchange.
+    if unsafe { libc::tcflush(serial.as_raw_fd(), libc::TCIFLUSH) } == -1 {
+        return Err(format!("drain failed: {}", io::Error::last_os_error()));
+    }
+    write_all_deadline(serial, &request, deadline).map_err(|e| format!("write failed: {e}"))?;
+    let line = read_line_deadline(serial, deadline).map_err(|e| format!("read failed: {e}"))?;
+    let line = std::str::from_utf8(&line).map_err(|e| format!("invalid frame UTF-8: {e}"))?;
+    UsbSerialTransport::decode_ndjson_frame(line)
+}
+
+#[cfg(unix)]
+fn wait_for_serial(serial: &File, events: libc::c_short, deadline: Instant) -> io::Result<()> {
+    let mut descriptor = libc::pollfd {
+        fd: serial.as_raw_fd(),
+        events,
+        revents: 0,
+    };
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "serial timeout"));
+        }
+        let timeout_ms = remaining.as_nanos().div_ceil(1_000_000);
+        let timeout_ms = timeout_ms.min(libc::c_int::MAX as u128) as libc::c_int;
+        // poll reads and writes one initialized pollfd for the lifetime of this call.
+        match unsafe { libc::poll(&mut descriptor, 1, timeout_ms) } {
+            -1 => {
+                let error = io::Error::last_os_error();
+                if error.kind() != io::ErrorKind::Interrupted {
+                    return Err(error);
+                }
+            }
+            0 => continue,
+            _ => {
+                if descriptor.revents & libc::POLLHUP != 0 {
+                    return Err(io::Error::new(io::ErrorKind::BrokenPipe, "serial hangup"));
+                }
+                if descriptor.revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
+                    return Err(io::Error::other("serial poll reported a device error"));
+                }
+                if descriptor.revents & events != 0 && Instant::now() < deadline {
+                    return Ok(());
+                }
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn write_all_deadline(serial: &mut File, mut request: &[u8], deadline: Instant) -> io::Result<()> {
+    while !request.is_empty() {
+        wait_for_serial(serial, libc::POLLOUT, deadline)?;
+        match serial.write(request) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(count) => request = &request[count..],
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+                ) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn read_line_deadline(serial: &mut File, deadline: Instant) -> io::Result<Vec<u8>> {
+    let mut line = Vec::new();
+    let mut chunk = [0; 512];
+    loop {
+        wait_for_serial(serial, libc::POLLIN, deadline)?;
+        let count = match serial.read(&mut chunk) {
+            Ok(0) => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "serial EOF")),
+            Ok(count) => count,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+                ) =>
+            {
+                continue
+            }
+            Err(error) => return Err(error),
+        };
+        let newline = chunk[..count].iter().position(|byte| *byte == b'\n');
+        let line_bytes = newline.map_or(count, |index| index + 1);
+        let length = line.len() + line_bytes;
+        if length > MAX_FRAME_BYTES || (newline.is_none() && length == MAX_FRAME_BYTES) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "incoming frame exceeds MAX_FRAME_BYTES",
+            ));
+        }
+        line.extend_from_slice(&chunk[..line_bytes]);
+        if newline.is_some() {
+            return Ok(line);
+        }
     }
 }
 

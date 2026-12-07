@@ -408,6 +408,7 @@ dependencies = [
  "crossterm",
  "hex",
  "k256",
+ "libc",
  "rand",
  "rusqlite",
  "serde",

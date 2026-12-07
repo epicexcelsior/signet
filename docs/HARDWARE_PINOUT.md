@@ -6,7 +6,9 @@ Ground-truth Dabao header mapping verified from `_refs/dabao/docs/pinout/pins.cs
 CAD STEP files in `_refs/dabao/`: `baochip0-es.STEP` and `dabao_v3c_step.zip`.
 
 ## Hardware Reference Photos & Wiring Diagrams
-- Annotated Step 2 wiring diagram: [step2-oled-spi-wiring.png](hardware_photos/step2-oled-spi-wiring.png)
+- Annotated Step 2 wiring diagram (Screen #1 OLED — **DONE**): [step2-oled-spi-wiring.png](hardware_photos/step2-oled-spi-wiring.png)
+- Annotated Step 3 wiring diagram (OK/DENY buttons + piezo): [step3-buttons-piezo-wiring.png](hardware_photos/step3-buttons-piezo-wiring.png)
+- Annotated Step 4 wiring diagram (ALPS encoder on BIO Core 0 + red stop-switch): [step4-encoder-switch-wiring.png](hardware_photos/step4-encoder-switch-wiring.png)
 - Confirmed Screen #1 backplate (`JOY-IT COM-OLED2.42`, `R19(0)` + `R21(0)` populated -> 4-wire SPI): [com-oled2.42-backplate.jpg](hardware_photos/com-oled2.42-backplate.jpg)
 - CrossBar Dabao top view (`HMV91R`, Stepping `A0`): [dabao-board-top.jpg](hardware_photos/dabao-board-top.jpg)
 
@@ -15,7 +17,7 @@ CAD STEP files in `_refs/dabao/`: `baochip0-es.STEP` and `dabao_v3c_step.zip`.
 | Component | Status | Notes |
 |---|---|---|
 | **CrossBar Dabao (`dabao_v3c`, SN `HMV91R`)** | **VERIFIED LIVE (2026-12-07)** | Stepping `A0`, `boot1 v0.10.0-61-g5397e1b48`, factory Xous `dabao-console` verified over `/dev/ttyACM0`. Bare header pads — solder 2.54 mm pin headers before breadboard wiring. |
-| **2.42" OLED (`JOY-IT COM-OLED2.42`, SSD1309)** | **CONFIRMED Screen #1 — LOCKED (4-wire SPI)** | Backplate verified (`OEL1M0268FPC-C1-E`): `R19(0)` (`102`) + `R21(0)` (`102`) populated -> `BS1=0, BS2=0` = **4-wire SPI**. 3.3V native logic & power (`VDD` = 3.3V). Bare 20-pin pads — solder 2.54 mm pin header before wiring. |
+| **2.42" OLED (`JOY-IT COM-OLED2.42`, SSD1309)** | **LIVE-VERIFIED PASS (2026-12-07)** | Backplate verified (`OEL1M0268FPC-C1-E`): `R19(0)` (`102`) + `R21(0)` (`102`) populated -> `BS1=0, BS2=0` = **4-wire SPI**. 3.3V native. Soldered, wired, and verified live with `dabao-app/oled-smoke` animated splash + wave. |
 | **ALPS Rotary Encoder** | **CONFIRMED 360-deg mechanical quadrature encoder** | 2-bit Gray-code quadrature (`A`, `B`) + optional push switch (`SW`). Decoded on BIO Core 0 (`bio/quad_encoder/`). |
 | **1.8" TFT (`RB-TFT1.8-T`)** | Backup / Secondary | Held in reserve while bringing up Screen #1 (`COM-OLED2.42`). |
 | **Red-cap stop toggle switch** | Owned | Planned `ARMED` / `KILL_SWITCH` interlock. GPIO assignment and active-low pull-up behavior pending isolated bench verification (target: disarmed on open/unwired). |
@@ -72,11 +74,13 @@ Matches Baochip's reference SPI2 mapping (`bao1x-hal::board::baosec::setup_displ
 | 32 | `PB3` | `BIO3` | — | `PWM1.3` | **TBD** (Candidate: Status LED / Voice-Steer button) |
 | 35 | `PB5` | `BIO5` | — | — | **TBD** (Note: `dabao-console` default WS2812 demo pin) |
 
-## Monday Bring-Up Sequence
+<a id="monday-bring-up"></a>
+## Hardware Bring-Up Sequence (Steps 1–5)
 
-Before powering each newly wired circuit, complete the Mentor Mode 3-bullet check in [AGENTS.md](../AGENTS.md#3-lab-bring-up--mentor-mode): confirm 3.3V and common ground, verify signals and reserved pins, and name the first pass/fail probe. Always run `sync` and cleanly unmount `BAOCHIP` before pressing `PROG` or `RESET`.
+Before powering each newly wired circuit, complete the Mentor Mode 3-bullet check in [AGENTS.md](../AGENTS.md#3-lab-bring-up--mentor-mode): confirm 3.3V and common ground, verify signals and reserved pins, and name the first pass/fail probe. Use `./scripts/flash_dabao.sh <target>` (it runs `sync` and cleanly unmounts `BAOCHIP` before prompting you to press `PROG`).
 
-1. **Bare Dabao USB check — DONE (2026-12-07):** Confirmed `HMV91R` (`boot1 v0.10.0-61-g5397e1b48`) mounts `BAOCHIP`, boots factory Xous `dabao-console`, and answers over `/dev/ttyACM0`.
-2. **Screen #1 alone (`COM-OLED2.42`, 4-wire SPI):** Solder 2.54 mm headers on Dabao and `COM-OLED2.42`, unplug USB-C, wire the 7 wires per [step2-oled-spi-wiring.png](hardware_photos/step2-oled-spi-wiring.png), visually verify before plugging USB-C back in, then flash our SSD1309 SPI2 smoke test and confirm the test pattern lights up. *(Note: `COM-OLED2.42` is factory-configured for SPI, so `i2cdetect` is NOT used for this screen.)*
-3. **Encoder alone:** Disconnect the display and test the ALPS A/B signals on `PC10` (`BIO26`) and `PC9` (`BIO25`). Load `bio/quad_encoder` on BIO Core 0 and verify RX FIFO0 emits `+1` per CW detent and `-1` per CCW detent.
-4. **Integration:** Reconnect verified display + encoder, add stop-switch and OK/DENY buttons one peripheral at a time, then flash the detached Signet UF2 (`signet-comms` + `signet-vault`) and verify live `UsbSerialTransport` end-to-end.
+1. **Step 1 — Bare Dabao USB check (DONE 2026-12-07):** Confirmed `HMV91R` (`boot1 v0.10.0-61-g5397e1b48`) mounts `BAOCHIP`, boots factory Xous `dabao-console`, and answers over `/dev/ttyACM0`.
+2. **Step 2 — Screen #1 alone (`COM-OLED2.42`, 4-wire SPI — DONE 2026-12-07):** Soldered 2.54 mm headers, wired the 7 SPI2 lines per [step2-oled-spi-wiring.png](hardware_photos/step2-oled-spi-wiring.png), flashed `oled-smoke` (`loader.uf2` + `xous.uf2` + `apps.uf2`), and verified the animated yellow `SIGNET` splash + ~14 FPS wave live on silicon. *(Subsequent flashes only need `apps.uf2`.)*
+3. **Step 3 — OK/DENY buttons + piezo isolated (Tue AM):** Wire the 6 button/piezo lines per [step3-buttons-piezo-wiring.png](hardware_photos/step3-buttons-piezo-wiring.png) (`OK` on `PC7` + `GND`, `DENY` on `PB1` + `GND`, passive piezo on `PB2` + `GND`), keep Step 4 parts off-board, flash `./scripts/flash_dabao.sh buttons-piezo-smoke`, press `PROG`, and confirm `OK`/`OK HOLD`/`DENY` events + 2 kHz / 800 Hz chirps via `python3 scripts/serial_peek.py --seconds 10`.
+4. **Step 4 — ALPS encoder (BIO Core 0) + red stop-switch isolated (Tue PM):** Wire the 5 lines per [step4-encoder-switch-wiring.png](hardware_photos/step4-encoder-switch-wiring.png) (`ENC C` `GND` Pin 3, `ENC A` `PC10`/`BIO26`, `ENC B` `PC9`/`BIO25`, `STOP-SW` `PC8` <-> `GND` Pin 8), flash `./scripts/flash_dabao.sh encoder-switch-smoke`, press `PROG`, and confirm `CW pos=...`/`CCW pos=...` detents and `ARMED`/`KILL_SWITCH` transitions over `/dev/ttyACM0`.
+5. **Step 5 — Full integration (Wed):** Reconnect all verified peripherals (zero pin conflicts across Steps 2–4), flash `./scripts/flash_dabao.sh signet --hw-all`, verify `signet-proxy ping --usb /dev/ttyACM0`, and run end-to-end Claude Code `PreToolUse` + `$45` x402 trap approvals with `signet-proxy verify-log`.

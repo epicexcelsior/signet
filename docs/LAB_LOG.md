@@ -36,3 +36,22 @@ The six-agent Codex (`gpt-6.2-sol`) audit led to a hardened v1 receipt contract,
   - **Result:** First-try PASS — yellow 2.42" `COM-OLED2.42` OLED lit up cleanly displaying `SIGNET DABAO / SSD1309 SPI2 OK / 3.3V STEP 2 PASS` + live 1 Hz alternating checkerboard bar. Added `scripts/serial_peek.py` for 5-second `/dev/ttyACM0` telemetry capture.
   - **Future flashes:** Loader and kernel are now matched on Dabao — subsequent Step 3–5 iterations only need `apps.uf2`.
 - **Locked pre-Berlin sprint plan:** Step 3 (Tue AM: OK/DENY buttons + piezo isolated) -> Step 4 (Tue PM: ALPS encoder on BIO Core 0 + red toggle stop switch) -> Step 5 (Wed: end-to-end `host-proxy` <-> Dabao over `/dev/ttyACM0`).
+
+## 2026-12-07 Night — Overnight Steps 3–5 Software, Firmware & Diagrams Pass
+- **Animated Step 2 OLED upgrade (verified live on Dabao):** Added animated `SIGNET` shield boot splash + ~14 FPS equalizer wave animation to `dabao-app/oled-smoke` and verified on live hardware (`550c77e`).
+- **Real Linux `UsbSerialTransport` (`crates/host-proxy/`):** Replaced fail-closed stub with raw Unix `termios` (115200 8N1) + `poll(2)` deadline-enforced NDJSON framing (`libc`), `TCIFLUSH` stale-byte drain, 3-second `Ping`/`Pong` heartbeat check on the same descriptor before `Challenge`, `signet-proxy ping --usb <path>`, and `--usb`/`--expected-pubkey` flags on `hook-claude` and `demo-x402`.
+  - **Verification:** `cargo test --workspace` passed **37/37** tests (`1` host unit + `24` host integration including `9` Linux PTY loopback tests + `12` protocol golden-vector tests); `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all -- --check`, and `cargo check -p signet-proto --no-default-features --features alloc --target riscv32imac-unknown-none-elf` all passed.
+- **Shared OLED library, Step 3/4 smoke apps, and `signet-vault` live hardware wiring (`dabao-app/`):**
+  - Extracted zero-warning `dabao-app/signet-oled` (`Ssd1309` SPI2 driver + idle/challenge/result renderers) and refactored `oled-smoke`.
+  - Added isolated `dabao-app/buttons-piezo-smoke` (`PC7` OK, `PB1` DENY, `PB2` piezo; `2/2` hosted `button_state` unit tests PASS).
+  - Added isolated `dabao-app/encoder-switch-smoke` (`PC10`/`BIO26` + `PC9`/`BIO25` on BIO Core 0 @ 20 kHz with `debounce_samples = 16`, `PC8` fail-closed stop-switch).
+  - Wired `hw-oled` and `hw-controls` features into `dabao-app/signet-vault` (`3/3` hosted unit tests PASS) and fixed interactive T1–T3 physical review deadlines so entry & T0 remain gated by the 3-second host heartbeat while interactive human review runs up to `req.ttl_ms` with continuous stop-switch polling.
+  - **Compile verification via `./scripts/flash_dabao.sh <target> --build-only` (`cargo +1.100.1`, 0 Signet warnings, `_refs/xous-core` left clean):**
+    - `oled-smoke`: `apps.uf2` `242K` (`loader.uf2` `237K`, `xous.uf2` `2.3M`)
+    - `buttons-piezo-smoke`: `apps.uf2` `226K`
+    - `encoder-switch-smoke`: `apps.uf2` `274K`
+    - `signet --hw-all` (`signet-comms` + `signet-vault` with `hw-oled` & `hw-controls`): `apps.uf2` `1.2M`
+- **Visual wiring guides, flash helper & project skill:**
+  - Generated and visually verified annotated photo diagrams `docs/hardware_photos/step3-buttons-piezo-wiring.png` and `docs/hardware_photos/step4-encoder-switch-wiring.png`.
+  - Added `scripts/flash_dabao.sh` (`bash -n` PASS) and project-local runbook skill `.agents/skills/signet-dabao-bringup/SKILL.md`; updated `AGENTS.md`, `docs/HARDWARE_PINOUT.md`, `docs/PROTOCOL.md`, `docs/CONTEXT.md`, and `docs/SESSION_DIGEST.md`.
+- **Remaining physical verification:** Step 3 buttons/piezo bench run, Step 4 ALPS encoder + stop-switch bench run, and Step 5 live `/dev/ttyACM0` end-to-end `signet-proxy` <-> Dabao approval & tamper-proof audit verification.

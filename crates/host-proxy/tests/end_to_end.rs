@@ -818,3 +818,448 @@ fn usb_serial_transport_fails_closed_when_unplugged_and_frames_ndjson() {
     assert!(UsbSerialTransport::decode_ndjson_frame(&padded).is_ok());
     assert!(UsbSerialTransport::decode_ndjson_frame(&format!(" {padded}")).is_err());
 }
+
+#[cfg(target_os = "linux")]
+mod usb_pty {
+    use super::*;
+    use std::ffi::CStr;
+    use std::fs::{File, OpenOptions};
+    use std::io;
+    use std::mem::MaybeUninit;
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::fs::{symlink, OpenOptionsExt};
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    struct Pty {
+        path: String,
+        master: File,
+        slave: File,
+    }
+
+    impl Pty {
+        fn open() -> Self {
+            let fd = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+            assert_ne!(fd, -1, "posix_openpt: {}", io::Error::last_os_error());
+            let master = unsafe { File::from_raw_fd(fd) };
+            assert_eq!(
+                unsafe { libc::grantpt(fd) },
+                0,
+                "grantpt: {}",
+                io::Error::last_os_error()
+            );
+            assert_eq!(
+                unsafe { libc::unlockpt(fd) },
+                0,
+                "unlockpt: {}",
+                io::Error::last_os_error()
+            );
+            let path = {
+                static PTSNAME_LOCK: Mutex<()> = Mutex::new(());
+                // ptsname returns shared storage. Copy the path before releasing the lock.
+                let _guard = PTSNAME_LOCK.lock().unwrap();
+                let name = unsafe { libc::ptsname(fd) };
+                assert!(!name.is_null(), "ptsname: {}", io::Error::last_os_error());
+                unsafe { CStr::from_ptr(name) }.to_str().unwrap().to_owned()
+            };
+            // Keep the slave alive while the peer waits for the host to open its own handle.
+            let slave = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .custom_flags(libc::O_NOCTTY)
+                .open(&path)
+                .unwrap();
+            Self {
+                path,
+                master,
+                slave,
+            }
+        }
+
+        fn transport(&self) -> UsbSerialTransport {
+            UsbSerialTransport::new(&self.path)
+        }
+
+        fn start_peer<T: Send + 'static>(
+            &self,
+            run: impl FnOnce(&mut Peer) -> T + Send + 'static,
+        ) -> thread::JoinHandle<T> {
+            // The test keeps its master handle open until the host receives the response.
+            let master = self.master.try_clone().unwrap();
+            thread::spawn(move || run(&mut Peer(BufReader::new(master))))
+        }
+    }
+
+    struct Peer(BufReader<File>);
+
+    impl Peer {
+        fn receive(&mut self) -> WireFrame {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let mut line = Vec::new();
+            while line.len() < MAX_FRAME_BYTES {
+                if self.0.buffer().is_empty() {
+                    let mut descriptor = libc::pollfd {
+                        fd: self.0.get_ref().as_raw_fd(),
+                        events: libc::POLLIN,
+                        revents: 0,
+                    };
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    let ready = unsafe {
+                        libc::poll(&mut descriptor, 1, remaining.as_millis() as libc::c_int)
+                    };
+                    assert_eq!(ready, 1, "mock Dabao did not receive a complete host frame");
+                    assert_ne!(
+                        descriptor.revents & libc::POLLIN,
+                        0,
+                        "mock Dabao PTY closed"
+                    );
+                }
+                let mut byte = [0];
+                self.0.read_exact(&mut byte).unwrap();
+                line.push(byte[0]);
+                if byte[0] == b'\n' {
+                    return UsbSerialTransport::decode_ndjson_frame(
+                        std::str::from_utf8(&line).unwrap(),
+                    )
+                    .unwrap();
+                }
+            }
+            panic!("mock Dabao received an oversized host frame");
+        }
+
+        fn receive_ping(&mut self) {
+            let WireFrame::Ping(ping) = self.receive() else {
+                panic!("mock Dabao expected Ping");
+            };
+            assert_eq!(ping.v, PROTOCOL_VERSION);
+            assert!(ping.ts_ms > 0);
+        }
+
+        fn receive_challenge(&mut self) -> ChallengeRequest {
+            let WireFrame::Challenge(request) = self.receive() else {
+                panic!("mock Dabao expected Challenge after Pong");
+            };
+            request
+        }
+
+        fn send(&mut self, frame: WireFrame) {
+            self.write(&UsbSerialTransport::encode_ndjson_frame(&frame).unwrap());
+        }
+
+        fn write(&mut self, bytes: &[u8]) {
+            self.0.get_mut().write_all(bytes).unwrap();
+        }
+
+        fn approve(&mut self, device: &mut MockTuiTransport) {
+            self.receive_ping();
+            self.send(WireFrame::Pong(device.ping().unwrap()));
+            let request = self.receive_challenge();
+            self.send(WireFrame::Receipt(
+                device.request_approval(&request).unwrap(),
+            ));
+        }
+    }
+
+    fn pong() -> HeartbeatPong {
+        HeartbeatPong {
+            v: PROTOCOL_VERSION,
+            armed: true,
+            cumulative_spent_micro_usdc: 50_123,
+            device_ts_ms: 42,
+        }
+    }
+
+    fn terminal_settings(file: &File) -> libc::termios {
+        let mut settings = MaybeUninit::uninit();
+        assert_eq!(
+            unsafe { libc::tcgetattr(file.as_raw_fd(), settings.as_mut_ptr()) },
+            0
+        );
+        unsafe { settings.assume_init() }
+    }
+
+    #[test]
+    fn ping_drains_stale_input_and_returns_exact_pong() {
+        let mut pty = Pty::open();
+        let mut settings = terminal_settings(&pty.slave);
+        settings.c_lflag &= !libc::ECHO;
+        let fd = pty.slave.as_raw_fd();
+        assert_eq!(unsafe { libc::tcsetattr(fd, libc::TCSANOW, &settings) }, 0);
+        let mut stale = pong();
+        stale.device_ts_ms = 1;
+        let stale = UsbSerialTransport::encode_ndjson_frame(&WireFrame::Pong(stale)).unwrap();
+        pty.master.write_all(&stale).unwrap();
+        let mut descriptor = libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        assert_eq!(unsafe { libc::poll(&mut descriptor, 1, 1000) }, 1);
+        assert_ne!(descriptor.revents & libc::POLLIN, 0);
+
+        let peer = pty.start_peer(|peer| {
+            peer.receive_ping();
+            let reply = UsbSerialTransport::encode_ndjson_frame(&WireFrame::Pong(pong())).unwrap();
+            peer.write(&vec![b' '; MAX_FRAME_BYTES - reply.len()]);
+            peer.write(&reply);
+        });
+        assert_eq!(pty.transport().ping().unwrap(), pong());
+        peer.join().unwrap();
+
+        let settings = terminal_settings(&pty.slave);
+        assert_eq!(settings.c_lflag & (libc::ICANON | libc::ECHO), 0);
+        assert_eq!(
+            settings.c_cflag & (libc::CSIZE | libc::PARENB | libc::CSTOPB),
+            libc::CS8
+        );
+        assert_eq!(unsafe { libc::cfgetispeed(&settings) }, libc::B115200);
+        assert_eq!(unsafe { libc::cfgetospeed(&settings) }, libc::B115200);
+    }
+
+    #[test]
+    fn claude_and_x402_verify_pinned_pty_receipts_and_audit_chain() {
+        let pty = Pty::open();
+        let signer = LocalSigner::from_bytes(&[0x11; 32]).unwrap();
+        let pin = signer.pubkey_compressed();
+        let peer = pty.start_peer(move |peer| {
+            let mut device = MockTuiTransport::with_signer(
+                default_cfg(),
+                signer,
+                TuiDriver::scripted(vec![], None),
+            );
+            for _ in 0..3 {
+                peer.approve(&mut device);
+            }
+        });
+        let mut transport = pty.transport().with_expected_pubkey(pin.clone());
+        let audit = AuditLog::open_in_memory().unwrap();
+
+        let (output, receipt) =
+            handle_claude_pre_tool_use(&bash_hook_input(), &mut transport, &audit).unwrap();
+        assert_eq!(output.hook_specific_output.permission_decision, "allow");
+        assert_eq!(receipt.effective_tier, RiskTier::T0);
+        verify_receipt(&receipt, Some(&pin)).unwrap();
+
+        let server = spawn_mock_x402_server_with_pin("127.0.0.1:0", Some(pin.clone())).unwrap();
+        let quote =
+            execute_x402_request(server.addr, "/api/quote", &mut transport, &audit).unwrap();
+        assert_eq!(quote.status_code, 200);
+        assert_eq!(quote.receipt.effective_tier, RiskTier::T0);
+        assert_eq!(quote.receipt.cumulative_spent_micro_usdc, 50_000);
+        let signature = quote.receipt.eip3009_signature.as_deref().unwrap();
+        assert_eq!(signature.len(), 65);
+        verify_eip3009_signature(&quote.receipt.signed_digest, signature, &pin).unwrap();
+
+        let wrong_pin = LocalSigner::from_bytes(&[0x22; 32])
+            .unwrap()
+            .pubkey_compressed();
+        let mut transport = transport.with_expected_pubkey(wrong_pin);
+        let error =
+            handle_claude_pre_tool_use(&bash_hook_input(), &mut transport, &audit).unwrap_err();
+        assert!(error.contains("pinned public key"), "{error}");
+        peer.join().unwrap();
+        assert_eq!(
+            audit
+                .verify_chain(Some(&pin), None, Some(2))
+                .unwrap()
+                .total_rows,
+            2
+        );
+    }
+
+    #[test]
+    fn disarmed_heartbeat_preserves_the_open_link_for_the_vault_receipt() {
+        let pty = Pty::open();
+        let temp = TestDirectory::new();
+        let alias = temp.path.join("dabao");
+        symlink(&pty.path, &alias).unwrap();
+        let mut transport = UsbSerialTransport::new(alias.to_str().unwrap());
+        let peer = pty.start_peer(move |peer| {
+            peer.receive_ping();
+            // A second open by the host would fail after the alias disappears.
+            std::fs::remove_file(alias).unwrap();
+            let mut device =
+                MockTuiTransport::new(default_cfg(), TuiDriver::scripted(vec![], None));
+            device.policy_mut().set_armed(false);
+            peer.send(WireFrame::Pong(device.ping().unwrap()));
+            let request = peer.receive_challenge();
+            let mut receipt = device.request_approval(&request).unwrap();
+            receipt.signature.clear();
+            peer.send(WireFrame::Receipt(receipt.clone()));
+            receipt
+        });
+        let request = build_claude_challenge(&bash_hook_input()).unwrap();
+        let receipt = transport.request_approval(&request).unwrap();
+        assert_eq!(receipt.decision, Decision::KillSwitch);
+        assert_eq!(receipt, peer.join().unwrap());
+    }
+
+    #[test]
+    fn silent_peer_times_out_before_sending_a_challenge() {
+        let pty = Pty::open();
+        let peer = pty.start_peer(Peer::receive_ping);
+        let mut transport = pty.transport().with_timeout_ms(250);
+        let request = build_claude_challenge(&bash_hook_input()).unwrap();
+        let start = Instant::now();
+        let error = transport.request_approval(&request).unwrap_err();
+        let elapsed = start.elapsed();
+        assert!(error.starts_with("FAIL-CLOSED:"), "{error}");
+        assert!(
+            error.contains("heartbeat failed: read failed: serial timeout"),
+            "{error}"
+        );
+        assert!(elapsed >= Duration::from_millis(250), "{elapsed:?}");
+        assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+        peer.join().unwrap();
+        let mut descriptor = libc::pollfd {
+            fd: pty.master.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        assert_eq!(unsafe { libc::poll(&mut descriptor, 1, 0) }, 0);
+    }
+
+    #[test]
+    fn silent_approval_uses_the_challenge_ttl_after_the_heartbeat() {
+        let pty = Pty::open();
+        let peer = pty.start_peer(|peer| {
+            peer.receive_ping();
+            peer.send(WireFrame::Pong(pong()));
+            peer.receive_challenge()
+        });
+        let mut transport = pty.transport().with_timeout_ms(250);
+        let mut request = build_claude_challenge(&bash_hook_input()).unwrap();
+        request.ttl_ms = 400;
+        request.expires_ms = request.ts_ms + request.ttl_ms;
+        let start = Instant::now();
+        let error = transport.request_approval(&request).unwrap_err();
+        let elapsed = start.elapsed();
+        assert!(error.starts_with("FAIL-CLOSED:"), "{error}");
+        assert!(error.ends_with("read failed: serial timeout"), "{error}");
+        assert!(
+            elapsed >= Duration::from_millis(request.ttl_ms),
+            "{elapsed:?}"
+        );
+        assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+        assert_eq!(request, peer.join().unwrap());
+    }
+
+    #[test]
+    fn rejects_bad_pty_frames() {
+        let oversized = vec![b' '; MAX_FRAME_BYTES + 1];
+        for (frame, reason) in [
+            (oversized.as_slice(), "exceeds MAX_FRAME_BYTES"),
+            (b"{invalid}\n", "decode error"),
+            (b"\xff\n", "invalid frame UTF-8"),
+            (b"{\"frame\":\"ping\",\"v\":1,\"ts_ms\":42}\n", "expected a Pong"),
+            (b"{\"frame\":\"pong\",\"v\":2,\"armed\":true,\"cumulative_spent_micro_usdc\":0,\"device_ts_ms\":0}\n", "unsupported frame protocol version 2"),
+        ] {
+            let pty = Pty::open();
+            let frame = frame.to_vec();
+            let peer = pty.start_peer(move |peer| {
+                peer.receive_ping();
+                peer.write(&frame);
+            });
+            let error = pty.transport().ping().unwrap_err();
+            assert!(error.starts_with("FAIL-CLOSED:"), "{error}");
+            assert!(error.contains(reason), "{error}");
+            peer.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn ping_fails_closed_on_peer_hangup() {
+        let Pty {
+            path,
+            master,
+            slave: _slave,
+        } = Pty::open();
+        let peer = thread::spawn(move || Peer(BufReader::new(master)).receive_ping());
+        let error = UsbSerialTransport::new(path).ping().unwrap_err();
+        assert!(error.starts_with("FAIL-CLOSED:"), "{error}");
+        assert!(error.contains("serial hangup"), "{error}");
+        peer.join().unwrap();
+    }
+
+    #[test]
+    fn ping_cli_reports_live_status_and_fail_closed_exit() {
+        let pty = Pty::open();
+        let peer = pty.start_peer(|peer| {
+            peer.receive_ping();
+            peer.send(WireFrame::Pong(pong()));
+        });
+        let ping = |path: &str| {
+            Command::new(env!("CARGO_BIN_EXE_signet-proxy"))
+                .args(["ping", "--usb", path, "--timeout-ms", "1000"])
+                .output()
+                .unwrap()
+        };
+        let live = ping(&pty.path);
+        assert!(live.status.success());
+        assert_eq!(
+            String::from_utf8(live.stdout).unwrap(),
+            "OK: Dabao alive | armed=true | spent=$0.050123 | device_ts_ms=42\n"
+        );
+        peer.join().unwrap();
+
+        let temp = TestDirectory::new();
+        let offline = ping(temp.path.join("missing").to_str().unwrap());
+        assert_eq!(offline.status.code(), Some(1));
+        assert!(String::from_utf8(offline.stderr)
+            .unwrap()
+            .contains("FAIL-CLOSED:"));
+    }
+
+    #[test]
+    fn demo_x402_cli_uses_pty_and_writes_signed_audit_rows() {
+        let pty = Pty::open();
+        let signer = LocalSigner::from_bytes(&[0x11; 32]).unwrap();
+        let pin = signer.pubkey_compressed();
+        let peer = pty.start_peer(move |peer| {
+            let mut device = MockTuiTransport::with_signer(
+                default_cfg(),
+                signer,
+                TuiDriver::scripted(vec![FrictionInput::PressDeny], None),
+            );
+            peer.approve(&mut device);
+            peer.approve(&mut device);
+        });
+        let temp = TestDirectory::new();
+        let db = temp.path.join("audit.sqlite");
+        let output = Command::new(env!("CARGO_BIN_EXE_signet-proxy"))
+            .args([
+                "demo-x402",
+                "--usb",
+                &pty.path,
+                "--expected-pubkey",
+                &hex::encode(&pin),
+                "--db",
+            ])
+            .arg(&db)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            stdout.contains("HTTP 200 | effective_tier=T0 | decision=ALLOW"),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains("HTTP 402 | effective_tier=T3 | decision=DENY"),
+            "{stdout}"
+        );
+        peer.join().unwrap();
+        let audit = AuditLog::open(&db).unwrap();
+        assert_eq!(
+            audit
+                .verify_chain(Some(&pin), None, Some(2))
+                .unwrap()
+                .total_rows,
+            2
+        );
+    }
+}

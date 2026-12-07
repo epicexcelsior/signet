@@ -1,0 +1,14 @@
+[package]
+name = "signet-oled"
+version = "0.1.0"
+edition = "2021"
+description = "SSD1309 SPI2 framebuffer and Signet display for CrossBar Dabao"
+
+[dependencies]
+bao1x-api = { path = "../../_refs/xous-core/libs/bao1x-api" }
+bao1x-hal = { path = "../../_refs/xous-core/libs/bao1x-hal", features = ["std", "board-dabao"] }
+bao1x-hal-service = { path = "../../_refs/xous-core/services/bao1x-hal-service", features = ["board-dabao"] }
+log = "0.4.14"
+ticktimer = { package = "xous-api-ticktimer", version = "0.9.72" }
+utralib = { version = "0.1.27", default-features = false, features = ["bao1x", "std"] }
+xous = "0.9.71"

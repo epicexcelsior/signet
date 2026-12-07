@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 use signet_proto::{
     keccak256, ActionKind, AllowedRecipient, ChallengeRequest, FrictionInput, PolicyConfig,
-    RiskTier, PROTOCOL_VERSION,
+    RiskTier, HEARTBEAT_TIMEOUT_MS, PROTOCOL_VERSION,
 };
 
 use host_proxy::audit::AuditLog;
@@ -35,10 +35,10 @@ enum Commands {
         #[arg(long, default_value = "signet_audit.db")]
         db: PathBuf,
         /// Use physical Dabao USB-CDC serial path instead of MockTuiTransport.
-        #[arg(long)]
+        #[arg(long, value_name = "PATH")]
         usb: Option<String>,
         /// Hex-encoded SEC1 signer public key to pin for the USB device.
-        #[arg(long, requires = "usb")]
+        #[arg(long, requires = "usb", value_name = "HEX")]
         expected_pubkey: Option<String>,
         /// Run in non-interactive scripted mode (auto-allows T0, denies T1-T3).
         #[arg(long)]
@@ -56,9 +56,22 @@ enum Commands {
     DemoX402 {
         #[arg(long, default_value = "signet_audit.db")]
         db: PathBuf,
-        /// Use interactive TUI for the T3 trap prompt instead of scripted deny.
+        /// Use physical Dabao USB-CDC serial path instead of MockTuiTransport.
+        #[arg(long, value_name = "PATH")]
+        usb: Option<String>,
+        /// Hex-encoded SEC1 signer public key to pin for the USB device.
+        #[arg(long, requires = "usb", value_name = "HEX")]
+        expected_pubkey: Option<String>,
+        /// Use interactive simulator input for the T3 trap prompt.
         #[arg(long)]
         interactive: bool,
+    },
+    /// Check the live Dabao USB-CDC link.
+    Ping {
+        #[arg(long, value_name = "PATH")]
+        usb: String,
+        #[arg(long, default_value_t = HEARTBEAT_TIMEOUT_MS)]
+        timeout_ms: u64,
     },
     /// Interactive Dabao hardware simulator sandbox (test T0/T1/T2/T3 + red stop-switch tonight).
     Sim {
@@ -105,7 +118,13 @@ fn main() {
             expected_pubkey,
         } => parse_optional_pubkey(expected_pubkey)
             .and_then(|pin| run_mock_x402_server_blocking_with_pin(&bind, pin.as_deref())),
-        Commands::DemoX402 { db, interactive } => cmd_demo_x402(db, interactive),
+        Commands::DemoX402 {
+            db,
+            usb,
+            expected_pubkey,
+            interactive,
+        } => cmd_demo_x402(db, usb, expected_pubkey, interactive),
+        Commands::Ping { usb, timeout_ms } => cmd_ping(usb, timeout_ms),
         Commands::Sim { db } => cmd_sim(db),
         Commands::VerifyLog {
             db,
@@ -150,10 +169,7 @@ fn read_claude_hook(
     let audit = AuditLog::open(&db)?;
 
     let (output, _receipt) = if let Some(dev) = usb {
-        let mut transport = UsbSerialTransport::new(dev);
-        if let Some(key) = parse_optional_pubkey(expected_pubkey)? {
-            transport = transport.with_expected_pubkey(key);
-        }
+        let mut transport = usb_transport(dev, expected_pubkey)?;
         handle_claude_pre_tool_use(&input, &mut transport, &audit)?
     } else {
         let driver = if non_interactive {
@@ -168,8 +184,42 @@ fn read_claude_hook(
     Ok(output)
 }
 
-fn cmd_demo_x402(db: PathBuf, interactive: bool) -> Result<(), String> {
+fn cmd_ping(device: String, timeout_ms: u64) -> Result<(), String> {
+    let pong = UsbSerialTransport::new(device)
+        .with_timeout_ms(timeout_ms)
+        .ping()?;
+    let spent = pong.cumulative_spent_micro_usdc;
+    println!(
+        "OK: Dabao alive | armed={} | spent=${}.{:06} | device_ts_ms={}",
+        pong.armed,
+        spent / 1_000_000,
+        spent % 1_000_000,
+        pong.device_ts_ms
+    );
+    Ok(())
+}
+
+fn usb_transport(
+    device: String,
+    expected_pubkey: Option<String>,
+) -> Result<UsbSerialTransport, String> {
+    let transport = UsbSerialTransport::new(device);
+    match parse_optional_pubkey(expected_pubkey)? {
+        Some(key) => Ok(transport.with_expected_pubkey(key)),
+        None => Ok(transport),
+    }
+}
+
+fn cmd_demo_x402(
+    db: PathBuf,
+    usb: Option<String>,
+    expected_pubkey: Option<String>,
+    interactive: bool,
+) -> Result<(), String> {
     let audit = AuditLog::open(&db)?;
+    if let Some(device) = usb {
+        return run_x402_demo(&mut usb_transport(device, expected_pubkey)?, &audit);
+    }
     let driver = if interactive {
         TuiDriver::Interactive
     } else {
@@ -179,13 +229,17 @@ fn cmd_demo_x402(db: PathBuf, interactive: bool) -> Result<(), String> {
         )
     };
     let mut transport = MockTuiTransport::new(default_policy_config(), driver);
+    run_x402_demo(&mut transport, &audit)
+}
+
+fn run_x402_demo(transport: &mut dyn SignetTransport, audit: &AuditLog) -> Result<(), String> {
     let server = spawn_mock_x402_server_with_pin(
         "127.0.0.1:0",
         transport.expected_pubkey().map(<[u8]>::to_vec),
     )?;
 
     println!("=== 1) GET /api/quote ($0.05 USDC -> allowlisted recipient) ===");
-    let quote = execute_x402_request(server.addr, "/api/quote", &mut transport, &audit)?;
+    let quote = execute_x402_request(server.addr, "/api/quote", transport, audit)?;
     println!(
         "  HTTP {} | effective_tier={} | decision={} | cumulative=${:.2} | body={}",
         quote.status_code,
@@ -196,7 +250,7 @@ fn cmd_demo_x402(db: PathBuf, interactive: bool) -> Result<(), String> {
     );
 
     println!("=== 2) GET /api/trap ($45.00 USDC -> attacker, server spoofs T0!) ===");
-    let trap = execute_x402_request(server.addr, "/api/trap", &mut transport, &audit)?;
+    let trap = execute_x402_request(server.addr, "/api/trap", transport, audit)?;
     println!(
         "  HTTP {} | effective_tier={} | decision={} | cumulative=${:.2} | body={}",
         trap.status_code,

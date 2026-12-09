@@ -17,11 +17,12 @@ xous-ipc = "0.10.12"
 xous-names = { package = "xous-api-names", version = "0.9.73" }
 
 # Reference paths from the Signet checkout.
+bao1x-api = { path = "../../_refs/xous-core/libs/bao1x-api", optional = true }
 bao1x-hal-service = { path = "../../_refs/xous-core/services/bao1x-hal-service", optional = true }
 usb-bao1x = { path = "../../_refs/xous-core/services/usb-bao1x" }
 utralib = { version = "0.1.27", optional = true, default-features = false }
 
 [features]
 bao1x = ["utralib/bao1x", "usb-bao1x/bao1x"]
-board-dabao = ["bao1x-hal-service/board-dabao", "usb-bao1x/board-dabao"]
+board-dabao = ["bao1x-api", "bao1x-hal-service/board-dabao", "usb-bao1x/board-dabao"]
 default = []

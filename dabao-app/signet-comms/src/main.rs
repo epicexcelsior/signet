@@ -65,11 +65,15 @@ fn main() -> ! {
     log::set_max_level(log::LevelFilter::Info);
     log::info!("signet-comms started (PID={})", xous::process::id());
 
-    #[cfg(feature = "board-dabao")]
-    bao1x_hal_service::Hal::new().set_preemption(true);
-
     let tt = ticktimer::Ticktimer::new().unwrap();
     let xns = xous_names::XousNames::new().unwrap();
+    #[cfg(feature = "board-dabao")]
+    {
+        let _ = xns
+            .request_connection_blocking(bao1x_api::SERVER_NAME_BAO1X_HAL)
+            .expect("signet-comms: bao1x-hal-service unavailable");
+        bao1x_hal_service::Hal::new().set_preemption(true);
+    }
     let vault_cid = xns
         .request_connection_blocking(SERVER_NAME_SIGNET_VAULT)
         .expect("signet-comms: failed to connect to signet-vault");
@@ -86,15 +90,16 @@ fn main() -> ! {
             tt.sleep_ms(20).expect("signet-comms: USB wait failed");
         }
 
-        // The upstream binary hook returns at most SERIAL_BINARY_BUFLEN bytes per RX reply.
-        let chunk = usb.serial_wait_binary();
+        // Buffer all 64-byte USB-CDC packets in usb-bao1x until '\n' arrives so
+        // multi-packet NDJSON challenges cannot be stranded in serial_buf between calls.
+        let chunk = usb.serial_wait_ascii(Some('\n'));
         if usb.status() != UsbDeviceState::Configured {
             last_host_activity_ms = None;
             line_buf.clear();
             discard_until_nl = false;
             continue;
         }
-        for byte in chunk {
+        for byte in chunk.into_bytes() {
             if byte != b'\n' {
                 if !discard_until_nl {
                     if line_buf.len() == MAX_FRAME_BYTES {

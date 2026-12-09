@@ -737,11 +737,27 @@ fn wait_for_serial(serial: &File, events: libc::c_short, deadline: Instant) -> i
 
 #[cfg(unix)]
 fn write_all_deadline(serial: &mut File, mut request: &[u8], deadline: Instant) -> io::Result<()> {
+    // Upstream xous-core usb-bao1x/src/hw.rs uses a single 64-byte `serial_rx` buffer
+    // shared between the USB IRQ handler and the userspace `IrqSerialRx` consumer.
+    // Pacing host->device writes to <=32-byte chunks with a 5 ms gap prevents back-to-back
+    // USB High-Speed bulk packets from overwriting `serial_rx` before Xous drains it.
+    const USB_CDC_SAFE_CHUNK: usize = 32;
+    const USB_CDC_CHUNK_GAP: Duration = Duration::from_millis(5);
     while !request.is_empty() {
         wait_for_serial(serial, libc::POLLOUT, deadline)?;
-        match serial.write(request) {
+        let chunk = &request[..request.len().min(USB_CDC_SAFE_CHUNK)];
+        match serial.write(chunk) {
             Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
-            Ok(count) => request = &request[count..],
+            Ok(count) => {
+                request = &request[count..];
+                if !request.is_empty() {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        return Err(io::Error::new(io::ErrorKind::TimedOut, "serial timeout"));
+                    }
+                    std::thread::sleep(USB_CDC_CHUNK_GAP.min(remaining));
+                }
+            }
             Err(error)
                 if matches!(
                     error.kind(),

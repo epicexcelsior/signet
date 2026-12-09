@@ -118,3 +118,31 @@ The six-agent Codex (`gpt-6.2-sol`) audit led to a hardened v1 receipt contract,
 ### `PENDING ON SILICON` (Wednesday Morning Active Stage Gate)
 - Flash & run `./scripts/flash_dabao.sh bench-all-smoke` on the unified 830-pt breadboard (`OK`, `OK HOLD`, `DENY`, piezo confirm/danger chimes, fail-closed `PC8` red toggle `KILL_SWITCH`/`ARMED`, BIO Core 0 CW/CCW detents).
 - Flash & run `./scripts/flash_dabao.sh signet --hw-all` → verify `target/release/signet-proxy ping --usb /dev/ttyACM0` (`armed=true`) → run `./scripts/berlin_demo.sh --usb /dev/ttyACM0` → test physical `PC8` `KILL_SWITCH` override → log `LIVE ON SILICON` results here.
+
+## 2026-12-09 PM — Sprint 1 Full Silicon Gate PASSED (`bench-all-smoke` + `signet --hw-all` over USB-C)
+
+### `LIVE ON SILICON`
+- **Steps 3 & 4 (`bench-all-smoke`) PASSED:** All 5 unified breadboard controls verified live on CrossBar Dabao (`HMV91R`) with OLED prompts (`OK` `PC7`, `OK HOLD`, `DENY` `PB1`, piezo `PB2` chimes, fail-closed `PC8` red toggle `KILL_SWITCH`/`ARMED`, and BIO Core 0 `PC10`/`PC9` CW/CCW detents).
+- **Step 5 (`signet --hw-all` + `./scripts/berlin_demo.sh --usb /dev/ttyACM0`) PASSED:**
+  - Dabao enumerated as `1d50:6197 OpenMoko, Inc. Dabao` (`/dev/ttyACM0`) and displayed the live `ARMED` OLED screen.
+  - Hardware-provisioned secp256k1 compressed public key (Baochip-1x TRNG → RRAM keystore slot `140`): `02a96c9621e9b07e640141563e477997edb8d25f6f65a4e968c92b2fb5fcf94a3b`.
+  - Pre-demo ping: `OK: Dabao alive | armed=true | spent=$0.000000 | device_ts_ms=243810`.
+  - Full offline Berlin demo passed end-to-end on real silicon (`/tmp/signet-berlin-demo/audit.db`):
+    - Row 1: `tool_call`, `T3`, physical `DENY` (`git push --force origin main` blocked; bare Git remote unchanged; `spent=0`).
+    - Row 2: `x402_payment`, `T0`, `ALLOW` (`/api/quote` `$0.05` USDC auto-signed with 65-byte / 130-hex-char EIP-3009 secp256k1 signature; hardware RRAM OWC slot `128` permanently incremented `0 -> 5` ticks / `50,000` micro-USDC).
+    - Row 3: `x402_payment`, `T3`, physical `DENY` (`/api/trap` `$45.00` USDC rejected; `eip3009_signature=None`; `spent=50,000`).
+    - `verify-log` verified all 3 signed hardware receipts + rejected a 1-byte tampered DB copy.
+  - Post-demo ping confirmed hardware RRAM OWC persistence: `OK: Dabao alive | armed=true | spent=$0.050000 | device_ts_ms=440066` (`95` ticks / `$0.95` = `19` more `$0.05` T0 runs remaining on slot `128`).
+- **Three real-silicon USB/Xous bugs diagnosed and fixed:**
+  1. `dabao-app/signet-comms/src/main.rs`: Added blocking `SERVER_NAME_BAO1X_HAL` wait before `Hal::new().set_preemption(true)` (prevents `ServerNotFound` race against PID 7) and switched RX from `serial_wait_binary()` to `serial_wait_ascii(Some('\n'))` so multi-packet NDJSON frames are not stranded in `usb-bao1x::serial_buf`.
+  2. `crates/host-proxy/src/transport.rs`: Paced host→Dabao USB-CDC writes in `32`-byte chunks with a `5 ms` inter-chunk gap (`write_all_deadline`), working around upstream `_refs/xous-core/services/usb-bao1x/src/hw.rs:54,333` where a single 64-byte `serial_rx` buffer is overwritten by back-to-back High-Speed bulk OUT packets before `IrqSerialRx` drains it.
+  3. Linux xHCI `1d50:6196 -> 1d50:6197` re-enumeration trap: pressing `PROG` boots Xous underneath without always triggering a Linux USB disconnect; issuing a USB port reset (`sudo usbreset 1d50:6196` or probing unmounted `/dev/sda1` via `udisksctl mount -b /dev/sda1`) forces immediate re-enumeration to `1d50:6197`.
+
+### `COMPILED / SIMULATED`
+- `cargo test --workspace --locked`: **38/38 PASS** (`1` host unit + `25` host integration incl. `9` Linux PTY USB-CDC loopback + `12` protocol golden vectors).
+- `cargo clippy --workspace --all-targets --locked -- -D warnings` & `cargo fmt --all -- --check`: **PASS**.
+- `./scripts/flash_dabao.sh signet --hw-all --build-only`: **PASS** (`apps.uf2` `1.2M`, `_refs/xous-core` clean).
+
+### `PENDING ON SILICON`
+- Transfer locked circuit from 830-pt breadboard to travel-ready perfboard per [PERFBOARD_GUIDE.md](PERFBOARD_GUIDE.md) and verify `ping --usb /dev/ttyACM0` post-solder.
+- Verify physical `PC8` red-toggle mid-prompt `KILL_SWITCH` override on `signet --hw-all`.

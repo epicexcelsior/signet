@@ -24,9 +24,17 @@ pub struct Hardware {
 
 impl Hardware {
     pub fn new(_tt: &Ticktimer) -> Self {
-        #[cfg(feature = "hw-oled")]
+        #[cfg(any(feature = "hw-oled", feature = "hw-controls"))]
         {
+            #[cfg(feature = "hw-oled")]
             signet_oled::wait_for_hal();
+            #[cfg(all(feature = "hw-controls", not(feature = "hw-oled")))]
+            {
+                let xns = xous_names::XousNames::new().unwrap();
+                let _ = xns
+                    .request_connection_blocking(bao1x_api::SERVER_NAME_BAO1X_HAL)
+                    .expect("signet-vault: bao1x-hal-service unavailable");
+            }
             bao1x_hal_service::Hal::new().set_preemption(true);
         }
 

@@ -16,6 +16,7 @@
   1. **PASSED:** `bench-all-smoke` (Steps 3+4: `OK`, `OK HOLD`, `DENY`, piezo confirm/danger chimes, fail-closed `PC8` `KILL_SWITCH`/`ARMED`, and BIO Core 0 `ENC_A`/`ENC_B` CW/CCW detents), and
   2. **PASSED:** `signet --hw-all` over USB-C (Step 5: live `signet-proxy ping --usb /dev/ttyACM0`, `hook-claude --usb` T3 `git push --force` DENY, `demo-x402 --usb` `$0.05` T0 EIP-3009 ALLOW + `$45.00` T3 trap DENY, hardware RRAM OWC increment `$0.00 -> $0.05`, and `verify-log` including 1-byte tamper rejection).
 - **Next physical milestone (Berlin travel-proofing):** Transfer the verified breadboard circuit onto perfboard using [PERFBOARD_GUIDE.md](PERFBOARD_GUIDE.md) and re-verify `signet-proxy ping --usb /dev/ttyACM0` (0 OWC ticks).
+- **Resilience & hardening backlog:** See [RESILIENCE_TODO.md](RESILIENCE_TODO.md) for the permanent fixes tracked from real-silicon bring-up (upstream `usb-bao1x` RX ring buffer, `udev` `/dev/signet-dabao` + `1d50:6196` auto-recovery, HAL CI lint, OLED USB status footer, and `signet-proxy doctor`).
 - **Sprint 2 / Parked Scope (kept separate until after Berlin / CrossBar submission):** `ESP32-C6 BLE/Wi-Fi`, `Seeker phone`, `Solana badge`, `OpenSK FIDO2`, `CAD/enclosure`, and `Path B GPIO-HIL`. See [Owned Hardware Inventory & Pin Reserve](HARDWARE_PINOUT.md#owned-hardware-inventory--pin-reserve-sprint-2-parked).
 
 ## Live Status (2026-12-09 — Sprint 1 Full Silicon Gate PASSED)

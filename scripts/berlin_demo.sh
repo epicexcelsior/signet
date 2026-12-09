@@ -110,6 +110,33 @@ for cmd in cargo git python3; do
 done
 
 if [ "$MODE" = "usb" ]; then
+  if command -v lsusb >/dev/null 2>&1; then
+    if ! lsusb | grep -q '1d50:6197' && lsusb | grep -q '1d50:6196'; then
+      BAO_DEV="$(lsblk -rno PATH,LABEL 2>/dev/null | awk '$2=="BAOCHIP"{print $1; exit}')"
+      BAO_MNT=""
+      if [ -n "$BAO_DEV" ]; then
+        BAO_MNT="$(lsblk -rno MOUNTPOINT "$BAO_DEV" 2>/dev/null || true)"
+      fi
+      if [ -n "$BAO_DEV" ] && [ -z "$BAO_MNT" ] && command -v udisksctl >/dev/null 2>&1; then
+        echo "INFO: Dabao still enumerated as 1d50:6196 (boot1) with unmounted $BAO_DEV; triggering Linux USB re-enumeration check..."
+        udisksctl mount -b "$BAO_DEV" >/dev/null 2>&1 || true
+        sleep 2
+        # If Dabao genuinely IS still in boot1, unmount cleanly again so BAOCHIP isn't left mounted.
+        if lsusb | grep -q '1d50:6196'; then
+          if [ -n "$(lsblk -rno MOUNTPOINT "$BAO_DEV" 2>/dev/null || true)" ]; then
+            udisksctl unmount -b "$BAO_DEV" >/dev/null 2>&1 || true
+            sync
+          fi
+        fi
+      fi
+      if ! lsusb | grep -q '1d50:6197' && lsusb | grep -q '1d50:6196'; then
+        echo "ERROR: Dabao is enumerated as 1d50:6196 (boot1 bootloader), not 1d50:6197 (Xous)." >&2
+        echo "       If the OLED is blank, press PROG on Dabao to boot Xous." >&2
+        echo "       If the OLED already shows ARMED, run 'sudo usbreset 1d50:6196' and re-run." >&2
+        exit 1
+      fi
+    fi
+  fi
   if [ ! -e "$USB_PORT" ]; then
     echo "ERROR: Dabao USB-CDC device '$USB_PORT' does not exist (refusing to fall back to simulator)." >&2
     exit 1

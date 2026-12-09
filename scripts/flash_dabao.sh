@@ -157,3 +157,4 @@ if [ -n "$(lsblk -rno MOUNTPOINT "$DEV")" ]; then
 fi
 
 echo "=== FLASH COMPLETE & SAFELY UNMOUNTED — Press PROG on Dabao now! ==="
+echo "Tip: If OLED boots but 'lsusb' stays on 1d50:6196 (instead of 1d50:6197), run 'sudo usbreset 1d50:6196' or run './scripts/berlin_demo.sh --usb /dev/ttyACM0' (which auto-recovers)."

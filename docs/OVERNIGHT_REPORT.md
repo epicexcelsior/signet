@@ -1,5 +1,8 @@
 # Signet Overnight Sprint 1 Hardening Report
 
+> **Status update (2026-12-09 PM):** The Wednesday morning checklist's Sprint 1 gate (`bench-all-smoke` Steps 3+4 + `signet --hw-all` Step 5 over USB-C) **PASSED LIVE ON SILICON**; see [PM lab evidence](LAB_LOG.md).
+> Physical mid-prompt `PC8` override on `signet --hw-all` and perfboard transfer/post-solder checks remain pending; the overnight report below is historical.
+
 - **Branch:** `overnight/sprint1-hardening`
 - **Date (UTC):** `2026-12-09`
 - **Hardware Guardrail:** Zero physical hardware touches (CrossBar Dabao `HMV91R` unplugged throughout; zero USB flashes, zero `/dev/ttyACM0` access, zero hardware OWC ticks burned; `_refs/xous-core` unmodified; `docs/HARDWARE_PINOUT.md` untouched in Milestone 4).

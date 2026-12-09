@@ -16,14 +16,14 @@ CAD STEP files in `_refs/dabao/`: `baochip0-es.STEP` and `dabao_v3c_step.zip`.
 
 | Component | Status | Notes |
 |---|---|---|
-| **CrossBar Dabao (`dabao_v3c`, SN `HMV91R`)** | **VERIFIED LIVE (2026-12-07)** | Stepping `A0`, `boot1 v0.10.0-61-g5397e1b48`, factory Xous `dabao-console` verified over `/dev/ttyACM0`. Bare header pads — solder 2.54 mm pin headers before breadboard wiring. |
+| **CrossBar Dabao (`dabao_v3c`, SN `HMV91R`)** | **VERIFIED LIVE (Steps 1–5, through 2026-12-09)** | Stepping `A0`, `boot1 v0.10.0-61-g5397e1b48`; USB boot/console and integrated `signet --hw-all` verified over `/dev/ttyACM0`. Soldered 2.54 mm headers support the verified unified breadboard circuit. |
 | **2.42" OLED (`JOY-IT COM-OLED2.42`, SSD1309)** | **LIVE-VERIFIED PASS (2026-12-07)** | Backplate verified (`OEL1M0268FPC-C1-E`): `R19(0)` (`102`) + `R21(0)` (`102`) populated -> `BS1=0, BS2=0` = **4-wire SPI**. 3.3V native. Soldered, wired, and verified live with `dabao-app/oled-smoke` animated splash + wave. |
-| **ALPS Rotary Encoder** | **LOCKED: `ENC_A` `PC10`/`BIO26`, `ENC_B` `PC9`/`BIO25`** | Confirmed 360-deg mechanical quadrature encoder; center common to `GND`. Decoded on BIO Core 0 (`bio/quad_encoder/`); wired on unified breadboard, `bench-all-smoke` silicon verification pending. Optional push switch (`SW`) unused. |
+| **ALPS Rotary Encoder** | **LOCKED: `ENC_A` `PC10`/`BIO26`, `ENC_B` `PC9`/`BIO25`** | Confirmed 360-deg mechanical quadrature encoder; center common to `GND`. Decoded on BIO Core 0 (`bio/quad_encoder/`); CW/CCW detents PASSED LIVE ON SILICON in unified `bench-all-smoke` (2026-12-09). Optional push switch (`SW`) unused. |
 | **1.8" TFT (`RB-TFT1.8-T`)** | Sprint 2 parked | **OUT OF SCOPE for Sprint 1.** Held in reserve while Screen #1 (`COM-OLED2.42`) is locked. |
-| **Red-cap stop toggle switch** | **LOCKED: `KILL_SWITCH` `PC8`** | Active-low input with internal pull-up + Schmitt trigger. Closed to `GND` = `ARMED`; open/unwired = `KILL_SWITCH` (fail-closed). Wired on unified breadboard; `bench-all-smoke` silicon verification pending. |
+| **Red-cap stop toggle switch** | **LOCKED: `KILL_SWITCH` `PC8`** | Active-low input with internal pull-up + Schmitt trigger. Closed to `GND` = `ARMED`; open/unwired = `KILL_SWITCH` (fail-closed). `bench-all-smoke` transitions PASSED LIVE ON SILICON (2026-12-09); mid-prompt override on `signet --hw-all` remains pending. |
 | **3-position toggle switch** | Sprint 2 parked | **OUT OF SCOPE for Sprint 1.** Reserved for Sprint 2 mode/profile selector. |
-| **12×12 mm tactile buttons** | **LOCKED: `BTN_OK` `PC7`, `BTN_DENY` `PB1`** | Active-low inputs with internal pull-ups + Schmitt triggers; other legs to `GND`. Wired on unified breadboard; `bench-all-smoke` silicon verification pending. |
-| **Piezo buzzer** | **LOCKED: `PIEZO` `PB2` / `PWM1.2`** | Passive piezo `+` to 3.3V GPIO/PWM-capable output with 2 mA drive, `−` to `GND`. Wired on unified breadboard; `bench-all-smoke` confirm/danger chime silicon verification pending. |
+| **12×12 mm tactile buttons** | **LOCKED: `BTN_OK` `PC7`, `BTN_DENY` `PB1`** | Active-low inputs with internal pull-ups + Schmitt triggers; other legs to `GND`. `OK`, `OK HOLD`, and `DENY` PASSED LIVE ON SILICON in unified `bench-all-smoke` (2026-12-09). |
+| **Piezo buzzer** | **LOCKED: `PIEZO` `PB2` / `PWM1.2`** | Passive piezo `+` to 3.3V GPIO/PWM-capable output with 2 mA drive, `−` to `GND`. Confirm/danger chimes PASSED LIVE ON SILICON in unified `bench-all-smoke` (2026-12-09). |
 | **LEDs & current-limiting resistors** | Owned (Sprint 2 optional) | Armed/status visual indicators (`3.3V` safe resistor values: `220Ω–330Ω`); spare pin `PB5` reserved. |
 
 ## 2. Locked Screen #1 Wiring Table (`JOY-IT COM-OLED2.42`, 4-Wire SPI)
@@ -76,7 +76,7 @@ Matches Baochip's reference SPI2 mapping (`bao1x-hal::board::baosec::setup_displ
 
 ## 5. Locked Step 3 Wiring Table (`BTN_OK`, `BTN_DENY`, `PIEZO`)
 
-**Pinout LOCKED (2026-12-08); wired on the unified 830-point breadboard, silicon verification pending.** Keep the live-verified Step 2 OLED connected using its unchanged [SPI2 wiring](#2-locked-screen-1-wiring-table-joy-it-com-oled242-4-wire-spi). Because Steps 2–4 have zero pin conflicts, the active bench path verifies these controls inside `./scripts/flash_dabao.sh bench-all-smoke` on the unified breadboard; when wiring Step 3 from scratch or isolating a fault, keep Step 4 parts off-board and flash `buttons-piezo-smoke`. Unplug USB-C before changing any wires.
+**Pinout LOCKED (2026-12-08); PASSED LIVE ON SILICON (2026-12-09) on the unified 830-point breadboard via `bench-all-smoke`.** Keep the live-verified Step 2 OLED connected using its unchanged [SPI2 wiring](#2-locked-screen-1-wiring-table-joy-it-com-oled242-4-wire-spi). Because Steps 2–4 have zero pin conflicts, use `./scripts/flash_dabao.sh bench-all-smoke` to recheck these controls on the unified breadboard; when wiring Step 3 from scratch or isolating a fault, keep Step 4 parts off-board and flash `buttons-piezo-smoke`. Unplug USB-C before changing any wires.
 
 | Signal | Dabao Pin / Header # / BIO | Mode | Peripheral Connection / Ground Return |
 |---|---|---|---|
@@ -92,7 +92,7 @@ Matches Baochip's reference SPI2 mapping (`bao1x-hal::board::baosec::setup_displ
 
 ## 6. Locked Step 4 Wiring Table (`ENC_A`, `ENC_B`, `ENC_C`, `KILL_SWITCH`)
 
-**Pinout LOCKED (2026-12-08); wired on the unified 830-point breadboard, silicon verification pending.** Keep the live-verified Step 2 OLED connected for on-board feedback. On the unified 830-point breadboard, verify these signals via `./scripts/flash_dabao.sh bench-all-smoke`; when wiring Step 4 from scratch or isolating a Step 4 fault, disconnect the Step 3 buttons and piezo and flash `encoder-switch-smoke`. Unplug USB-C before changing any wires.
+**Pinout LOCKED (2026-12-08); PASSED LIVE ON SILICON (2026-12-09) on the unified 830-point breadboard via `bench-all-smoke`.** Keep the live-verified Step 2 OLED connected for on-board feedback. On the unified 830-point breadboard, recheck these signals via `./scripts/flash_dabao.sh bench-all-smoke`; when wiring Step 4 from scratch or isolating a Step 4 fault, disconnect the Step 3 buttons and piezo and flash `encoder-switch-smoke`. Unplug USB-C before changing any wires. Physical mid-prompt `PC8` override on the integrated `signet --hw-all` image remains **PENDING ON SILICON**.
 
 | Signal | Dabao Pin / Header # / BIO | Mode | Peripheral Connection / Ground Return |
 |---|---|---|---|
@@ -122,7 +122,7 @@ Matches Baochip's reference SPI2 mapping (`bao1x-hal::board::baosec::setup_displ
 
 ### Parked Owned Hardware — OUT OF SCOPE for Sprint 1
 
-All items below are owned and explicitly parked until the Sprint 1 [Active Stage Gate](CONTEXT.md#active-stage-gate) passes on silicon:
+All items below are owned and remain parked until after Berlin / CrossBar submission. The Sprint 1 [Active Stage Gate](CONTEXT.md#active-stage-gate) passed on silicon on 2026-12-09; this does not bring Sprint 2 integration into the current scope. `OpenSK FIDO2`, `CAD/enclosure`, and `Path B GPIO-HIL` also remain parked.
 
 | Owned Hardware | Sprint 1 Status | Sprint 2 Planned Role / Pin Reserve |
 |---|---|---|
@@ -139,6 +139,8 @@ Before powering any newly wired circuit, complete the Mentor Mode 3-bullet check
 
 1. **Step 1 — Bare Dabao USB check (`LIVE ON SILICON` PASS 2026-12-07):** Confirmed `HMV91R` (`boot1 v0.10.0-61-g5397e1b48`) mounts `BAOCHIP`, boots factory Xous `dabao-console`, and answers over `/dev/ttyACM0`.
 2. **Step 2 — Screen #1 (`COM-OLED2.42`, 4-wire SPI — `LIVE ON SILICON` PASS 2026-12-07 isolated & 2026-12-08 unified 830-pt breadboard):** Soldered 2.54 mm headers, wired the 7 SPI2 lines per [step2-oled-spi-wiring.png](hardware_photos/step2-oled-spi-wiring.png), flashed `oled-smoke` (`loader.uf2` + `xous.uf2` + `apps.uf2`), and verified the animated yellow `SIGNET` splash + ~14 FPS wave live on silicon. *(Subsequent flashes only need `apps.uf2`.)*
-3. **Steps 3 & 4 — Unified 830-point breadboard controls (`bench-all-smoke` — pinouts LOCKED, wired, silicon verification pending):** With Steps 2–4 wired on the unified 830-point breadboard (zero pin conflicts per [step3-buttons-piezo-wiring.png](hardware_photos/step3-buttons-piezo-wiring.png) and [step4-encoder-killswitch-wiring.png](hardware_photos/step4-encoder-killswitch-wiring.png)), run `./scripts/flash_dabao.sh bench-all-smoke`, press `PROG` after unmount, and follow the guided 5-step OLED checklist while capturing serial telemetry with `python3 scripts/serial_peek.py --seconds 45` (`OK`, `OK HOLD`, `DENY`, confirm/danger piezo chimes, red toggle `KILL_SWITCH`/`ARMED`, and BIO Core 0 CW/CCW detents).
+3. **Steps 3 & 4 — Unified 830-point breadboard controls (`bench-all-smoke` — `LIVE ON SILICON` PASS 2026-12-09):** The unified breadboard passed `OK`, `OK HOLD`, `DENY`, confirm/danger piezo chimes, red toggle `KILL_SWITCH`/`ARMED`, and BIO Core 0 CW/CCW detents. To repeat the smoke check with Steps 2–4 wired (zero pin conflicts per [step3-buttons-piezo-wiring.png](hardware_photos/step3-buttons-piezo-wiring.png) and [step4-encoder-killswitch-wiring.png](hardware_photos/step4-encoder-killswitch-wiring.png)), run `./scripts/flash_dabao.sh bench-all-smoke`, press `PROG` after unmount, and follow the guided OLED checklist with `python3 scripts/serial_peek.py --seconds 45`.
    - *Single-peripheral isolation fallback:* When wiring a new peripheral from scratch or isolating a channel fault, keep the other group off-board and flash `./scripts/flash_dabao.sh buttons-piezo-smoke` (Step 3 only: `PC7`/`PB1`/`PB2`) or `./scripts/flash_dabao.sh encoder-switch-smoke` (Step 4 only: `PC10`/`PC9`/`PC8`) with `python3 scripts/serial_peek.py --seconds 10`.
-4. **Step 5 — Full USB-C integration (`signet --hw-all` — Sprint 1 Stage Gate):** With all verified Steps 2–4 peripherals connected, flash `./scripts/flash_dabao.sh signet --hw-all`, verify `signet-proxy ping --usb /dev/ttyACM0`, and run end-to-end Claude Code `PreToolUse` (`hook-claude --usb`; see [claude-settings.usb.example.json](claude-settings.usb.example.json)) + `$45` x402 trap (`demo-x402 --usb`) approvals with `signet-proxy verify-log` (including a 1-byte tamper negative check).
+4. **Step 5 — Full USB-C integration (`signet --hw-all` — `LIVE ON SILICON` PASS 2026-12-09):** With verified Steps 2–4 connected, `signet-proxy ping --usb /dev/ttyACM0` and `./scripts/berlin_demo.sh --usb /dev/ttyACM0` passed: `git push --force origin main` T3 DENY (remote SHA unchanged), `/api/quote` `$0.05` T0 ALLOW with a 65-byte EIP-3009 signature and OWC slot `128` `0 → 5` ticks, `/api/trap` `$45.00` T3 DENY, and all 3 signed receipts verified plus 1-byte tamper rejected. [Lab evidence](LAB_LOG.md), [Live Claude hook template](claude-settings.usb.example.json)
+
+**`PENDING ON SILICON`:** Transfer the circuit to perfboard and run post-solder USB checks per [PERFBOARD_GUIDE.md](PERFBOARD_GUIDE.md); physically verify `PC8` mid-prompt override on `signet --hw-all`. Use simulator rehearsals to preserve the `95` remaining autonomous OWC ticks (`19` more `$0.05` runs) on `HMV91R` slot `128`. Upstream keystore caller ACLs and developer-mode/side-channel limitations remain unresolved. [OWC budget](CONTEXT.md#hardware-owc-demo-budget--rehearsal-rules), [Threat model](THREAT_MODEL.md)

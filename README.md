@@ -38,14 +38,16 @@ flowchart LR
 
 ## Reproducible Build & Verification Commands
 
-All commands below run completely offline from the repository root (zero hardware required for host/simulator/RTL checks):
+Run the host, simulator, firmware-build, and RTL checks below from the repository root without touching hardware. Dependencies and reference sources must already be available locally.
+
+Run the combined offline host/simulator checks with `./scripts/check_all.sh` (zero hardware OWC ticks). For a connected Dabao, `signet-proxy doctor --usb /dev/ttyACM0` diagnoses USB readiness, armed state, and the remaining autonomous budget using a heartbeat only. Post-solder hardware diagnostics remain **`PENDING ON SILICON`**.
 
 ```bash
-# 1. Host workspace unit, protocol golden-vector, and Linux PTY USB-CDC loopback tests (38 tests)
-cargo test --workspace
+# 1. Host workspace unit, protocol golden-vector, and Linux PTY USB-CDC loopback tests
+cargo test --workspace --locked
 
 # 2. Strict lint & formatting gates
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all -- --check
 
 # 3. Independent pure-Python cryptographic verification (EIP-712/EIP-3009 + SIGNET_RECEIPT_V1 + 9 negative break-it tests)
@@ -69,23 +71,27 @@ cp bio/quad_encoder/quad_encoder.jsonc _refs/bio-sim/configs/quad_encoder.jsonc
 (cd _refs/bio-sim && CONTAINER_ENGINE=docker ./container-run configs/quad_encoder.jsonc)
 ```
 
-> **OWC Hardware Budget Warning:** Never loop live `T0` payments against physical Dabao silicon during rehearsal. Each live `$0.05` `T0` approval permanently burns `5` of the `100` autonomous OWC ticks (`20` runs max before `T3` escalation). Always use `./scripts/berlin_demo.sh --sim` for rehearsals and reserve `./scripts/berlin_demo.sh --usb /dev/ttyACM0` for silicon gate checks and live demos.
+> **OWC Hardware Budget:** As of the 2026-12-09 silicon gate, Dabao `HMV91R` has **`95/100` autonomous ticks remaining** on hardware OWC slot `128` (`5` consumed; `$0.95` / `19` more `$0.05` T0 runs). Each live `$0.05` approval permanently consumes `5` ticks. Use `./scripts/berlin_demo.sh --sim` for rehearsals. At the `100`-tick autonomous ceiling, rotate to the next unused application OWC slot (`129..=255`) and increment `policy_epoch` together; see [OWC budget and rotation rules](docs/CONTEXT.md#hardware-owc-demo-budget--rehearsal-rules).
 
 ## Verified Proof Matrix
 
-Signet strictly separates live silicon evidence from compiled/simulated verification and pending hardware gates:
+**Sprint 1 Silicon Gate PASSED on 2026-12-09:** `bench-all-smoke` Steps 3+4 and `signet --hw-all` Step 5 over USB-C. The matrix separates observed silicon evidence from compiled/simulated checks and remaining physical work.
 
 | Verification Item | Status | Evidence & Scope |
 |---|---|---|
 | Bare Dabao (`SN: HMV91R`, Stepping `A0`, `boot1 v0.10.0-61-g5397e1b48`) USB-C boot & console | **`LIVE ON SILICON`** | Step 1 PASS (`1d50:6196` `boot1` + `1d50:6197` Xous console over `/dev/ttyACM0`). [Lab Log](docs/LAB_LOG.md) |
 | 2.42" `JOY-IT COM-OLED2.42` (SSD1309, 4-wire SPI2 `PC0`–`PC3` + `PC12` RST) | **`LIVE ON SILICON`** | Step 2 PASS on isolated rig (2026-12-07) and full 830-pt breadboard (2026-12-08) with animated splash + `/dev/ttyACM0` telemetry. [Lab Log](docs/LAB_LOG.md) |
-| Protocol, Host Proxy & Linux PTY USB-CDC Loopback Suite | **`COMPILED / SIMULATED`** | `cargo test --workspace` **38/38 PASS** (`12` `signet-proto` golden vectors + `1` host unit + `25` host integration incl. `9` PTY loopback tests); `clippy -D warnings` & `cargo fmt --check` PASS. |
+| Protocol, Host Proxy & Linux PTY USB-CDC Loopback Suite | **`COMPILED / SIMULATED`** | `cargo test --workspace --locked` **45/45 PASS** (`12` `signet-proto` golden vectors + `4` host unit + `29` host integration incl. `13` PTY loopback tests); `clippy -D warnings`, `cargo fmt --check`, and `./scripts/check_all.sh` PASS. |
 | Independent Pure-Python Cryptographic Verifier | **`COMPILED / SIMULATED`** | `python3 -B scripts/verify_crypto_independent.py` PASS: exact `EIP-712` / `EIP-3009` + `SIGNET_RECEIPT_V1` + `SIGNET_AUDIT_V2` match against live Rust `k256` output + **9/9 negative tamper/malleability/v-flip rejections**. [Crypto Proof](docs/crypto_verify_proof.txt) |
 | Offline Berlin Demo Harness (`--sim`) | **`COMPILED / SIMULATED`** | `./scripts/berlin_demo.sh --sim` PASS: blocks `git push --force origin main` (`T3 DENY`, bare remote SHA untouched), executes `/api/quote` (`HTTP 200`, `T0 ALLOW`) & `/api/trap` (`HTTP 402`, `T3 DENY`), verifies 3-row hash chain, and rejects 1-byte SQLite tamper (`exit=1`). |
 | BIO Core 0 Quadrature Encoder RTL Simulation | **`COMPILED / SIMULATED`** | Unmodified Baochip-1x `bio_bdma_wrapper.sv` Verilator sim (700 MHz fclk, 10 MHz quantum, 69 words, 34,000 cycles, adversarial 2-bit jumps) drained RX FIFO0 `[+1, +1, -1]`. [BIO Sim Proof](docs/bio_sim_proof.txt) |
 | Detached Xous Dabao Firmware Images (`apps.uf2`) | **`COMPILED / SIMULATED`** | All 5 UF2 targets (`oled-smoke`, `buttons-piezo-smoke`, `encoder-switch-smoke`, `bench-all-smoke`, `signet --hw-all`) compile with `0` Signet warnings via `./scripts/flash_dabao.sh <target> --build-only` (`wait_for_hal()` race fix + OWC wear-limit guard included). |
-| Unified Breadboard Controls (`bench-all-smoke`: Steps 3+4) | **`PENDING ON SILICON`** | `BTN_OK` (`PC7`), `BTN_DENY` (`PB1`), `PIEZO` (`PB2`), `ENC_A`/`ENC_B` (`PC10`/`PC9` on BIO Core 0), and fail-closed `KILL_SWITCH` (`PC8`) wired on 830-pt breadboard; awaiting live flash & 5-check run. |
-| End-to-End USB-C Hardware Approval (`signet --hw-all`: Step 5) | **`PENDING ON SILICON`** | Live `signet-proxy ping --usb /dev/ttyACM0`, `./scripts/berlin_demo.sh --usb /dev/ttyACM0`, physical `PC8` `KILL_SWITCH` override, and silicon-signed `verify-log` tamper check. |
+| Unified Breadboard Controls (`bench-all-smoke`: Steps 3+4) | **`LIVE ON SILICON`** | PASS (2026-12-09), unified 830-pt breadboard: `BTN_OK` (`PC7`) tap/hold, `BTN_DENY` (`PB1`), `PIEZO` (`PB2`) confirm/danger chimes, `ENC_A`/`ENC_B` (`PC10`/`PC9` on BIO Core 0) CW/CCW detents, and fail-closed `KILL_SWITCH`/`ARMED` (`PC8`). [Lab Log](docs/LAB_LOG.md) |
+| End-to-End USB-C Hardware Approval (`signet --hw-all`: Step 5) | **`LIVE ON SILICON`** | PASS (2026-12-09), `signet-proxy ping --usb /dev/ttyACM0` + `./scripts/berlin_demo.sh --usb /dev/ttyACM0`: Row 1 `tool_call` (`git push --force origin main`) OLED + `PB1` `T3 DENY`, bare remote SHA unchanged; Row 2 `/api/quote` `$0.05` USDC `T0 ALLOW`, 65-byte EIP-3009 secp256k1 signature, hardware OWC slot `128` `0 → 5` ticks; Row 3 `/api/trap` `$45.00` USDC `T3 DENY`. `verify-log` verified all 3 signed rows and rejected a 1-byte tampered copy. [Lab Log](docs/LAB_LOG.md) |
+| Perfboard transfer and post-solder USB diagnostics | **`PENDING ON SILICON`** | Transfer the verified circuit and recheck `ping --usb /dev/ttyACM0` / `doctor --usb /dev/ttyACM0`; see [Perfboard Guide](docs/PERFBOARD_GUIDE.md). |
+| Integrated mid-prompt `KILL_SWITCH` override | **`PENDING ON SILICON`** | Physically open `PC8` during a pending `signet --hw-all` challenge and verify fail-closed rejection. The smoke-test switch pass does not establish this integrated check. |
+
+The Step 5 hardware-provisioned compressed secp256k1 public key is `02a96c9621e9b07e640141563e477997edb8d25f6f65a4e968c92b2fb5fcf94a3b` (RRAM application key `140`, absolute slot `524`). Upstream keystore per-PID/per-slot ACLs remain a Sprint 1b/2 hardening item. Sprint 2 scope (`ESP32-C6 BLE/Wi-Fi`, `Seeker phone`, `Solana badge`, `OpenSK FIDO2`, `CAD/enclosure`, `Path B GPIO-HIL`) remains parked after the gate pass.
 
 ## Documentation & Proof Artifacts
 
@@ -95,6 +101,8 @@ Signet strictly separates live silicon evidence from compiled/simulated verifica
 - [Keystore Caller-Gate & Per-Slot ACL Plan (Sprint 1b/2)](docs/KEYSTORE_ACL_PLAN.md)
 - [Architecture Decision Records (ADR-001 to ADR-006)](docs/ADR.md)
 - [Hardware Pinout, Safety Rules & Bring-Up Sequence](docs/HARDWARE_PINOUT.md)
+- [Perfboard Transfer & Post-Solder Checks](docs/PERFBOARD_GUIDE.md)
+- [Resilience & Long-Term Hardening Backlog](docs/RESILIENCE_TODO.md)
 - [BIO Verilator RTL Simulation Proof](docs/bio_sim_proof.txt)
 - [Independent Pure-Python Crypto Verification Proof](docs/crypto_verify_proof.txt)
 - [Lab Log (Live Silicon vs. Compiled/Simulated Ledger)](docs/LAB_LOG.md)

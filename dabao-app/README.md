@@ -4,11 +4,12 @@
 
 | Step | App | First observable signal |
 |---|---|---|
-| 2 | `oled-smoke` | The SSD1309 shows the animated SIGNET boot splash and then the SPI2 status screen with a wave at about 14 frames per second. |
-| 3 | `buttons-piezo-smoke` | Press and release OK or DENY to see the button events. Hold OK for more than 800 ms to see `OK HOLD`. The piezo plays about 2 kHz on OK press and hold, and about 800 Hz on DENY press. |
-| 4 | `encoder-switch-smoke` | Each encoder detent logs `CW pos=…` or `CCW pos=…`. The switch reports `ARMED` on low and `KILL_SWITCH` on high or open. |
+| 2 | `oled-smoke` | **PASSED on live silicon (2026-12-07 & 2026-12-08 on full 830-pt breadboard).** The SSD1309 shows the animated SIGNET boot splash and then the SPI2 status screen with a wave at about 14 frames per second. |
+| 3 | `buttons-piezo-smoke` | With the verified Step 2 OLED connected, press and release `BTN_OK` (`PC7`) or `BTN_DENY` (`PB1`) to see live `OK`/`DENY` events on the OLED and 1 Hz/event serial log. Hold OK for more than 800 ms to see `OK HOLD`. The `PB2` piezo plays distinct confirm (2 kHz / rising 2→2.6 kHz) and danger (800→520 Hz) chimes. |
+| 4 | `encoder-switch-smoke` | With the verified OLED connected, turn `ENC_A`/`ENC_B` (`PC10`/`BIO26`, `PC9`/`BIO25`) to see live BIO `+1`/`−1` scrolling while armed and serial `CW pos=…`/`CCW pos=…` + 1 Hz heartbeat. The red toggle (`PC8`) reports `ARMED` when closed to GND (`LOW`); opening it (`HIGH`, including unwired) instantly shows the OLED `KILL_SWITCH` lock. |
+| 3+4 | `bench-all-smoke` | Guided all-in-one OLED checklist for a fully wired breadboard: initializes OLED first (`1/4`..`4/4`), then walks through `OK`, `OK HOLD`, `DENY`, red toggle `KILL_SWITCH`/`ARMED`, and BIO Core 0 CW/CCW turns with live `[X]` checkmarks and 1 Hz USB-CDC telemetry. |
 
-Use the [Dabao pinout and bring-up order](../docs/HARDWARE_PINOUT.md#monday-bring-up). Steps 3 and 4 log events to Xous and to a configured USB-CDC connection. Each smoke image configures the pins for its own step. The Step 4 image loads the checked-in quadrature firmware onto BIO Core 0 and uses FIFO0 at a target sample rate of 20 kHz with 16 samples of debounce.
+Use the [Dabao pinout and bring-up order](../docs/HARDWARE_PINOUT.md#monday-bring-up). Step 3 and Step 4 pinouts are locked; isolated bench verification is pending. Keep Step 4 parts off-board during Step 3, then disconnect Step 3 controls for Step 4; retain the verified OLED for both tests. Both smoke images configure their controls and the OLED, and log events to Xous and to a configured USB-CDC connection (`python3 scripts/serial_peek.py --seconds 10`). The Step 4 image loads the checked-in quadrature firmware onto BIO Core 0 and uses FIFO0 at a target sample rate of 20 kHz with 16 samples of debounce.
 
 ## Integrated image
 
@@ -31,7 +32,7 @@ The upstream Dabao `keystore` registers with unlimited connections and enables a
 Install the Xous target standard library for Rust 1.100.1. From the Signet root, copy these packages and adjust relative paths in the copies.
 
 ```bash
-packages=(signet-ipc signet-comms signet-vault signet-oled oled-smoke buttons-piezo-smoke encoder-switch-smoke)
+packages=(signet-ipc signet-comms signet-vault signet-oled oled-smoke buttons-piezo-smoke encoder-switch-smoke bench-all-smoke)
 for package in "${packages[@]}"; do
   mkdir "_refs/xous-core/apps-dabao/$package"
   cp -R "dabao-app/$package/Cargo.toml" "dabao-app/$package/src" "_refs/xous-core/apps-dabao/$package/"
@@ -53,6 +54,7 @@ Add the packages to the existing `[workspace].members` array in `Cargo.toml`.
   "apps-dabao/oled-smoke",
   "apps-dabao/buttons-piezo-smoke",
   "apps-dabao/encoder-switch-smoke",
+  "apps-dabao/bench-all-smoke",
 ```
 
 Run the command for the image you want. Copy the generated UF2 files to a named directory before building a different image, since each build writes to the same output paths.
@@ -61,6 +63,7 @@ Run the command for the image you want. Copy the generated UF2 files to a named 
 cargo +1.100.1 xtask dabao oled-smoke --no-timestamp
 cargo +1.100.1 xtask dabao buttons-piezo-smoke --no-timestamp
 cargo +1.100.1 xtask dabao encoder-switch-smoke --no-timestamp
+cargo +1.100.1 xtask dabao bench-all-smoke --no-timestamp
 cargo +1.100.1 xtask dabao signet-comms signet-vault --no-timestamp \
   --app-feature signet-vault/hw-oled --app-feature signet-vault/hw-controls
 ```

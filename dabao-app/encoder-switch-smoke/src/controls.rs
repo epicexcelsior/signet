@@ -49,7 +49,12 @@ pub struct Encoder {
 }
 
 impl Encoder {
+    #[allow(dead_code)]
     pub fn new() -> Self {
+        Self::try_new().expect("encoder: BIO Core 0 initialization failed")
+    }
+
+    pub fn try_new() -> Result<Self, String> {
         let (pin_a, bio_a) = ENCODER_A;
         let (pin_b, bio_b) = ENCODER_B;
         let mut bio = Bio::new();
@@ -60,7 +65,7 @@ impl Encoder {
             .pin(bio_b);
         let grant = bio
             .claim_resources(&spec)
-            .expect("encoder: BIO Core 0/FIFO0 unavailable");
+            .map_err(|e| format!("claim:{e:?}"))?;
 
         let iox = IoxHal::new();
         setup_pulled_up_input(&iox, pin_a);
@@ -72,13 +77,13 @@ impl Encoder {
         };
         let actual_hz = bio
             .init_core(BioCore::Core0, (&code, None), config)
-            .expect("encoder: could not initialize BIO Core 0");
+            .map_err(|e| format!("init:{e:?}"))?;
         log::info!("encoder: BIO Core 0 sample frequency {actual_hz:?} Hz");
 
         // SAFETY: Encoder owns the handle for the entire lifetime of its CSR view.
         let fifo_handle = unsafe { bio.get_core_handle(Fifo::Fifo0) }
-            .expect("encoder: FIFO0 mapping failed")
-            .expect("encoder: FIFO0 already mapped");
+            .map_err(|e| format!("fifo:{e:?}"))?
+            .ok_or_else(|| String::from("fifo:busy"))?;
         let mut fifo = CoreCsr::from_handle(&fifo_handle);
 
         bio.setup_io_config(IoConfig {
@@ -86,15 +91,15 @@ impl Encoder {
             mode: IoConfigMode::SetOnly,
             ..IoConfig::default()
         })
-        .expect("encoder: BIO pin mapping failed");
+        .map_err(|e| format!("iocfg:{e:?}"))?;
         bio.set_core_run_state(&grant, true);
         for word in [u32::from(bio_a), u32::from(bio_b), DEBOUNCE_SAMPLES] {
             fifo.csr.wo(bio_bdma::SFR_TXF0, word);
         }
-        Self {
+        Ok(Self {
             fifo,
             _fifo_handle: fifo_handle,
-        }
+        })
     }
 
     pub fn poll(&self) -> Option<i32> {

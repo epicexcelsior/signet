@@ -64,6 +64,11 @@ impl Buttons {
         self.iox.get_gpio_pin_value(port, pin) == IoxValue::Low
     }
 
+    #[allow(dead_code)]
+    pub fn ok_pressed(&self) -> bool {
+        self.pressed(OK)
+    }
+
     pub fn deny_pressed(&self) -> bool {
         self.pressed(DENY)
     }
@@ -80,11 +85,21 @@ impl Buttons {
     }
 
     pub fn chirp(&self, deny: bool, hold: bool) {
-        let (half_period_us, cycles) = match (deny, hold) {
-            (true, _) => (625, 40),      // 800 Hz, about 50 ms
-            (false, true) => (250, 100), // 2 kHz, about 50 ms
-            (false, false) => (250, 50), // 2 kHz, about 25 ms
-        };
+        match (deny, hold) {
+            (true, _) => {
+                self.tone(625, 24); // 800 Hz -> 520 Hz, descending danger alarm
+                self.tone(962, 18);
+            }
+            (false, true) => {
+                self.tone(250, 60); // 2 kHz -> 2.6 kHz, rising hold confirmation
+                self.tone(192, 90);
+            }
+            (false, false) => self.tone(250, 60), // 2 kHz, about 30 ms
+        }
+        self.iox.set_gpio_pin_value(PIEZO.0, PIEZO.1, IoxValue::Low);
+    }
+
+    fn tone(&self, half_period_us: u32, cycles: u32) {
         let spins = self.spins_per_ms * half_period_us / 1_000;
         for _ in 0..cycles {
             self.iox
@@ -107,13 +122,16 @@ fn calibrate_spin(tt: &Ticktimer) -> u32 {
     // while the board is running so the GPIO can toggle twice per audio period.
     const BATCH: u32 = 4096;
     let start_ms = tt.elapsed_ms();
-    let mut iterations = 0;
+    let mut iterations = 0u32;
     loop {
         spin(BATCH);
-        iterations += BATCH;
-        let elapsed_ms = tt.elapsed_ms() - start_ms;
+        iterations = iterations.saturating_add(BATCH);
+        let elapsed_ms = tt.elapsed_ms().saturating_sub(start_ms);
         if elapsed_ms >= 16 {
             return (iterations / elapsed_ms as u32).max(1);
+        }
+        if iterations >= 32_000_000 {
+            return 20_000;
         }
     }
 }

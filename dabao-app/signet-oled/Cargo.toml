@@ -12,3 +12,4 @@ log = "0.4.14"
 ticktimer = { package = "xous-api-ticktimer", version = "0.9.72" }
 utralib = { version = "0.1.27", default-features = false, features = ["bao1x", "std"] }
 xous = "0.9.71"
+xous-names = { package = "xous-api-names", version = "0.9.73" }

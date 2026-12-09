@@ -9,6 +9,18 @@ use bao1x_hal::udma::{Spim, SpimClkPha, SpimClkPol, SpimCs, SpimEndian};
 use bao1x_hal_service::{ClockManager, UdmaGlobal};
 
 pub const OLED_W: usize = 128;
+
+/// Block until PID 7 (`bao1x-hal-service`) registers `SERVER_NAME_BAO1X_HAL`.
+///
+/// Upstream `Hal::new()`, `IoxHal::new()`, `UdmaGlobal::new()`, and `ClockManager::new()`
+/// call non-blocking `XousNames::request_connection`, which panics with `ServerNotFound`
+/// if a detached Dabao app starts before `bao1x-hal-service` finishes registering.
+pub fn wait_for_hal() {
+    let xns = xous_names::XousNames::new().unwrap();
+    let _ = xns
+        .request_connection_blocking(bao1x_api::SERVER_NAME_BAO1X_HAL)
+        .expect("signet-oled: bao1x-hal-service unavailable");
+}
 const OLED_H: usize = 64;
 const REVIEW_COLUMNS: usize = 20;
 const REVIEW_ROWS: usize = 4;
@@ -32,6 +44,7 @@ pub struct Ssd1309 {
 
 impl Ssd1309 {
     pub fn init(tt: &ticktimer::Ticktimer) -> Result<Self, xous::Error> {
+        wait_for_hal();
         let iox = IoxHal::new();
 
         // SPI2 CLK (PC0), MOSI (PC1), CS0 (PC3) -> AF2 (matches baosec::setup_display_pins)

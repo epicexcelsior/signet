@@ -25,7 +25,10 @@ pub struct Hardware {
 impl Hardware {
     pub fn new(_tt: &Ticktimer) -> Self {
         #[cfg(feature = "hw-oled")]
-        bao1x_hal_service::Hal::new().set_preemption(true);
+        {
+            signet_oled::wait_for_hal();
+            bao1x_hal_service::Hal::new().set_preemption(true);
+        }
 
         #[cfg(feature = "hw-controls")]
         let stop = encoder::StopSwitch::new();

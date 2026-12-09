@@ -5,6 +5,7 @@
 #   ./scripts/flash_dabao.sh oled-smoke [--full] [--build-only]
 #   ./scripts/flash_dabao.sh buttons-piezo-smoke [--full] [--build-only]
 #   ./scripts/flash_dabao.sh encoder-switch-smoke [--full] [--build-only]
+#   ./scripts/flash_dabao.sh bench-all-smoke [--full] [--build-only]
 #   ./scripts/flash_dabao.sh signet [--hw-all | --hw-oled | --bench-armed] [--full] [--build-only]
 #
 # Safety guarantees:
@@ -82,7 +83,7 @@ XTASK_ARGS=(dabao)
 APP_FEATURES=()
 
 # Stage all dabao-app packages so sibling #[path = "..."] modules always resolve.
-for pkg in signet-ipc signet-oled oled-smoke buttons-piezo-smoke encoder-switch-smoke signet-comms signet-vault; do
+for pkg in signet-ipc signet-oled oled-smoke buttons-piezo-smoke encoder-switch-smoke bench-all-smoke signet-comms signet-vault; do
   stage_pkg "$pkg"
 done
 
@@ -96,6 +97,9 @@ case "$TARGET" in
   encoder-switch-smoke)
     XTASK_ARGS+=(encoder-switch-smoke)
     ;;
+  bench-all-smoke)
+    XTASK_ARGS+=(bench-all-smoke)
+    ;;
   signet)
     XTASK_ARGS+=(signet-comms signet-vault)
     [ "$HW_OLED" = 1 ] && APP_FEATURES+=(--app-feature signet-vault/hw-oled)
@@ -103,7 +107,7 @@ case "$TARGET" in
     [ "$BENCH_ARMED" = 1 ] && APP_FEATURES+=(--app-feature signet-vault/dev-sim-armed)
     ;;
   *)
-    echo "Unknown target '$TARGET'. Expected: oled-smoke | buttons-piezo-smoke | encoder-switch-smoke | signet" >&2
+    echo "Unknown target '$TARGET'. Expected: oled-smoke | buttons-piezo-smoke | encoder-switch-smoke | bench-all-smoke | signet" >&2
     exit 2
     ;;
 esac

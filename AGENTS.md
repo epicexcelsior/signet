@@ -15,12 +15,13 @@ These rules govern every coding, documentation, and hardware bring-up session in
   - `PB11` (Pin 27 / BIO11 / I2C0SCL) and `PB12` (Pin 26 / BIO12 / I2C0SDA): I2C0 bus reserved for I2C peripherals.
   - `PB4` (Pin 34 / BIO4): Reserved per project pinout policy.
 - **Flashing safety:** Always run `sync` and cleanly unmount the `BAOCHIP` USB mass-storage volume before pressing `PROG` (or `RESET`) on Linux. Prefer `./scripts/flash_dabao.sh <target>` (uses `cargo +1.100.1` and enforces `sync` + `udisksctl unmount` + `_refs/xous-core` cleanup). Never unplug during a `boot1` updater run.
-- **Screen #1 (`JOY-IT COM-OLED2.42`, SSD1309, 4-wire SPI) is LOCKED & LIVE-VERIFIED (2026-12-07)** on `SPI2` (`PC0`/`PC1`/`PC2`/`PC3` + `PC12` RST + `3V3`/`GND`) per `docs/HARDWARE_PINOUT.md`. Step 3 (`OK` `PC7`, `DENY` `PB1`, `PIEZO` `PB2`) and Step 4 (`ALPS A` `PC10`/`BIO26`, `B` `PC9`/`BIO25`, `Stop-Switch` `PC8`) are pre-built candidate pinouts pending isolated hardware verification.
+- **Xous HAL startup race (mandatory):** Always call `signet_oled::wait_for_hal()` (blocking `XousNames::request_connection_blocking(SERVER_NAME_BAO1X_HAL)`) before `Hal::new()`, `IoxHal::new()`, or `Ssd1309::init()` in any detached Dabao app — upstream `Hal::new()` is non-blocking and panics with `ServerNotFound` if the app races ahead of PID 7 (`bao1x-hal-service`).
+- **Screen #1 (`JOY-IT COM-OLED2.42`, SSD1309, 4-wire SPI) is LOCKED & LIVE-VERIFIED (2026-12-07; Step 2 PASSED)** on `SPI2` (`PC0`/`PC1`/`PC2`/`PC3` + `PC12` RST + `3V3`/`GND`) per `docs/HARDWARE_PINOUT.md`. Step 3 (`BTN_OK` `PC7`, `BTN_DENY` `PB1`, `PIEZO` `PB2`) and Step 4 (`ENC_A` `PC10`/`BIO26`, `ENC_B` `PC9`/`BIO25`, `KILL_SWITCH` `PC8`) are LOCKED pinouts (pending bench verification).
 - See `.agents/skills/signet-dabao-bringup/SKILL.md` for verified Baochip-1x SPI2/BIO/Xous driver traps and flashing runbooks.
 
 ## 3. Lab Bring-Up & Mentor Mode
 - **Isolate 1 peripheral per change.** Never wire or test two new peripherals (e.g., OLED + rotary encoder) in the same step. Verify each peripheral independently before integration.
-- Bring up Screen #1 alone, then the encoder alone, then integrate them. Follow the [bus-specific probe and image selection](docs/HARDWARE_PINOUT.md#monday-bring-up) in the pinout.
+- Bring up Screen #1 alone first; retain the verified OLED for live feedback during the isolated Step 3 and Step 4 tests. Keep Step 4 parts off-board during Step 3 and disconnect Step 3 controls during Step 4, then integrate all verified controls in Step 5. Follow the [bus-specific probe and image selection](docs/HARDWARE_PINOUT.md#monday-bring-up) in the pinout.
 - **Mentor Mode 3-bullet wiring check** before powering any newly wired breadboard circuit:
   1. **Power & voltage check:** Confirm 3.3V rail (`3V3`, Pin 36) and common `GND` — zero 5V (`VBUS`) on logic pins.
   2. **Signal & reserved-pin check:** Confirm each wire against `docs/HARDWARE_PINOUT.md` and verify `PB13`/`PB14`/`PC13` are untouched.

@@ -1,0 +1,21 @@
+[package]
+name = "bench-all-smoke"
+version = "0.1.0"
+edition = "2021"
+description = "Combined Step 3+4 hardware bench smoke test (OLED + OK/DENY + piezo + BIO encoder + kill switch)"
+
+[dependencies]
+bao1x-api = { path = "../../_refs/xous-core/libs/bao1x-api", features = ["std"] }
+bao1x-hal = { path = "../../_refs/xous-core/libs/bao1x-hal", features = ["std"] }
+bao1x-hal-service = { path = "../../_refs/xous-core/services/bao1x-hal-service" }
+log = "0.4.14"
+log-server = { package = "xous-api-log", version = "0.1.71" }
+signet-oled = { path = "../signet-oled" }
+ticktimer = { package = "xous-api-ticktimer", version = "0.9.72" }
+usb-bao1x = { path = "../../_refs/xous-core/services/usb-bao1x" }
+utralib = { version = "0.1.27", optional = true, default-features = false }
+xous = "0.9.71"
+
+[features]
+bao1x = ["utralib/bao1x", "usb-bao1x/bao1x"]
+board-dabao = ["bao1x-hal/board-dabao", "bao1x-hal-service/board-dabao", "usb-bao1x/board-dabao"]

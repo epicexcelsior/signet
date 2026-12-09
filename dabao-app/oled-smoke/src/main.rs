@@ -21,6 +21,7 @@ fn main() -> ! {
     log::set_max_level(log::LevelFilter::Info);
     log::info!("oled-smoke started (PID={})", xous::process::id());
 
+    signet_oled::wait_for_hal();
     let hal = Hal::new();
     hal.set_preemption(true);
 

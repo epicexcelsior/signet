@@ -52,6 +52,36 @@ The six-agent Codex (`gpt-6.2-sol`) audit led to a hardened v1 receipt contract,
     - `encoder-switch-smoke`: `apps.uf2` `274K`
     - `signet --hw-all` (`signet-comms` + `signet-vault` with `hw-oled` & `hw-controls`): `apps.uf2` `1.2M`
 - **Visual wiring guides, flash helper & project skill:**
-  - Generated and visually verified annotated photo diagrams `docs/hardware_photos/step3-buttons-piezo-wiring.png` and `docs/hardware_photos/step4-encoder-switch-wiring.png`.
+  - Generated and visually verified annotated photo diagrams `docs/hardware_photos/step3-buttons-piezo-wiring.png` and `docs/hardware_photos/step4-encoder-killswitch-wiring.png` (current Step 4 filename).
   - Added `scripts/flash_dabao.sh` (`bash -n` PASS) and project-local runbook skill `.agents/skills/signet-dabao-bringup/SKILL.md`; updated `AGENTS.md`, `docs/HARDWARE_PINOUT.md`, `docs/PROTOCOL.md`, `docs/CONTEXT.md`, and `docs/SESSION_DIGEST.md`.
 - **Remaining physical verification:** Step 3 buttons/piezo bench run, Step 4 ALPS encoder + stop-switch bench run, and Step 5 live `/dev/ttyACM0` end-to-end `signet-proxy` <-> Dabao approval & tamper-proof audit verification.
+
+## 2026-12-08 — Bench Prep: Step 2 PASSED, Steps 3–4 Pinouts LOCKED
+
+- **Step 2 PASSED on real silicon:** The 2026-12-07 live OLED splash + wave result remains the baseline; keep its verified SPI2 wiring connected for Step 3 and Step 4 display feedback.
+- **Step 3 & Step 4 pinouts locked:** Cross-checked `_refs/dabao/docs/pinout/pins.csv` (`f1957a9`) and `_refs/xous-core/libs/bao1x-hal/src/board/dabao.rs` (`96ea0219`); no conflicts with the locked OLED or reserved signals. [Canonical wiring and pre-power checks](HARDWARE_PINOUT.md#5-locked-step-3-wiring-table-btn_ok-btn_deny-piezo)
+- **Visual wiring guides refreshed:** `step3-buttons-piezo-wiring.png` and `step4-encoder-killswitch-wiring.png`; all documentation uses the current Step 4 filename.
+- **Smoke tests upgraded with live OLED feedback:** `buttons-piezo-smoke` displays live OK/DENY presses and plays confirm/danger piezo chimes; `encoder-switch-smoke` displays BIO `+1`/`−1` scrolling and an instant `KILL_SWITCH` lock when the red toggle opens. Use `python3 scripts/serial_peek.py --seconds 10` for serial corroboration.
+- **Documentation verification:** CSV assertions passed for all 14 allocation rows and all 7 Step 3/4 wiring rows (pin/BIO/alternate functions, ground returns, and zero signal conflicts). HAL checks confirmed `PC13` USB SE0/boot, `PB13`/`PB14` UART2 (`AF1`), and `PB11`/`PB12` I2C0 (`AF1`). The stale filename/candidate-label scan found zero matches; `git diff --check` passed. Step 3/4 physical verification and Step 5 integration remain pending.
+
+## 2026-12-08 Night / 2026-12-09 00:55 CET — Breadboard Bring-Up Debugging, HAL Startup Race Fix & Wrap-Up
+
+- **Full 830-point breadboard photo audit & OLED live re-verification:**
+  - Photo inspection caught two breadboard wiring bugs: (1) OLED header wires bunched on Pins 5–8 leaving Pins 1 (`VSS`), 2 (`VDD`), and 4 (`A0`) disconnected, and (2) peripheral ground wires on the bottom blue `−` rail had no jumper tying any Dabao `GND` pin to that rail.
+  - After fixing the OLED header and ground jumper, `oled-smoke` (`--full`) passed live on the full 830-point breadboard (`1d50:6197` + animated OLED + `SIGNET OLED-SMOKE: SSD1309 SPI2 LIVE frame=700` over `/dev/ttyACM0`).
+- **Root-cause audit & fix for silent detached-app startup failure (Codex `gpt-6.1-sol` `xhigh`):**
+  - Identified upstream Xous startup race: `Hal::new()` (`_refs/xous-core/services/bao1x-hal-service/src/lib.rs:84`), `IoxHal::new()`, `UdmaGlobal::new()`, and `ClockManager::new()` call non-blocking `XousNames::request_connection(SERVER_NAME_BAO1X_HAL)`, panicking with `ServerNotFound` when a detached app starts before PID 7 (`bao1x-hal-service`) registers its name (while `usb-bao1x` PID 6 still enumerates `1d50:6197`).
+  - Added `signet_oled::wait_for_hal()` (`request_connection_blocking(SERVER_NAME_BAO1X_HAL)`) and wired it before `Hal::new()` / `Ssd1309::init()` in all 5 Dabao apps (`oled-smoke`, `buttons-piezo-smoke`, `encoder-switch-smoke`, `bench-all-smoke`, and `signet-vault`).
+  - Also added guided all-in-one OLED checklist app `dabao-app/bench-all-smoke` (initializes OLED first with `1/4`..`4/4` init stages + 1 Hz USB-CDC heartbeat + 5-step interactive checklist), plus 1 Hz diagnostic heartbeats & 200 ms OLED boot settle delays in `buttons-piezo-smoke` and `encoder-switch-smoke`.
+  - Recorded verified boot1 USB (`PROG` button vs. 20 ms serial `boot`), HAL startup race, and breadboard observability lessons in `.agents/skills/signet-dabao-bringup/SKILL.md` and `AGENTS.md`.
+- **Wrap-up verification (all PASS, 0 Signet warnings, `_refs/xous-core` clean):**
+  - `cargo test --workspace`: **37/37 PASS** (`1` host unit + `24` host integration incl. `9` USB PTY loopback + `12` protocol golden-vector).
+  - Hosted smoke unit tests: `button_state` **2/2 PASS**, `encoder-switch-smoke/src/state.rs` **3/3 PASS**.
+  - `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all -- --check`, `rustfmt --edition 2021 --check` on all changed `dabao-app/` files, `bash -n scripts/flash_dabao.sh`, and `python3 -m py_compile scripts/serial_peek.py`: all **PASS**.
+  - Sequential `--build-only` UF2 builds (`cargo +1.100.1`, 0 Signet warnings):
+    - `oled-smoke`: `apps.uf2` `255,488 B`
+    - `buttons-piezo-smoke`: `apps.uf2` `255,488 B`
+    - `encoder-switch-smoke`: `apps.uf2` `312,832 B`
+    - `signet --hw-all`: `apps.uf2` `1,189,376 B`
+    - `bench-all-smoke` *(staged last)*: `apps.uf2` `321,024 B`
+- **Unverified / Next bench items:** Live hardware execution of the HAL-race-fixed `bench-all-smoke` (Steps 3+4 buttons/piezo/BIO encoder/kill-switch) and `signet --hw-all` (Step 5 live USB-CDC end-to-end + `verify-log`), followed by unattended overnight ESP32-C6 + Dabao HITL run.

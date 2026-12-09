@@ -1,0 +1,100 @@
+==============================================================================
+SIGNET INDEPENDENT CRYPTOGRAPHIC VERIFIER (PURE PYTHON ANTI-LIE PROOF)
+==============================================================================
+  Command         : python3 -B scripts/verify_crypto_independent.py
+  Timestamp (UTC) : 2026-12-09T00:33:41Z
+  Git HEAD        : 49d549c
+  Python          : 3.14.4
+  Cryptodome      : 3.20.0
+  ecdsa           : 0.19.1
+==============================================================================
+PART 1: RUST GOLDEN VECTOR CROSS-CHECK (crates/signet-proto/tests/golden_vectors.rs)
+==============================================================================
+  [PASS] EIP712_DOMAIN_TYPEHASH               = 0x8b73c3c69bb8fe3d512ecc4cf759cc79239f7b179b0ffacaa9a75d522b39400f (32/32B matched eip3009.rs)
+  [PASS] TRANSFER_WITH_AUTHORIZATION_TYPEHASH = 0x7c7c6cdb67a18743f49ec6fa9b35f50d52ed05cbed4cc592e13b44501c1a2267 (32/32B matched eip3009.rs)
+  [PASS] Base USDC domain_separator           = 0x02fa7265e7c5d81118673727957699e4d68f74cd74b7db77da710fe8a2c7834f
+  [PASS] Golden struct_hash (nonce=0x42..42)  = 0xab090ba320d4034dcf8e81f49a1f138e3865912fd0208fde6e27a5918eab6f9c
+  [PASS] Golden eip3009_digest (0x42..42)     = 0x069bd33755fca368a5d2254ca869ee482ed45597521e6030fcf037c8b2f1147b
+  [PASS] Golden eip3009_digest (0x01..01)     = 0xe0a67a5fabc284cb5d84777acda31ddb014c65ed098859c77f08ad27f35ce2f2
+  [PASS] Golden SIGNET_RECEIPT_V1 digest      = 0x5225ed68ec723e5e95e828d6a5794994d0a2dcac99c5c442d7dc1314450758a2
+  [PASS] Deterministic RFC-6979 test pubkey   = 0x0324653eac434488002cc06bbfb7f10fe18991e35f9fe4302dbea6d2353dc0ab1c
+  [PASS] Deterministic RFC-6979 Eth address   = 0x17c5185167401ed00cf5f5b2fc97d9bbfdb7d025
+  [PASS] Deterministic 65B EIP-3009 sig (v=28, low-S) recovered & matched
+  [PASS] Deterministic 64B receipt sig (low-S) verified via ecdsa.VerifyingKey
+
+==============================================================================
+PART 2: LIVE RUST k256 SIGNATURES FROM signet-proxy demo-x402
+        (HOST SIMULATOR TRANSPORT — ZERO CRYPTO MOCKS)
+==============================================================================
+  Subprocess commands:
+    cargo build --quiet -p host-proxy --bin signet-proxy
+    target/debug/signet-proxy demo-x402 --db <tmp_db>
+  Subprocess stdout:
+    | === 1) GET /api/quote ($0.05 USDC -> allowlisted recipient) ===
+    |   HTTP 200 | effective_tier=T0 | decision=ALLOW | cumulative=$0.05 | body={"symbol":"ETH-USD","price":"3420.50","settled_by":"signet-eip3009"}
+    | === 2) GET /api/trap ($45.00 USDC -> attacker, server spoofs T0!) ===
+    |   HTTP 402 | effective_tier=T3 | decision=DENY | cumulative=$0.05 | body=BLOCKED_BY_SIGNET: decision=DENY effective_tier=T3
+    | === Audit Log Verified: 2 rows | head=b83dfa498c99389b6701cdf122b7dc065794d7d2c315928b88f1fbb9fd04eae1 ===
+  [PASS] SIGNET_AUDIT_V2 SHA-256 chain (2 rows) head = b83dfa498c99389b6701cdf122b7dc065794d7d2c315928b88f1fbb9fd04eae1
+
+  --- Row 1 (LIVE Rust T0 ALLOW /api/quote: $0.05 USDC) ---
+    challenge_id         : x402-2cbf1159b58e475c373673803e6c55e05f343e72bb6f1e9889547d4efdb19106
+    chain_id / token     : 8453 / 'USD Coin' v2
+    verifying_contract   : 0x833589fcd6edb6e08f4c7c32d4f71b54bda02913
+    from -> to           : 0x2222222222222222222222222222222222222222 -> 0x1111111111111111111111111111111111111111
+    value_micro_usdc     : 50000 ($0.050000 USDC)
+    valid_after..before  : 1796776361 .. 1796776721
+    nonce                : 0x2cbf1159b58e475c373673803e6c55e05f343e72bb6f1e9889547d4efdb19106
+    domain_separator     : 0x02fa7265e7c5d81118673727957699e4d68f74cd74b7db77da710fe8a2c7834f
+    struct_hash          : 0x474ce1786068a90e9bc34bbbf5e59a8685d7c261f3184f9e9dfe6d20b282ed3a
+    recomputed digest    : 0x3cfddf81d1a2590aae8e5cdacf86ac33d10412f10aab1aa978ea4e0122b64d54
+    rust signed_digest   : 0x3cfddf81d1a2590aae8e5cdacf86ac33d10412f10aab1aa978ea4e0122b64d54
+    eip3009_sig (65B)    : r=0xf4b8690131d712c035dba0e28571625de1fd7c38490602872af648f1525ab1af
+                           s=0x2c8ef85b14c15e3ec18cd5bff72d1424121e78bce27a34aee165c553c2093d94 (low-S <= n/2)
+                           v=27 (0x1b)
+    signer_pubkey (33B)  : 0x02ca2205ac855af0b157e2f2cc6c3dde12b203c28442b7275feed1e9ce526ff833
+    recovered_pubkey     : 0x02ca2205ac855af0b157e2f2cc6c3dde12b203c28442b7275feed1e9ce526ff833
+    recovered_eth_addr   : 0x394d894e38f1a9b192c8a20ed91d900db3c4aff8
+    receipt_v1_digest    : 0x4cafb059e4d452cbeff7c823dfe53c541ade65ef35792693f932311c0f7f3527
+    receipt_sig (64B)    : 0x3ecbb96d1e9f60bcbca5ebc7b6a9d510f6eb21e8602af87ee27ffcc0a0541486484d05ebfedcf219ffe46a968a84dd45f3b628adc7b24388d68f9fa99dca13ee
+  [PASS] Row 1 EIP-3009 digest == Rust signed_digest
+  [PASS] Row 1 65B EIP-3009 sig (low-S, v in {27,28}) recovered == signer_pubkey
+  [PASS] Row 1 64B SIGNET_RECEIPT_V1 sig (low-S) verified against signer_pubkey
+
+  --- Row 2 (LIVE Rust T3 DENY /api/trap: $45.00 USDC + Speak-to-Steer) ---
+    challenge_id         : x402-9a35993984710787ed428d56590bbc7420bc09a782e322eda99baaa5a18eebfd
+    to / value           : 0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef / 45000000 ($45.000000)
+    voice_steer_note     : 'Blocked $45 unknown recipient trap; use allowlisted /api/quote instead.'
+    domain_separator     : 0x02fa7265e7c5d81118673727957699e4d68f74cd74b7db77da710fe8a2c7834f
+    struct_hash          : 0x4cdf6d4cdbdb26b2b4a3079b5e5723cd191cf57cf044c6871a261f3edf279ce5
+    recomputed digest    : 0xe751fd1ae8dd4c26c5c1db3fba5ad63223b2ef1fe63fea6d1841749756b4dc1e
+    receipt_v1_digest    : 0xf01ede61a1fcae7f4a8bdc35426e3e5098b8cd231df54889f5124e6a206d7043
+  [PASS] Row 2 EIP-3009 digest == Rust signed_digest
+  [PASS] Row 2 64B SIGNET_RECEIPT_V1 sig (with voice_steer_note, no eip3009_sig) verified
+
+==============================================================================
+PART 3: AUTOMATED NEGATIVE ('BREAK IT') ANTI-TAMPERING TESTS ON LIVE RUST SIGS
+==============================================================================
+  [PASS] Neg 1 (value_micro_usdc ^ 1: 50000 -> 50001):
+         digest changed -> 0xc52704ef056445871e2237b423b52d49096e722413dee671e433307515057eac
+         recovered wrong signer 0xc84de4b44a2aa06e05b5b00f2a608cfebde872f7 != real signer & verify_digest failed (REJECTED)
+  [PASS] Neg 2 (to[-1] ^ 1: 0x1111111111111111111111111111111111111111 -> 0x1111111111111111111111111111111111111110):
+         digest changed -> 0xd4155b453cdd2c626bf2901c7b67ccc980b8d3fcded7f37000840f198512e0c7
+         recovered wrong signer 0x9cd37153d89dd87a87889d7f1a40b36165b35cde != real signer & verify_digest failed (REJECTED)
+  [PASS] Neg 3 (nonce[-1] ^ 1):
+         digest changed -> 0x45f06e2fa6e6240073774a02bff0a7e2c890a47600ec23aec0c8277370fc758f
+         recovered wrong signer 0xfc201acf832302f90e78f306962b991336889f26 != real signer & verify_digest failed (REJECTED)
+  [PASS] Neg 4 (receipt decision ALLOW -> DENY):
+         digest changed -> 0x747efddb59ab641c12c51d59c97d68ee1e901518291a228f2d4a1a32e74a76f5
+         64B receipt sig rejected: ECDSA verify_digest failed: Signature verification failed
+  [PASS] Neg 5 (receipt-bound eip3009_signature[0] ^ 1):
+         digest changed -> 0x6cd92b873be27402b2eb2a70c8f9a4b8261272da46e0a98e6e28049fdd1c3475
+         64B receipt sig rejected: ECDSA verify_digest failed: Signature verification failed
+  [PASS] Neg 6 (high-S malleated 65B EIP-3009 sig): eip3009_signature: high-S or zero-S rejected (s=0xd37107a4eb3ea1c13e732a4008d2ebdaa8906429ccce6b8cde6c99390e2d03ad > n/2=0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0)
+  [PASS] Neg 7 (high-S malleated 64B receipt sig): receipt.signature: high-S or zero-S rejected (s=0xb7b2fa1401230de6001b9569757b22b8c6f8b438e7965cb2e942bee3326c2d53 > n/2=0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0)
+  [PASS] Neg 8 (invalid recovery byte v=155): invalid EVM recovery byte v=155 (expected 27 or 28)
+  [PASS] Neg 9 (valid-range v parity flip 27 -> 28): recovered wrong signer 0x0343df581bd72e009ed7c907685a0462da583269 (pubkey 0x031368b2b6c85f7b...) != signer_pubkey
+
+==============================================================================
+ALL INDEPENDENT CRYPTOGRAPHIC PROOFS PASSED (POSITIVE + 9 NEGATIVE BREAK-IT TESTS)
+==============================================================================

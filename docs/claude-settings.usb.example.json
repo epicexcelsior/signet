@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "target/release/signet-proxy hook-claude --usb /dev/ttyACM0 --expected-pubkey <PUBKEY> --db signet_audit.db"
+          }
+        ]
+      }
+    ]
+  }
+}

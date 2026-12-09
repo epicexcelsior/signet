@@ -18,7 +18,7 @@ Move Gray-code decoding and contact-bounce filtering off the main Xous CPU. The 
 
 ## ADR-004 — Hash structured EIP-3009 payment intents at the signer
 
-The signer derives the payment digest from the raw `Eip3009Intent`. It binds the authorization to the token domain, payer, recipient, amount, validity interval, and nonce. The policy checks the allowlist against the domain and recipient. The physical display of the reviewed intent is pending. A `ToolCall` inherits host-side shell classification and binds a host-provided action digest. [Wire and policy specification](PROTOCOL.md)
+The signer derives the payment digest from the raw `Eip3009Intent`. It binds the authorization to the token domain, payer, recipient, amount, validity interval, and nonce. The policy checks the allowlist against the domain and recipient. The `signet-oled` SSD1309 SPI2 driver is live-verified on silicon (Step 2) and wired into `signet-vault` (`hw-oled` / `--hw-all`) to render reviewed intent fields, while live Step 5 challenge-display verification on silicon remains pending. A `ToolCall` inherits host-side shell classification and binds a host-provided action digest. [Wire and policy specification](PROTOCOL.md)
 
 ## ADR-005 — Hardware one-way counters for cumulative x402 spend quota
 

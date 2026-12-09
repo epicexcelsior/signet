@@ -1,5 +1,7 @@
 # Signet Lab Log
 
+> **Evidence Split Rule (Mandatory per [AGENTS.md](../AGENTS.md#4-engineering-quality--scope-hygiene)):** Every entry must explicitly separate **`LIVE ON SILICON`** observations (physical Dabao hardware over USB-C / OLED / GPIO / BIO) from **`COMPILED / SIMULATED`** checks (host unit/integration tests, PTY loopback, Verilator RTL, `--build-only` UF2 builds) and list unrun hardware checks as **`PENDING ON SILICON`**.
+
 ## 2026-12-06 — Pre-Hardware Foundation, Host Proxy & Silicon Prep Session
 - **Hardware connected:** None (pre-wiring software, protocol, simulator, and silicon-prep build).
 - **References cloned (`_refs/`, gitignored):**
@@ -66,15 +68,18 @@ The six-agent Codex (`gpt-6.2-sol`) audit led to a hardened v1 receipt contract,
 
 ## 2026-12-08 Night / 2026-12-09 00:55 CET — Breadboard Bring-Up Debugging, HAL Startup Race Fix & Wrap-Up
 
+### `LIVE ON SILICON`
 - **Full 830-point breadboard photo audit & OLED live re-verification:**
   - Photo inspection caught two breadboard wiring bugs: (1) OLED header wires bunched on Pins 5–8 leaving Pins 1 (`VSS`), 2 (`VDD`), and 4 (`A0`) disconnected, and (2) peripheral ground wires on the bottom blue `−` rail had no jumper tying any Dabao `GND` pin to that rail.
   - After fixing the OLED header and ground jumper, `oled-smoke` (`--full`) passed live on the full 830-point breadboard (`1d50:6197` + animated OLED + `SIGNET OLED-SMOKE: SSD1309 SPI2 LIVE frame=700` over `/dev/ttyACM0`).
+
+### `COMPILED / SIMULATED`
 - **Root-cause audit & fix for silent detached-app startup failure (Codex `gpt-6.1-sol` `xhigh`):**
   - Identified upstream Xous startup race: `Hal::new()` (`_refs/xous-core/services/bao1x-hal-service/src/lib.rs:84`), `IoxHal::new()`, `UdmaGlobal::new()`, and `ClockManager::new()` call non-blocking `XousNames::request_connection(SERVER_NAME_BAO1X_HAL)`, panicking with `ServerNotFound` when a detached app starts before PID 7 (`bao1x-hal-service`) registers its name (while `usb-bao1x` PID 6 still enumerates `1d50:6197`).
   - Added `signet_oled::wait_for_hal()` (`request_connection_blocking(SERVER_NAME_BAO1X_HAL)`) and wired it before `Hal::new()` / `Ssd1309::init()` in all 5 Dabao apps (`oled-smoke`, `buttons-piezo-smoke`, `encoder-switch-smoke`, `bench-all-smoke`, and `signet-vault`).
-  - Also added guided all-in-one OLED checklist app `dabao-app/bench-all-smoke` (initializes OLED first with `1/4`..`4/4` init stages + 1 Hz USB-CDC heartbeat + 5-step interactive checklist), plus 1 Hz diagnostic heartbeats & 200 ms OLED boot settle delays in `buttons-piezo-smoke` and `encoder-switch-smoke`.
+  - Added guided all-in-one OLED checklist app `dabao-app/bench-all-smoke` (initializes OLED first with `1/4`..`4/4` init stages + 1 Hz USB-CDC heartbeat + 5-step interactive checklist), plus 1 Hz diagnostic heartbeats & 200 ms OLED boot settle delays in `buttons-piezo-smoke` and `encoder-switch-smoke`.
   - Recorded verified boot1 USB (`PROG` button vs. 20 ms serial `boot`), HAL startup race, and breadboard observability lessons in `.agents/skills/signet-dabao-bringup/SKILL.md` and `AGENTS.md`.
-- **Wrap-up verification (all PASS, 0 Signet warnings, `_refs/xous-core` clean):**
+- **Wrap-up host & firmware build verification (all PASS, 0 Signet warnings, `_refs/xous-core` clean):**
   - `cargo test --workspace`: **37/37 PASS** (`1` host unit + `24` host integration incl. `9` USB PTY loopback + `12` protocol golden-vector).
   - Hosted smoke unit tests: `button_state` **2/2 PASS**, `encoder-switch-smoke/src/state.rs` **3/3 PASS**.
   - `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all -- --check`, `rustfmt --edition 2021 --check` on all changed `dabao-app/` files, `bash -n scripts/flash_dabao.sh`, and `python3 -m py_compile scripts/serial_peek.py`: all **PASS**.
@@ -84,4 +89,8 @@ The six-agent Codex (`gpt-6.2-sol`) audit led to a hardened v1 receipt contract,
     - `encoder-switch-smoke`: `apps.uf2` `312,832 B`
     - `signet --hw-all`: `apps.uf2` `1,189,376 B`
     - `bench-all-smoke` *(staged last)*: `apps.uf2` `321,024 B`
-- **Unverified / Next bench items:** Live hardware execution of the HAL-race-fixed `bench-all-smoke` (Steps 3+4 buttons/piezo/BIO encoder/kill-switch) and `signet --hw-all` (Step 5 live USB-CDC end-to-end + `verify-log`), followed by unattended overnight ESP32-C6 + Dabao HITL run.
+
+### `PENDING ON SILICON` (Sprint 1 Active Stage Gate)
+- Live hardware execution of the HAL-race-fixed `bench-all-smoke` on the unified 830-point breadboard (Steps 3+4: `OK`/`OK HOLD`/`DENY`, piezo chimes, fail-closed `PC8` `KILL_SWITCH`/`ARMED`, BIO Core 0 encoder CW/CCW detents).
+- Live hardware execution of `signet --hw-all` over `/dev/ttyACM0` (Step 5: `signet-proxy ping --usb`, `hook-claude --usb`, `demo-x402 --usb`, and `verify-log` including 1-byte tamper negative check).
+- Sprint 2 / parked items (`ESP32-C6 BLE/Wi-Fi`, `Seeker phone`, `Solana badge`, `OpenSK FIDO2`, `CAD/enclosure`, `Path B GPIO-HIL`) remain gated behind [Active Stage Gate](CONTEXT.md#active-stage-gate).

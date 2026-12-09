@@ -18,13 +18,13 @@ CAD STEP files in `_refs/dabao/`: `baochip0-es.STEP` and `dabao_v3c_step.zip`.
 |---|---|---|
 | **CrossBar Dabao (`dabao_v3c`, SN `HMV91R`)** | **VERIFIED LIVE (2026-12-07)** | Stepping `A0`, `boot1 v0.10.0-61-g5397e1b48`, factory Xous `dabao-console` verified over `/dev/ttyACM0`. Bare header pads — solder 2.54 mm pin headers before breadboard wiring. |
 | **2.42" OLED (`JOY-IT COM-OLED2.42`, SSD1309)** | **LIVE-VERIFIED PASS (2026-12-07)** | Backplate verified (`OEL1M0268FPC-C1-E`): `R19(0)` (`102`) + `R21(0)` (`102`) populated -> `BS1=0, BS2=0` = **4-wire SPI**. 3.3V native. Soldered, wired, and verified live with `dabao-app/oled-smoke` animated splash + wave. |
-| **ALPS Rotary Encoder** | **LOCKED: `ENC_A` `PC10`/`BIO26`, `ENC_B` `PC9`/`BIO25`** | Confirmed 360-deg mechanical quadrature encoder; center common to `GND`. Decoded on BIO Core 0 (`bio/quad_encoder/`); Step 4 bench verification pending. Optional push switch (`SW`) unused. |
-| **1.8" TFT (`RB-TFT1.8-T`)** | Backup / Secondary | Held in reserve while bringing up Screen #1 (`COM-OLED2.42`). |
-| **Red-cap stop toggle switch** | **LOCKED: `KILL_SWITCH` `PC8`** | Active-low input with internal pull-up + Schmitt trigger. Closed to `GND` = `ARMED`; open/unwired = `KILL_SWITCH` (fail-closed). Step 4 bench verification pending. |
-| **3-position toggle switch** | Owned | Mode / profile selector (Sprint 1 stretch / Sprint 2). |
-| **12×12 mm tactile buttons** | **LOCKED: `BTN_OK` `PC7`, `BTN_DENY` `PB1`** | Active-low inputs with internal pull-ups + Schmitt triggers; other legs to `GND`. Step 3 bench verification pending; optional `VOICE_STEER` unassigned. |
-| **Piezo buzzer** | **LOCKED: `PIEZO` `PB2` / `PWM1.2`** | Passive piezo `+` to 3.3V GPIO/PWM-capable output with 2 mA drive, `−` to `GND`. Step 3 confirm/danger chime bench verification pending. |
-| **LEDs & current-limiting resistors** | Owned | Armed/status visual indicators (`3.3V` safe resistor values: `220Ω–330Ω`). |
+| **ALPS Rotary Encoder** | **LOCKED: `ENC_A` `PC10`/`BIO26`, `ENC_B` `PC9`/`BIO25`** | Confirmed 360-deg mechanical quadrature encoder; center common to `GND`. Decoded on BIO Core 0 (`bio/quad_encoder/`); wired on unified breadboard, `bench-all-smoke` silicon verification pending. Optional push switch (`SW`) unused. |
+| **1.8" TFT (`RB-TFT1.8-T`)** | Sprint 2 parked | **OUT OF SCOPE for Sprint 1.** Held in reserve while Screen #1 (`COM-OLED2.42`) is locked. |
+| **Red-cap stop toggle switch** | **LOCKED: `KILL_SWITCH` `PC8`** | Active-low input with internal pull-up + Schmitt trigger. Closed to `GND` = `ARMED`; open/unwired = `KILL_SWITCH` (fail-closed). Wired on unified breadboard; `bench-all-smoke` silicon verification pending. |
+| **3-position toggle switch** | Sprint 2 parked | **OUT OF SCOPE for Sprint 1.** Reserved for Sprint 2 mode/profile selector. |
+| **12×12 mm tactile buttons** | **LOCKED: `BTN_OK` `PC7`, `BTN_DENY` `PB1`** | Active-low inputs with internal pull-ups + Schmitt triggers; other legs to `GND`. Wired on unified breadboard; `bench-all-smoke` silicon verification pending. |
+| **Piezo buzzer** | **LOCKED: `PIEZO` `PB2` / `PWM1.2`** | Passive piezo `+` to 3.3V GPIO/PWM-capable output with 2 mA drive, `−` to `GND`. Wired on unified breadboard; `bench-all-smoke` confirm/danger chime silicon verification pending. |
+| **LEDs & current-limiting resistors** | Owned (Sprint 2 optional) | Armed/status visual indicators (`3.3V` safe resistor values: `220Ω–330Ω`); spare pin `PB5` reserved. |
 
 ## 2. Locked Screen #1 Wiring Table (`JOY-IT COM-OLED2.42`, 4-Wire SPI)
 
@@ -64,19 +64,19 @@ Matches Baochip's reference SPI2 mapping (`bao1x-hal::board::baosec::setup_displ
 | 11 | `PC2` | `BIO18` | `SPI2D1` | `PWM2.2` | **LOCKED: Screen #1 OLED `A0` (DC)** |
 | 10 | `PC3` | `BIO19` | `SPI2CS0` | `PWM2.3` | **LOCKED: Screen #1 OLED `CS`** |
 | 2 | `PC12` | `BIO28` | `QSPI1CS0` | — | **LOCKED: Screen #1 OLED `RST`** |
-| 4 | `PC11` | `BIO27` | `QSPI1CLK` | — | **TBD** (Spare GPIO) |
+| 4 | `PC11` | `BIO27` | `QSPI1CLK` | — | **SPARE** (Reserved: Sprint 2 ESP32-C6 bridge) |
 | 5 | `PC10` | `BIO26` | `QSPI1D3` | — | **LOCKED (Step 4: `ENC_A`, ALPS outer pin A)** |
 | 6 | `PC9` | `BIO25` | `QSPI1D2` | `ADC0` | **LOCKED (Step 4: `ENC_B`, ALPS outer pin B)** |
 | 7 | `PC8` | `BIO24` | `QSPI1D1` | — | **LOCKED (Step 4: `KILL_SWITCH`, red toggle)** |
 | 9 | `PC7` | `BIO23` | `QSPI1D0` | — | **LOCKED (Step 3: `BTN_OK`, tactile button)** |
 | 29 | `PB1` | `BIO1` | — | `PWM1.1` | **LOCKED (Step 3: `BTN_DENY`, tactile button)** |
 | 31 | `PB2` | `BIO2` | — | `PWM1.2` | **LOCKED (Step 3: `PIEZO`, buzzer output)** |
-| 32 | `PB3` | `BIO3` | — | `PWM1.3` | **TBD** (Unassigned; possible status LED / Voice-Steer button) |
-| 35 | `PB5` | `BIO5` | — | — | **TBD** (Note: `dabao-console` default WS2812 demo pin) |
+| 32 | `PB3` | `BIO3` | — | `PWM1.3` | **SPARE** (Reserved: Sprint 2 ESP32-C6 bridge) |
+| 35 | `PB5` | `BIO5` | — | — | **SPARE** (Reserved: optional status LED / Push-to-Talk `PTT`; `dabao-console` default WS2812 demo pin) |
 
 ## 5. Locked Step 3 Wiring Table (`BTN_OK`, `BTN_DENY`, `PIEZO`)
 
-**Pinout LOCKED (2026-12-08); isolated bench verification pending.** Keep the live-verified Step 2 OLED connected using its unchanged [SPI2 wiring](#2-locked-screen-1-wiring-table-joy-it-com-oled242-4-wire-spi). Keep all Step 4 parts off-board. Unplug USB-C before wiring.
+**Pinout LOCKED (2026-12-08); wired on the unified 830-point breadboard, silicon verification pending.** Keep the live-verified Step 2 OLED connected using its unchanged [SPI2 wiring](#2-locked-screen-1-wiring-table-joy-it-com-oled242-4-wire-spi). Because Steps 2–4 have zero pin conflicts, the active bench path verifies these controls inside `./scripts/flash_dabao.sh bench-all-smoke` on the unified breadboard; when wiring Step 3 from scratch or isolating a fault, keep Step 4 parts off-board and flash `buttons-piezo-smoke`. Unplug USB-C before changing any wires.
 
 | Signal | Dabao Pin / Header # / BIO | Mode | Peripheral Connection / Ground Return |
 |---|---|---|---|
@@ -87,12 +87,12 @@ Matches Baochip's reference SPI2 mapping (`bao1x-hal::board::baosec::setup_displ
 ### Mentor Mode 3-Bullet Pre-Power Check — Step 3
 
 - **Power & voltage:** Confirm `3V3` Pin 36 and a common GND rail with the OLED; use only 3.3V logic, with no `VBUS`/5V on any signal.
-- **Signals & reserved pins:** Check `PC7` Pin 9, `PB1` Pin 29, `PB2` Pin 31 and their ground returns against the table; preserve every OLED wire and leave all [reserved pins](#3-reserved-dabao-pins-do-not-reassign) untouched. Step 4 parts stay off-board.
-- **Pass/fail probe:** With `buttons-piezo-smoke`, first expect OLED `READY` with both buttons released (`HIGH`). Pressing OK or DENY pulls its input `LOW`, shows the live `OK`/`DENY` event, and plays the confirm/danger piezo chime. Confirm matching events with `python3 scripts/serial_peek.py --seconds 10`; hold OK for more than 800 ms to check `OK HOLD`.
+- **Signals & reserved pins:** Check `PC7` Pin 9, `PB1` Pin 29, `PB2` Pin 31 and their ground returns against the table; preserve every OLED wire and leave all [reserved pins](#3-reserved-dabao-pins-do-not-reassign) untouched. (If running the isolated `buttons-piezo-smoke` fallback, keep Step 4 parts off-board.)
+- **Pass/fail probe:** With `bench-all-smoke` (or isolated `buttons-piezo-smoke`), first expect OLED `READY` / checklist prompt with both buttons released (`HIGH`). Pressing OK or DENY pulls its input `LOW`, shows the live `OK`/`DENY` event, and plays the confirm/danger piezo chime. Confirm matching events with `python3 scripts/serial_peek.py --seconds 45` (`--seconds 10` for isolated smoke); hold OK for more than 800 ms to check `OK HOLD`.
 
 ## 6. Locked Step 4 Wiring Table (`ENC_A`, `ENC_B`, `ENC_C`, `KILL_SWITCH`)
 
-**Pinout LOCKED (2026-12-08); isolated bench verification pending.** Keep the live-verified Step 2 OLED connected for on-board feedback; disconnect the Step 3 buttons and piezo before this isolated test. Unplug USB-C before wiring.
+**Pinout LOCKED (2026-12-08); wired on the unified 830-point breadboard, silicon verification pending.** Keep the live-verified Step 2 OLED connected for on-board feedback. On the unified 830-point breadboard, verify these signals via `./scripts/flash_dabao.sh bench-all-smoke`; when wiring Step 4 from scratch or isolating a Step 4 fault, disconnect the Step 3 buttons and piezo and flash `encoder-switch-smoke`. Unplug USB-C before changing any wires.
 
 | Signal | Dabao Pin / Header # / BIO | Mode | Peripheral Connection / Ground Return |
 |---|---|---|---|
@@ -104,16 +104,41 @@ Matches Baochip's reference SPI2 mapping (`bao1x-hal::board::baosec::setup_displ
 ### Mentor Mode 3-Bullet Pre-Power Check — Step 4
 
 - **Power & voltage:** Confirm `3V3` Pin 36 and common ground with the OLED and encoder common; use only 3.3V logic, with no `VBUS`/5V on any signal.
-- **Signals & reserved pins:** Check `PC10` Pin 5 / `BIO26`, `PC9` Pin 6 / `BIO25`, `PC8` Pin 7 / `BIO24`, and GND Pins 3/8; preserve every OLED wire and leave all [reserved pins](#3-reserved-dabao-pins-do-not-reassign) untouched. Step 3 controls stay off-board.
-- **Pass/fail probe:** With `encoder-switch-smoke`, an open/unwired toggle must show the OLED `KILL_SWITCH` lock. Close it to GND for `ARMED`, turn the encoder to see live BIO `+1`/`−1` scrolling, then open the toggle to check the instant `KILL_SWITCH` lock. Confirm `CW pos=…`/`CCW pos=…` and switch transitions with `python3 scripts/serial_peek.py --seconds 10`.
+- **Signals & reserved pins:** Check `PC10` Pin 5 / `BIO26`, `PC9` Pin 6 / `BIO25`, `PC8` Pin 7 / `BIO24`, and GND Pins 3/8; preserve every OLED wire and leave all [reserved pins](#3-reserved-dabao-pins-do-not-reassign) untouched. (If running the isolated `encoder-switch-smoke` fallback, keep Step 3 controls off-board.)
+- **Pass/fail probe:** With `bench-all-smoke` (or isolated `encoder-switch-smoke`), an open/unwired toggle must show the OLED `KILL_SWITCH` lock. Close it to GND for `ARMED`, turn the encoder to see live BIO `+1`/`−1` scrolling, then open the toggle to check the instant `KILL_SWITCH` lock. Confirm `CW pos=…`/`CCW pos=…` and switch transitions with `python3 scripts/serial_peek.py --seconds 45` (`--seconds 10` for isolated smoke).
+
+## Owned Hardware Inventory & Pin Reserve (Sprint 2 Parked)
+
+### Dabao Signal Pin Budget (Verified Against Section 4 & `_refs/dabao/docs/pinout/pins.csv`)
+
+- **11 / 14 allocatable signal pins LOCKED for Sprint 1:**
+  - **OLED SPI2 (5 pins):** `PC0` (Pin 14 / `BIO16`), `PC1` (Pin 12 / `BIO17`), `PC2` (Pin 11 / `BIO18`), `PC3` (Pin 10 / `BIO19`), `PC12` (Pin 2 / `BIO28`).
+  - **Step 3 buttons & piezo (3 pins):** `PC7` (Pin 9 / `BIO23`), `PB1` (Pin 29 / `BIO1`), `PB2` (Pin 31 / `BIO2`).
+  - **Step 4 BIO encoder & kill-switch (3 pins):** `PC10` (Pin 5 / `BIO26`), `PC9` (Pin 6 / `BIO25`), `PC8` (Pin 7 / `BIO24`).
+- **3 / 14 spare signal pins (unwired in Sprint 1):**
+  - `PC11` (Pin 4 / `BIO27`) and `PB3` (Pin 32 / `BIO3`) — **reserved for the Sprint 2 ESP32-C6 bridge** (alternative: reserved hardware `I2C0` on `PB11` Pin 27 / `PB12` Pin 26).
+  - `PB5` (Pin 35 / `BIO5`) — **reserved for optional status LED / Push-to-Talk (`PTT`)**.
+- **Reserved `I2C0` bus (untouched in Sprint 1):** `PB11` (Pin 27 / `BIO11` / `I2C0SCL`) and `PB12` (Pin 26 / `BIO12` / `I2C0SDA`), held available for Sprint 2 I2C peripherals or an I2C-based ESP32-C6 bridge.
+
+### Parked Owned Hardware — OUT OF SCOPE for Sprint 1
+
+All items below are owned and explicitly parked until the Sprint 1 [Active Stage Gate](CONTEXT.md#active-stage-gate) passes on silicon:
+
+| Owned Hardware | Sprint 1 Status | Sprint 2 Planned Role / Pin Reserve |
+|---|---|---|
+| **3-position toggle switch** | **OUT OF SCOPE for Sprint 1 (Sprint 2 parked)** | Mode / profile selector (unassigned in Sprint 1). |
+| **1.8" TFT (`RB-TFT1.8-T`)** | **OUT OF SCOPE for Sprint 1 (Sprint 2 parked)** | Backup display; Screen #1 (`JOY-IT COM-OLED2.42`) is locked. |
+| **ESP32-C6 Super Mini** | **OUT OF SCOPE for Sprint 1 (Sprint 2 parked)** | Untethered BLE/Wi-Fi bridge; `PC11`/`PB3` (or `I2C0` `PB11`/`PB12`) reserved. |
+| **Seeker Android phone** | **OUT OF SCOPE for Sprint 1 (Sprint 2 parked)** | Mobile companion / untethered approval client over Sprint 2 bridge. |
+| **Solana badge** | **OUT OF SCOPE for Sprint 1 (Sprint 2 parked)** | Post-gate integration / showcase hardware. |
 
 <a id="monday-bring-up"></a>
 ## Hardware Bring-Up Sequence (Steps 1–5)
 
-Before powering each newly wired circuit, complete the Mentor Mode 3-bullet check in [AGENTS.md](../AGENTS.md#3-lab-bring-up--mentor-mode): confirm 3.3V and common ground, verify signals and reserved pins, and name the first pass/fail probe. Use `./scripts/flash_dabao.sh <target>` (it runs `sync` and cleanly unmounts `BAOCHIP` before prompting you to press `PROG`).
+Before powering any newly wired circuit, complete the Mentor Mode 3-bullet check in [AGENTS.md](../AGENTS.md#3-lab-bring-up--mentor-mode): confirm 3.3V and common ground, verify signals and reserved pins, and name the first pass/fail probe. Use `./scripts/flash_dabao.sh <target>` (it runs `sync` and cleanly unmounts `BAOCHIP` before prompting you to press `PROG`).
 
-1. **Step 1 — Bare Dabao USB check (DONE 2026-12-07):** Confirmed `HMV91R` (`boot1 v0.10.0-61-g5397e1b48`) mounts `BAOCHIP`, boots factory Xous `dabao-console`, and answers over `/dev/ttyACM0`.
-2. **Step 2 — Screen #1 alone (`COM-OLED2.42`, 4-wire SPI — PASSED 2026-12-07, live on silicon):** Soldered 2.54 mm headers, wired the 7 SPI2 lines per [step2-oled-spi-wiring.png](hardware_photos/step2-oled-spi-wiring.png), flashed `oled-smoke` (`loader.uf2` + `xous.uf2` + `apps.uf2`), and verified the animated yellow `SIGNET` splash + ~14 FPS wave live on silicon. *(Subsequent flashes only need `apps.uf2`.)*
-3. **Step 3 — OK/DENY buttons + piezo isolated (Tue AM; pinout LOCKED, bench verification pending):** Leave the verified Step 2 OLED connected for live on-board feedback. Wire the 6 button/piezo lines using the locked Step 3 table and [step3-buttons-piezo-wiring.png](hardware_photos/step3-buttons-piezo-wiring.png) (`BTN_OK` `PC7`, `BTN_DENY` `PB1`, `PIEZO` `PB2`, each with its GND return); keep Step 4 parts off-board. Run `./scripts/flash_dabao.sh buttons-piezo-smoke`, press `PROG` after the helper unmounts `BAOCHIP`, and check live `OK`/`DENY` presses on the OLED plus confirm versus danger piezo chimes. Verify `OK`/`OK HOLD`/`DENY` serial events with `python3 scripts/serial_peek.py --seconds 10`.
-4. **Step 4 — ALPS encoder (BIO Core 0) + red stop-switch isolated (Tue PM; pinout LOCKED, bench verification pending):** Leave the verified Step 2 OLED connected and disconnect Step 3 controls. Wire the 5 encoder/switch lines using the locked Step 4 table and [step4-encoder-killswitch-wiring.png](hardware_photos/step4-encoder-killswitch-wiring.png) (`ENC_A` `PC10`/`BIO26`, `ENC_B` `PC9`/`BIO25`, `ENC_C` GND Pin 3, `KILL_SWITCH` `PC8` to GND Pin 8). Run `./scripts/flash_dabao.sh encoder-switch-smoke`, press `PROG` after unmount, and check live BIO `+1`/`−1` scrolling on the OLED while `ARMED`; opening the red toggle must instantly show the `KILL_SWITCH` lock. Verify `CW pos=…`/`CCW pos=…` and `ARMED`/`KILL_SWITCH` transitions with `python3 scripts/serial_peek.py --seconds 10`.
-5. **Step 5 — Full integration (Wed):** Reconnect all verified peripherals (zero pin conflicts across Steps 2–4), flash `./scripts/flash_dabao.sh signet --hw-all`, verify `signet-proxy ping --usb /dev/ttyACM0`, and run end-to-end Claude Code `PreToolUse` + `$45` x402 trap approvals with `signet-proxy verify-log`.
+1. **Step 1 — Bare Dabao USB check (`LIVE ON SILICON` PASS 2026-12-07):** Confirmed `HMV91R` (`boot1 v0.10.0-61-g5397e1b48`) mounts `BAOCHIP`, boots factory Xous `dabao-console`, and answers over `/dev/ttyACM0`.
+2. **Step 2 — Screen #1 (`COM-OLED2.42`, 4-wire SPI — `LIVE ON SILICON` PASS 2026-12-07 isolated & 2026-12-08 unified 830-pt breadboard):** Soldered 2.54 mm headers, wired the 7 SPI2 lines per [step2-oled-spi-wiring.png](hardware_photos/step2-oled-spi-wiring.png), flashed `oled-smoke` (`loader.uf2` + `xous.uf2` + `apps.uf2`), and verified the animated yellow `SIGNET` splash + ~14 FPS wave live on silicon. *(Subsequent flashes only need `apps.uf2`.)*
+3. **Steps 3 & 4 — Unified 830-point breadboard controls (`bench-all-smoke` — pinouts LOCKED, wired, silicon verification pending):** With Steps 2–4 wired on the unified 830-point breadboard (zero pin conflicts per [step3-buttons-piezo-wiring.png](hardware_photos/step3-buttons-piezo-wiring.png) and [step4-encoder-killswitch-wiring.png](hardware_photos/step4-encoder-killswitch-wiring.png)), run `./scripts/flash_dabao.sh bench-all-smoke`, press `PROG` after unmount, and follow the guided 5-step OLED checklist while capturing serial telemetry with `python3 scripts/serial_peek.py --seconds 45` (`OK`, `OK HOLD`, `DENY`, confirm/danger piezo chimes, red toggle `KILL_SWITCH`/`ARMED`, and BIO Core 0 CW/CCW detents).
+   - *Single-peripheral isolation fallback:* When wiring a new peripheral from scratch or isolating a channel fault, keep the other group off-board and flash `./scripts/flash_dabao.sh buttons-piezo-smoke` (Step 3 only: `PC7`/`PB1`/`PB2`) or `./scripts/flash_dabao.sh encoder-switch-smoke` (Step 4 only: `PC10`/`PC9`/`PC8`) with `python3 scripts/serial_peek.py --seconds 10`.
+4. **Step 5 — Full USB-C integration (`signet --hw-all` — Sprint 1 Stage Gate):** With all verified Steps 2–4 peripherals connected, flash `./scripts/flash_dabao.sh signet --hw-all`, verify `signet-proxy ping --usb /dev/ttyACM0`, and run end-to-end Claude Code `PreToolUse` (`hook-claude --usb`; see [claude-settings.usb.example.json](claude-settings.usb.example.json)) + `$45` x402 trap (`demo-x402 --usb`) approvals with `signet-proxy verify-log` (including a 1-byte tamper negative check).

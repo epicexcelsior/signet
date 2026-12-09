@@ -1,6 +1,6 @@
 # Signet applications for CrossBar Dabao
 
-## Isolated bring-up images
+## Bring-up smoke images
 
 | Step | App | First observable signal |
 |---|---|---|
@@ -9,7 +9,7 @@
 | 4 | `encoder-switch-smoke` | With the verified OLED connected, turn `ENC_A`/`ENC_B` (`PC10`/`BIO26`, `PC9`/`BIO25`) to see live BIO `+1`/`−1` scrolling while armed and serial `CW pos=…`/`CCW pos=…` + 1 Hz heartbeat. The red toggle (`PC8`) reports `ARMED` when closed to GND (`LOW`); opening it (`HIGH`, including unwired) instantly shows the OLED `KILL_SWITCH` lock. |
 | 3+4 | `bench-all-smoke` | Guided all-in-one OLED checklist for a fully wired breadboard: initializes OLED first (`1/4`..`4/4`), then walks through `OK`, `OK HOLD`, `DENY`, red toggle `KILL_SWITCH`/`ARMED`, and BIO Core 0 CW/CCW turns with live `[X]` checkmarks and 1 Hz USB-CDC telemetry. |
 
-Use the [Dabao pinout and bring-up order](../docs/HARDWARE_PINOUT.md#monday-bring-up). Step 3 and Step 4 pinouts are locked; isolated bench verification is pending. Keep Step 4 parts off-board during Step 3, then disconnect Step 3 controls for Step 4; retain the verified OLED for both tests. Both smoke images configure their controls and the OLED, and log events to Xous and to a configured USB-CDC connection (`python3 scripts/serial_peek.py --seconds 10`). The Step 4 image loads the checked-in quadrature firmware onto BIO Core 0 and uses FIFO0 at a target sample rate of 20 kHz with 16 samples of debounce.
+Use the [Dabao pinout and bring-up order](../docs/HARDWARE_PINOUT.md#monday-bring-up). Step 3 and Step 4 pinouts are locked and wired alongside the verified Step 2 OLED on the unified 830-point breadboard (bench verification pending). On the unified breadboard, the primary bring-up target is `bench-all-smoke` (`./scripts/flash_dabao.sh bench-all-smoke` + `python3 scripts/serial_peek.py --seconds 45`). Whenever wiring from scratch or isolating a hardware fault, fall back to single-subsystem isolation: `buttons-piezo-smoke` (with Step 4 parts off-board) or `encoder-switch-smoke` (with Step 3 controls disconnected), verifying serial events with `python3 scripts/serial_peek.py --seconds 10`. All three Step 3/4 smoke apps retain the verified OLED for live feedback and stream events plus 1 Hz heartbeats over a configured USB-CDC connection; both `encoder-switch-smoke` and `bench-all-smoke` load the checked-in quadrature firmware onto BIO Core 0 and use FIFO0 at a target sample rate of 20 kHz with 16 samples of debounce.
 
 ## Integrated image
 

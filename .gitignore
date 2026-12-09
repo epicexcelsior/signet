@@ -12,3 +12,6 @@ target/
 __pycache__/
 *.pyc
 .venv/
+*.uf2
+*.key
+HANDOFF.md

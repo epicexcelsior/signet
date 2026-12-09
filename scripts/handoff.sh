@@ -30,13 +30,13 @@ if [ -n "$(git -C "$REPO_ROOT" status --porcelain)" ]; then
 fi
 
 rebase_docs_links() {
-  python3 - "$1" <<'PY'
+  python3 -c '
 import re, sys
 
-text = sys.stdin.read() if sys.argv[1] == "-" else open(sys.argv[1], encoding="utf-8").read()
-link_re = re.compile(r'(\[[^\]]+\]\()([^)\s]+)(\))')
+text = open(sys.argv[1], encoding="utf-8").read()
+link_re = re.compile(r"(\[[^\]]+\]\()([^)\s]+)(\))")
 
-def rewrite(match: re.Match[str]) -> str:
+def rewrite(match):
     prefix, target, suffix = match.groups()
     if target.startswith(("http://", "https://", "mailto:", "#", "/", "docs/")):
         return match.group(0)
@@ -45,8 +45,41 @@ def rewrite(match: re.Match[str]) -> str:
     return f"{prefix}docs/{target}{suffix}"
 
 sys.stdout.write(link_re.sub(rewrite, text))
-PY
+' "$1"
 }
+
+extract_latest_lab_log() {
+  python3 -c '
+import re, sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+matches = list(re.finditer(r"^## .+", text, re.M))
+if not matches:
+    sys.stderr.write(f"ERROR: no ## sections found in {sys.argv[1]}\n")
+    sys.exit(1)
+latest = text[matches[-1].start():].strip()
+if not latest:
+    sys.stderr.write(f"ERROR: latest lab log section in {sys.argv[1]} is empty\n")
+    sys.exit(1)
+
+link_re = re.compile(r"(\[[^\]]+\]\()([^)\s]+)(\))")
+def rewrite(match):
+    prefix, target, suffix = match.groups()
+    if target.startswith(("http://", "https://", "mailto:", "#", "/", "docs/")):
+        return match.group(0)
+    if target.startswith("../"):
+        return f"{prefix}{target[3:]}{suffix}"
+    return f"{prefix}docs/{target}{suffix}"
+
+sys.stdout.write(link_re.sub(rewrite, latest) + "\n")
+' "$1"
+}
+
+LATEST_LAB_LOG="$(extract_latest_lab_log "$LAB_LOG_FILE")"
+if [ -z "$LATEST_LAB_LOG" ]; then
+  echo "ERROR: Appendix B (latest LAB_LOG entry) is empty!" >&2
+  exit 1
+fi
 
 {
   cat <<EOF
@@ -79,11 +112,7 @@ EOF
 # Appendix B: Latest Lab Log Entry (`docs/LAB_LOG.md`)
 
 EOF
-  awk '
-    /^## / { buf = $0 "\n"; found = 1; next }
-    found  { buf = buf $0 "\n" }
-    END    { printf "%s", buf }
-  ' "$LAB_LOG_FILE" | rebase_docs_links -
+  printf '%s\n' "$LATEST_LAB_LOG"
 
   cat <<'EOF'
 

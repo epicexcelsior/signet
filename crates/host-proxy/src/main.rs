@@ -79,6 +79,13 @@ enum Commands {
         #[arg(long, default_value_t = HEARTBEAT_TIMEOUT_MS)]
         timeout_ms: u64,
     },
+    /// Diagnose USB readiness and the autonomous T0 budget using only a heartbeat (zero OWC ticks).
+    Doctor {
+        #[arg(long, value_name = "PATH")]
+        usb: String,
+        #[arg(long, default_value_t = HEARTBEAT_TIMEOUT_MS)]
+        timeout_ms: u64,
+    },
     /// Interactive Dabao hardware simulator sandbox (test T0/T1/T2/T3 + red stop-switch tonight).
     Sim {
         #[arg(long, default_value = "signet_audit.db")]
@@ -133,6 +140,7 @@ fn main() {
             interactive,
         } => cmd_demo_x402(db, usb, expected_pubkey, sim_key_file, interactive),
         Commands::Ping { usb, timeout_ms } => cmd_ping(usb, timeout_ms),
+        Commands::Doctor { usb, timeout_ms } => cmd_doctor(usb, timeout_ms),
         Commands::Sim { db } => cmd_sim(db),
         Commands::VerifyLog {
             db,
@@ -207,6 +215,66 @@ fn cmd_ping(device: String, timeout_ms: u64) -> Result<(), String> {
         spent % 1_000_000,
         pong.device_ts_ms
     );
+    Ok(())
+}
+
+fn cmd_doctor(device: String, timeout_ms: u64) -> Result<(), String> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK);
+    }
+    // Opening without writing checks the caller's actual access, including ACLs.
+    let access = options.open(&device).map_err(|e| {
+        format!("FAIL-CLOSED: cannot open USB path '{device}' for reading/writing: {e}; check the USB data cable and device path, and your dialout group permissions.")
+    })?;
+    drop(access);
+
+    #[cfg(target_os = "linux")]
+    {
+        use host_proxy::transport::{detect_boot1_hint_from_sysfs, usb_identity_from_sysfs};
+        use std::path::Path;
+        let sysfs = Path::new("/sys/class/tty");
+        let path = Path::new(&device);
+        if let Some(hint) = detect_boot1_hint_from_sysfs(sysfs, path) {
+            return Err(format!("FAIL-CLOSED: {hint}"));
+        }
+        match usb_identity_from_sysfs(sysfs, path) {
+            Some((vendor, product)) if vendor == "1d50" && product == "6197" => {
+                println!("OK: USB 1d50:6197 (Xous)");
+            }
+            identity => println!(
+                "NOTE: non-sysfs/PTY or other USB identity {identity:?}; continuing to ping"
+            ),
+        }
+    }
+
+    let pong = UsbSerialTransport::new(device)
+        .with_timeout_ms(timeout_ms)
+        .ping()?;
+    let spent = pong.cumulative_spent_micro_usdc;
+    let ticks = spent.div_ceil(10_000);
+    // Conservative remaining autonomous $0.05 (50,000 micro-USDC) runs under the $1.00 cap.
+    let remaining_budget = 1_000_000u64.saturating_sub(spent);
+    let remaining_runs = (remaining_budget / 50_000) as u32;
+    println!(
+        "Dabao doctor: armed={} | spent=${}.{:06} ({} micro-USDC) | owc_ticks_used={}/100 | remaining $0.05 T0 runs={} | device_ts_ms={}",
+        pong.armed,
+        spent / 1_000_000,
+        spent % 1_000_000,
+        spent,
+        ticks,
+        remaining_runs,
+        pong.device_ts_ms
+    );
+    if !pong.armed {
+        return Err("FAIL-CLOSED: Dabao is disarmed (red PC8 toggle open); close the red toggle to ARMED and re-run doctor.".into());
+    }
+    if remaining_runs <= 3 {
+        eprintln!("WARNING: only {remaining_runs} autonomous $0.05 T0 runs remain before the 100-tick cap.");
+    }
     Ok(())
 }
 

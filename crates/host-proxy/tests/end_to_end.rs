@@ -1352,6 +1352,129 @@ mod usb_pty {
     }
 
     #[test]
+    fn doctor_cli_reports_armed_budget_without_requesting_approval() {
+        let pty = Pty::open();
+        let peer = pty.start_peer(|peer| {
+            peer.receive_ping();
+            let mut status = pong();
+            status.cumulative_spent_micro_usdc = 50_000;
+            peer.send(WireFrame::Pong(status));
+        });
+        let output = doctor(&pty.path);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        for expected in [
+            "non-sysfs/PTY",
+            "armed=true",
+            "spent=$0.050000 (50000 micro-USDC)",
+            "owc_ticks_used=5/100",
+            "remaining $0.05 T0 runs=19",
+            "device_ts_ms=42",
+        ] {
+            assert!(stdout.contains(expected), "{stdout}");
+        }
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        peer.join().unwrap();
+        let mut descriptor = libc::pollfd {
+            fd: pty.master.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        assert_eq!(
+            unsafe { libc::poll(&mut descriptor, 1, 0) },
+            0,
+            "doctor must only send Ping"
+        );
+    }
+
+    fn doctor(path: &str) -> std::process::Output {
+        Command::new(env!("CARGO_BIN_EXE_signet-proxy"))
+            .args(["doctor", "--usb", path, "--timeout-ms", "250"])
+            .output()
+            .unwrap()
+    }
+
+    #[test]
+    fn doctor_cli_fails_when_disarmed() {
+        let pty = Pty::open();
+        let peer = pty.start_peer(|peer| {
+            peer.receive_ping();
+            let mut status = pong();
+            status.armed = false;
+            peer.send(WireFrame::Pong(status));
+        });
+        let output = doctor(&pty.path);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("armed=false"));
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains("red PC8 toggle open"), "{stderr}");
+        peer.join().unwrap();
+    }
+
+    #[test]
+    fn doctor_cli_fails_on_missing_path_or_silent_peer() {
+        let temp = TestDirectory::new();
+        let output = doctor(temp.path.join("missing").to_str().unwrap());
+        assert_eq!(output.status.code(), Some(1));
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        for expected in ["reading/writing", "cable", "dialout"] {
+            assert!(stderr.contains(expected), "{stderr}");
+        }
+
+        let pty = Pty::open();
+        let peer = pty.start_peer(Peer::receive_ping);
+        let output = doctor(&pty.path);
+        assert_eq!(output.status.code(), Some(1));
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains("FAIL-CLOSED:"), "{stderr}");
+        assert!(stderr.contains("serial timeout"), "{stderr}");
+        peer.join().unwrap();
+    }
+
+    #[test]
+    fn doctor_cli_warns_at_three_remaining_runs_and_saturates_over_cap() {
+        for (spent, expected_ticks, remaining, expect_warn) in [
+            (1, 1, 19, false),
+            (50_001, 6, 18, false),
+            (850_000, 85, 3, true),
+            (950_001, 96, 0, true),
+            (1_010_000, 101, 0, true),
+            (u64::MAX, u64::MAX.div_ceil(10_000), 0, true),
+        ] {
+            let pty = Pty::open();
+            let peer = pty.start_peer(move |peer| {
+                peer.receive_ping();
+                let mut status = pong();
+                status.cumulative_spent_micro_usdc = spent;
+                peer.send(WireFrame::Pong(status));
+            });
+            let output = doctor(&pty.path);
+            assert_eq!(output.status.code(), Some(0), "{output:?}");
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            assert!(
+                stdout.contains(&format!("owc_ticks_used={expected_ticks}/100")),
+                "{stdout}"
+            );
+            assert!(
+                stdout.contains(&format!("remaining $0.05 T0 runs={remaining}")),
+                "{stdout}"
+            );
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            if expect_warn {
+                assert!(
+                    stderr.contains(&format!("WARNING: only {remaining}")),
+                    "{stderr}"
+                );
+            } else {
+                assert!(!stderr.contains("WARNING:"), "{stderr}");
+            }
+            peer.join().unwrap();
+        }
+    }
+
+    #[test]
     fn demo_x402_cli_uses_pty_and_writes_signed_audit_rows() {
         let pty = Pty::open();
         let signer = LocalSigner::from_bytes(&[0x11; 32]).unwrap();

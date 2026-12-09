@@ -1,6 +1,8 @@
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
+#[cfg(target_os = "linux")]
+use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[cfg(unix)]
@@ -515,6 +517,38 @@ pub struct UsbSerialTransport {
     pub expected_pubkey: Option<Vec<u8>>,
 }
 
+/// Read the USB parent identity through Linux's tty device symlink.
+#[cfg(target_os = "linux")]
+pub fn usb_identity_from_sysfs(
+    sysfs_class_tty: &Path,
+    dev_path: &Path,
+) -> Option<(String, String)> {
+    // Resolve symlinks (e.g. /dev/signet-dabao -> /dev/ttyACM0) and reject nonexistent paths.
+    let resolved = std::fs::canonicalize(dev_path).ok()?;
+    let parent = sysfs_class_tty
+        .join(resolved.file_name()?)
+        .join("device/..");
+    let vendor = std::fs::read_to_string(parent.join("idVendor")).ok()?;
+    let product = std::fs::read_to_string(parent.join("idProduct")).ok()?;
+    Some((
+        vendor.trim().to_ascii_lowercase(),
+        product.trim().to_ascii_lowercase(),
+    ))
+}
+
+#[cfg(target_os = "linux")]
+pub fn detect_boot1_hint_from_sysfs(
+    sysfs_class_tty: &Path,
+    dev_path: &Path,
+) -> Option<&'static str> {
+    let (vendor, product) = usb_identity_from_sysfs(sysfs_class_tty, dev_path)?;
+    if vendor == "1d50" && product == "6196" {
+        Some("Dabao is enumerated as 1d50:6196 (boot1 bootloader) instead of 1d50:6197 (Xous); first sync and cleanly unmount BAOCHIP, then press PROG to boot Xous (or run 'sudo usbreset 1d50:6196' if the OLED already shows ARMED).")
+    } else {
+        None
+    }
+}
+
 impl UsbSerialTransport {
     pub fn new(device_path: impl Into<String>) -> Self {
         Self {
@@ -593,7 +627,17 @@ impl UsbSerialTransport {
             configure_serial(&serial).map_err(|e| format!("configure failed: {e}"))?;
             exchange(&mut serial)
         };
-        run().map_err(|e| format!("FAIL-CLOSED: Dabao USB-CDC '{}': {e}", self.device_path))
+        run().map_err(|e| {
+            let error = format!("FAIL-CLOSED: Dabao USB-CDC '{}': {e}", self.device_path);
+            #[cfg(target_os = "linux")]
+            if let Some(hint) = detect_boot1_hint_from_sysfs(
+                Path::new("/sys/class/tty"),
+                Path::new(&self.device_path),
+            ) {
+                return format!("{error} | {hint}");
+            }
+            error
+        })
     }
 
     #[cfg(unix)]
@@ -807,6 +851,98 @@ fn read_line_deadline(serial: &mut File, deadline: Instant) -> io::Result<Vec<u8
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    struct SysfsFixture(std::path::PathBuf);
+
+    #[cfg(target_os = "linux")]
+    impl SysfsFixture {
+        fn new(product: &str) -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "signet-sysfs-{}-{:016x}",
+                std::process::id(),
+                rand::random::<u64>()
+            ));
+            let interface = root.join("devices/usb/interface");
+            std::fs::create_dir_all(&interface).unwrap();
+            std::fs::create_dir_all(root.join("tty/ttyACM0")).unwrap();
+            std::fs::create_dir_all(root.join("dev")).unwrap();
+            std::fs::write(root.join("dev/ttyACM0"), b"").unwrap();
+            std::os::unix::fs::symlink(&interface, root.join("tty/ttyACM0/device")).unwrap();
+            std::fs::write(root.join("devices/usb/idVendor"), " 1D50\n").unwrap();
+            std::fs::write(root.join("devices/usb/idProduct"), product).unwrap();
+            Self(root)
+        }
+
+        fn dev_tty(&self) -> std::path::PathBuf {
+            self.0.join("dev/ttyACM0")
+        }
+
+        fn hint_path(&self, device: &Path) -> Option<&'static str> {
+            detect_boot1_hint_from_sysfs(&self.0.join("tty"), device)
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Drop for SysfsFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn boot1_hint_follows_sysfs_symlink_and_includes_recovery() {
+        let sysfs = SysfsFixture::new(" 6196\n");
+        let abs_alias = sysfs.0.join("dev/signet-dabao");
+        let rel_alias = sysfs.0.join("dev/signet-rel");
+        std::os::unix::fs::symlink(sysfs.dev_tty(), &abs_alias).unwrap();
+        std::os::unix::fs::symlink("ttyACM0", &rel_alias).unwrap();
+        for target in [sysfs.dev_tty(), abs_alias, rel_alias] {
+            let hint = sysfs.hint_path(&target).unwrap();
+            for expected in [
+                "1d50:6196",
+                "boot1 bootloader",
+                "1d50:6197",
+                "unmount BAOCHIP",
+                "PROG",
+                "sudo usbreset 1d50:6196",
+                "ARMED",
+            ] {
+                assert!(hint.contains(expected), "{hint}");
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn xous_and_other_usb_devices_have_no_boot1_hint() {
+        let sysfs = SysfsFixture::new("6197\n");
+        assert_eq!(sysfs.hint_path(&sysfs.dev_tty()), None);
+        std::fs::write(sysfs.0.join("devices/usb/idVendor"), "ffff\n").unwrap();
+        std::fs::write(sysfs.0.join("devices/usb/idProduct"), "6196\n").unwrap();
+        assert_eq!(sysfs.hint_path(&sysfs.dev_tty()), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn missing_or_non_tty_sysfs_paths_have_no_boot1_hint() {
+        let sysfs = SysfsFixture::new("6196\n");
+        let dangling = sysfs.0.join("dev/dangling-dabao");
+        std::os::unix::fs::symlink(sysfs.0.join("dev/does-not-exist"), &dangling).unwrap();
+        let nonexistent_same_name = sysfs.0.join("missing/ttyACM0");
+        for device in [
+            Path::new("/dev/missing"),
+            Path::new("/dev/pts/12345"),
+            Path::new("/"),
+            dangling.as_path(),
+            nonexistent_same_name.as_path(),
+        ] {
+            assert_eq!(sysfs.hint_path(device), None, "{device:?}");
+        }
+        std::fs::remove_file(sysfs.0.join("devices/usb/idProduct")).unwrap();
+        assert_eq!(sysfs.hint_path(&sysfs.dev_tty()), None);
+    }
 
     #[test]
     fn render_handles_multibyte_text_and_hides_terminal_controls() {

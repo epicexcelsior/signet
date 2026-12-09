@@ -20,11 +20,6 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEMO_DIR="/tmp/signet-berlin-demo"
-DEMO_DB="$DEMO_DIR/audit.db"
-TAMPERED_DB="$DEMO_DIR/tampered_audit.db"
-REMOTE_GIT="$DEMO_DIR/remote.git"
-WORK_GIT="$DEMO_DIR/work"
-SIM_KEY="$DEMO_DIR/sim.key"
 
 MODE=""
 USB_PORT=""
@@ -35,8 +30,8 @@ usage() {
 Signet Offline Berlin Demo Harness
 
 Usage:
-  ./scripts/berlin_demo.sh --sim
-  ./scripts/berlin_demo.sh --usb <PATH> [--expected-pubkey <HEX>]
+  ./scripts/berlin_demo.sh --sim [--demo-dir <PATH>]
+  ./scripts/berlin_demo.sh --usb <PATH> [--expected-pubkey <HEX>] [--demo-dir <PATH>]
   ./scripts/berlin_demo.sh --help
 
 Options:
@@ -45,6 +40,7 @@ Options:
   --usb <PATH>              Run live against a connected CrossBar Dabao USB-CDC device
                             (e.g. /dev/ttyACM0). Fails cleanly if the device is absent.
   --expected-pubkey <HEX>   Optional compressed SEC1 signer public key hex to pin in --usb mode.
+  --demo-dir <PATH>         Scratch directory for git remote & audit DB (default: /tmp/signet-berlin-demo).
   -h, --help                Show this usage banner and exit.
 EOF
 }
@@ -80,6 +76,14 @@ while [ $# -gt 0 ]; do
       EXPECTED_PUBKEY="$2"
       shift 2
       ;;
+    --demo-dir)
+      if [ $# -lt 2 ] || [ -z "${2:-}" ]; then
+        echo "ERROR: --demo-dir requires a non-empty directory path." >&2
+        exit 2
+      fi
+      DEMO_DIR="$2"
+      shift 2
+      ;;
     -h|--help)
       usage
       exit 0
@@ -90,6 +94,18 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
+
+case "$DEMO_DIR" in
+  ""|"/"|"."|"..")
+    echo "ERROR: refusing unsafe --demo-dir '$DEMO_DIR'." >&2
+    exit 2
+    ;;
+esac
+DEMO_DB="$DEMO_DIR/audit.db"
+TAMPERED_DB="$DEMO_DIR/tampered_audit.db"
+REMOTE_GIT="$DEMO_DIR/remote.git"
+WORK_GIT="$DEMO_DIR/work"
+SIM_KEY="$DEMO_DIR/sim.key"
 
 if [ -z "$MODE" ]; then
   echo "ERROR: missing required mode (--sim or --usb <PATH>)." >&2

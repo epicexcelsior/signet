@@ -94,3 +94,27 @@ The six-agent Codex (`gpt-6.2-sol`) audit led to a hardened v1 receipt contract,
 - Live hardware execution of the HAL-race-fixed `bench-all-smoke` on the unified 830-point breadboard (Steps 3+4: `OK`/`OK HOLD`/`DENY`, piezo chimes, fail-closed `PC8` `KILL_SWITCH`/`ARMED`, BIO Core 0 encoder CW/CCW detents).
 - Live hardware execution of `signet --hw-all` over `/dev/ttyACM0` (Step 5: `signet-proxy ping --usb`, `hook-claude --usb`, `demo-x402 --usb`, and `verify-log` including 1-byte tamper negative check).
 - Sprint 2 / parked items (`ESP32-C6 BLE/Wi-Fi`, `Seeker phone`, `Solana badge`, `OpenSK FIDO2`, `CAD/enclosure`, `Path B GPIO-HIL`) remain gated behind [Active Stage Gate](CONTEXT.md#active-stage-gate).
+
+## 2026-12-09 — Overnight Sprint 1 Hardening Run (`overnight/sprint1-hardening`)
+
+### `LIVE ON SILICON`
+- **None during this overnight run** (CrossBar Dabao `HMV91R` remained unplugged per zero-hardware guardrail; zero USB flashes, zero `/dev/ttyACM0` I/O, and zero hardware OWC ticks consumed). Prior `LIVE ON SILICON` baselines (Step 1 bare Dabao `HMV91R` + Step 2 `COM-OLED2.42` SPI2 on isolated and 830-pt unified breadboard) remain unchanged.
+
+### `COMPILED / SIMULATED`
+- **Milestone 1 (`49d549c`) — Stage-Gate Lock, Anti-Drift Rules & USB Hook Template:** Locked the canonical Sprint 1 Active Stage Gate and Sprint 2/parked scope fence across `AGENTS.md`, `docs/CONTEXT.md`, `docs/HARDWARE_PINOUT.md`, `docs/PROTOCOL.md`, `docs/ADR.md`, `docs/THREAT_MODEL.md`, `docs/SESSION_DIGEST.md`, `dabao-app/README.md`, and added `docs/claude-settings.usb.example.json`.
+- **Milestone 2 (`fd8c459`) — Independent Pure-Python Cryptographic Proof:** Added `scripts/verify_crypto_independent.py` and recorded `docs/crypto_verify_proof.txt` verifying `EIP-712` / `EIP-3009` typehashes (32/32B match vs. `crates/signet-proto/src/eip3009.rs`), `SIGNET_RECEIPT_V1` digests, live Rust `k256` signatures, `SIGNET_AUDIT_V2` SHA-256 hash chain, and 9 automated negative tamper/malleability/recovery-parity rejections.
+- **Milestone 3 (`b1c5a8f`) — Offline Berlin Demo Harness, `--sim-key-file` & OWC Wear-Limit Guard:** Added `scripts/berlin_demo.sh` (`--sim` / `--usb`), added `--sim-key-file` to `signet-proxy` (sharing one ephemeral simulator signer identity across `hook-claude` and `demo-x402` with negative key-file validation tests), added `MAX_OWC_TICKS = 10_000` (`ONEWAY_MAX_VALUE`) pre-check + compile-time bounds assertions in `dabao-app/signet-vault`, and documented the hardware OWC budget & rehearsal rules in `docs/CONTEXT.md`.
+- **Milestone 4 (Submission Polish & Morning Handoff Bundle):** Added read-only upstream keystore audit & Sprint 1b/2 caller-gate plan ([KEYSTORE_ACL_PLAN.md](KEYSTORE_ACL_PLAN.md)), created root landing page ([README.md](../README.md)), added portable handoff generator ([scripts/handoff.sh](../scripts/handoff.sh)), and compiled [OVERNIGHT_REPORT.md](OVERNIGHT_REPORT.md) + `HANDOFF.md`.
+- **Full verification suite (all exited `0`, `_refs/xous-core` clean):**
+  - `cargo test --workspace`: **38/38 PASS** (`1` host unit + `25` host integration incl. `9` Linux PTY USB-CDC loopback + `12` protocol golden-vector tests).
+  - `cargo clippy --workspace --all-targets -- -D warnings`: **PASS** (0 warnings).
+  - `cargo fmt --all -- --check`: **PASS**.
+  - `python3 -B scripts/verify_crypto_independent.py`: **PASS** (Part 1 golden vectors + Part 2 live Rust `k256` simulator rows + Part 3 `9/9` negative break-it tests).
+  - `./scripts/berlin_demo.sh --sim`: **PASS** (blocks `git push --force origin main` T3 DENY with remote SHA unchanged; `/api/quote` HTTP 200 T0 ALLOW + `/api/trap` HTTP 402 T3 DENY; `verify-log` verified 3 rows; 1-byte tampered DB copy rejected with `exit=1`).
+  - `./scripts/flash_dabao.sh signet --hw-all --build-only`: **PASS** (`apps.uf2` `1,189,376 B`, `0` Signet warnings, post-Milestone-3 OWC wear-limit guard verified; zero hardware touches).
+  - `bash -n scripts/*.sh`: **PASS**.
+  - `git -C _refs/xous-core status -sb`: **CLEAN** (`## dev...origin/dev`).
+
+### `PENDING ON SILICON` (Wednesday Morning Active Stage Gate)
+- Flash & run `./scripts/flash_dabao.sh bench-all-smoke` on the unified 830-pt breadboard (`OK`, `OK HOLD`, `DENY`, piezo confirm/danger chimes, fail-closed `PC8` red toggle `KILL_SWITCH`/`ARMED`, BIO Core 0 CW/CCW detents).
+- Flash & run `./scripts/flash_dabao.sh signet --hw-all` → verify `target/release/signet-proxy ping --usb /dev/ttyACM0` (`armed=true`) → run `./scripts/berlin_demo.sh --usb /dev/ttyACM0` → test physical `PC8` `KILL_SWITCH` override → log `LIVE ON SILICON` results here.

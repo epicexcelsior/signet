@@ -9,7 +9,7 @@ use signet_proto::{
 
 use host_proxy::audit::AuditLog;
 use host_proxy::claude_hook::{handle_claude_pre_tool_use, ClaudeHookInput, ClaudeHookOutput};
-use host_proxy::crypto::verify_receipt;
+use host_proxy::crypto::{verify_receipt, LocalSigner};
 use host_proxy::transport::{
     now_ms, MockTuiTransport, SignetTransport, TuiDriver, UsbSerialTransport,
 };
@@ -40,6 +40,9 @@ enum Commands {
         /// Hex-encoded SEC1 signer public key to pin for the USB device.
         #[arg(long, requires = "usb", value_name = "HEX")]
         expected_pubkey: Option<String>,
+        /// Path to a 32-byte secp256k1 simulator key file (simulator mode only).
+        #[arg(long, conflicts_with = "usb", value_name = "PATH")]
+        sim_key_file: Option<PathBuf>,
         /// Run in non-interactive scripted mode (auto-allows T0, denies T1-T3).
         #[arg(long)]
         non_interactive: bool,
@@ -62,6 +65,9 @@ enum Commands {
         /// Hex-encoded SEC1 signer public key to pin for the USB device.
         #[arg(long, requires = "usb", value_name = "HEX")]
         expected_pubkey: Option<String>,
+        /// Path to a 32-byte secp256k1 simulator key file (simulator mode only).
+        #[arg(long, conflicts_with = "usb", value_name = "PATH")]
+        sim_key_file: Option<PathBuf>,
         /// Use interactive simulator input for the T3 trap prompt.
         #[arg(long)]
         interactive: bool,
@@ -108,9 +114,10 @@ fn main() {
             db,
             usb,
             expected_pubkey,
+            sim_key_file,
             non_interactive,
         } => {
-            cmd_hook_claude(db, usb, expected_pubkey, non_interactive);
+            cmd_hook_claude(db, usb, expected_pubkey, sim_key_file, non_interactive);
             return;
         }
         Commands::MockX402 {
@@ -122,8 +129,9 @@ fn main() {
             db,
             usb,
             expected_pubkey,
+            sim_key_file,
             interactive,
-        } => cmd_demo_x402(db, usb, expected_pubkey, interactive),
+        } => cmd_demo_x402(db, usb, expected_pubkey, sim_key_file, interactive),
         Commands::Ping { usb, timeout_ms } => cmd_ping(usb, timeout_ms),
         Commands::Sim { db } => cmd_sim(db),
         Commands::VerifyLog {
@@ -144,9 +152,10 @@ fn cmd_hook_claude(
     db: PathBuf,
     usb: Option<String>,
     expected_pubkey: Option<String>,
+    sim_key_file: Option<PathBuf>,
     non_interactive: bool,
 ) {
-    let output = read_claude_hook(db, usb, expected_pubkey, non_interactive)
+    let output = read_claude_hook(db, usb, expected_pubkey, sim_key_file, non_interactive)
         .unwrap_or_else(|err| ClaudeHookOutput::fail_closed(&err));
     let json = serde_json::to_string(&output).unwrap_or_else(|_| {
         r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"SIGNET FAIL-CLOSED: cannot encode hook response"}}"#.into()
@@ -158,6 +167,7 @@ fn read_claude_hook(
     db: PathBuf,
     usb: Option<String>,
     expected_pubkey: Option<String>,
+    sim_key_file: Option<PathBuf>,
     non_interactive: bool,
 ) -> Result<ClaudeHookOutput, String> {
     let mut stdin_buf = String::new();
@@ -177,7 +187,8 @@ fn read_claude_hook(
         } else {
             TuiDriver::Interactive
         };
-        let mut transport = MockTuiTransport::new(default_policy_config(), driver);
+        let signer = load_sim_signer(sim_key_file)?;
+        let mut transport = MockTuiTransport::with_signer(default_policy_config(), signer, driver);
         handle_claude_pre_tool_use(&input, &mut transport, &audit)?
     };
 
@@ -214,6 +225,7 @@ fn cmd_demo_x402(
     db: PathBuf,
     usb: Option<String>,
     expected_pubkey: Option<String>,
+    sim_key_file: Option<PathBuf>,
     interactive: bool,
 ) -> Result<(), String> {
     let audit = AuditLog::open(&db)?;
@@ -228,8 +240,29 @@ fn cmd_demo_x402(
             Some("Blocked $45 unknown recipient trap; use allowlisted /api/quote instead.".into()),
         )
     };
-    let mut transport = MockTuiTransport::new(default_policy_config(), driver);
+    let signer = load_sim_signer(sim_key_file)?;
+    let mut transport = MockTuiTransport::with_signer(default_policy_config(), signer, driver);
     run_x402_demo(&mut transport, &audit)
+}
+
+fn load_sim_signer(path: Option<PathBuf>) -> Result<LocalSigner, String> {
+    let Some(path) = path else {
+        return Ok(LocalSigner::generate());
+    };
+    let bytes = std::fs::read(&path).map_err(|e| {
+        format!(
+            "failed to read simulator key file '{}': {e}",
+            path.display()
+        )
+    })?;
+    let secret: [u8; 32] = bytes.try_into().map_err(|raw: Vec<u8>| {
+        format!(
+            "simulator key file '{}' must contain exactly 32 raw bytes, got {}",
+            path.display(),
+            raw.len()
+        )
+    })?;
+    LocalSigner::from_bytes(&secret)
 }
 
 fn run_x402_demo(transport: &mut dyn SignetTransport, audit: &AuditLog) -> Result<(), String> {

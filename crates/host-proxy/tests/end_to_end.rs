@@ -565,6 +565,147 @@ fn verify_log_cli_enforces_external_key_head_and_count() {
 }
 
 #[test]
+fn sim_key_file_shares_signer_identity_across_hook_and_demo_and_rejects_bad_keys() {
+    let temp = TestDirectory::new();
+    let db = temp.path.join("audit.sqlite");
+    let key_file = temp.path.join("sim.key");
+    let secret = [0x42u8; 32];
+    std::fs::write(&key_file, secret).unwrap();
+    let expected_pubkey = LocalSigner::from_bytes(&secret)
+        .unwrap()
+        .pubkey_compressed();
+    let expected_pubkey_hex = hex::encode(&expected_pubkey);
+
+    let mut hook = Command::new(env!("CARGO_BIN_EXE_signet-proxy"))
+        .args(["hook-claude", "--non-interactive", "--db"])
+        .arg(&db)
+        .arg("--sim-key-file")
+        .arg(&key_file)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    hook.stdin
+        .take()
+        .unwrap()
+        .write_all(
+            br#"{"tool_name":"Bash","tool_input":{"command":"git push --force origin main"},"cwd":"."}"#,
+        )
+        .unwrap();
+    let hook_out = hook.wait_with_output().unwrap();
+    assert!(hook_out.status.success());
+    let hook_json: Value = serde_json::from_slice(&hook_out.stdout).unwrap();
+    assert_eq!(
+        hook_json["hookSpecificOutput"]["permissionDecision"],
+        "deny"
+    );
+
+    let demo_out = Command::new(env!("CARGO_BIN_EXE_signet-proxy"))
+        .args(["demo-x402", "--db"])
+        .arg(&db)
+        .arg("--sim-key-file")
+        .arg(&key_file)
+        .output()
+        .unwrap();
+    assert!(
+        demo_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&demo_out.stderr)
+    );
+
+    let audit = AuditLog::open(&db).unwrap();
+    let report = audit
+        .verify_chain(Some(&expected_pubkey), None, Some(3))
+        .unwrap();
+    assert_eq!(report.total_rows, 3);
+
+    let verify_out = Command::new(env!("CARGO_BIN_EXE_signet-proxy"))
+        .args([
+            "verify-log",
+            "--expected-pubkey",
+            &expected_pubkey_hex,
+            "--expected-head",
+            &report.head_hash,
+            "--expected-min-rows",
+            "3",
+            "--db",
+        ])
+        .arg(&db)
+        .output()
+        .unwrap();
+    assert!(
+        verify_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&verify_out.stderr)
+    );
+
+    // Invalid key length fails closed in both hook-claude and demo-x402.
+    let bad_key = temp.path.join("bad.key");
+    std::fs::write(&bad_key, [0x42u8; 16]).unwrap();
+    let bad_demo = Command::new(env!("CARGO_BIN_EXE_signet-proxy"))
+        .args(["demo-x402", "--db"])
+        .arg(temp.path.join("bad.sqlite"))
+        .arg("--sim-key-file")
+        .arg(&bad_key)
+        .output()
+        .unwrap();
+    assert!(!bad_demo.status.success());
+    assert!(String::from_utf8_lossy(&bad_demo.stderr).contains("32 raw bytes"));
+
+    let mut bad_hook = Command::new(env!("CARGO_BIN_EXE_signet-proxy"))
+        .args(["hook-claude", "--non-interactive", "--db"])
+        .arg(temp.path.join("bad-hook.sqlite"))
+        .arg("--sim-key-file")
+        .arg(&bad_key)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    bad_hook
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(br#"{"tool_name":"Bash","tool_input":{"command":"git status"}}"#)
+        .unwrap();
+    let bad_hook_out = bad_hook.wait_with_output().unwrap();
+    assert!(bad_hook_out.status.success());
+    let bad_hook_json: serde_json::Value = serde_json::from_slice(&bad_hook_out.stdout).unwrap();
+    assert_eq!(
+        bad_hook_json["hookSpecificOutput"]["permissionDecision"],
+        "deny"
+    );
+    assert!(
+        bad_hook_json["hookSpecificOutput"]["permissionDecisionReason"]
+            .as_str()
+            .unwrap()
+            .contains("32 raw bytes")
+    );
+
+    // All-zero 32-byte scalar is rejected as an invalid secp256k1 signing key.
+    let zero_key = temp.path.join("zero.key");
+    std::fs::write(&zero_key, [0x00u8; 32]).unwrap();
+    let zero_demo = Command::new(env!("CARGO_BIN_EXE_signet-proxy"))
+        .args(["demo-x402", "--db"])
+        .arg(temp.path.join("zero.sqlite"))
+        .arg("--sim-key-file")
+        .arg(&zero_key)
+        .output()
+        .unwrap();
+    assert!(!zero_demo.status.success());
+    assert!(String::from_utf8_lossy(&zero_demo.stderr).contains("invalid signing key"));
+
+    // Combining --usb with --sim-key-file is rejected at CLI parse time.
+    let conflict_out = Command::new(env!("CARGO_BIN_EXE_signet-proxy"))
+        .args(["demo-x402", "--usb", "/dev/null", "--sim-key-file"])
+        .arg(&key_file)
+        .output()
+        .unwrap();
+    assert!(!conflict_out.status.success());
+    assert!(String::from_utf8_lossy(&conflict_out.stderr).contains("cannot be used with"));
+}
+
+#[test]
 fn x402_server_requires_issued_route_and_pinned_key_and_rejects_duplicate_headers() {
     let trusted = LocalSigner::from_bytes(&[0x11; 32]).unwrap();
     let other = LocalSigner::from_bytes(&[0x22; 32]).unwrap();

@@ -23,6 +23,15 @@ use hardware::{review_pages, Hardware};
 const SIGNET_KEY_SLOT_INDEX: usize = 140;
 #[cfg(feature = "board-dabao")]
 const SIGNET_SPEND_OWC_OFFSET: usize = bao1x_api::APP_OWC_BEGIN;
+/// Hardware RRAM wear-out ceiling per OWC slot (`bao1x_hal::acram::ONEWAY_MAX_VALUE`).
+const MAX_OWC_TICKS: u32 = 10_000;
+
+#[cfg(feature = "board-dabao")]
+const _: () = assert!(SIGNET_SPEND_OWC_OFFSET >= bao1x_api::APP_OWC_BEGIN);
+#[cfg(feature = "hw-controls")]
+const _: () = assert!(MAX_OWC_TICKS == bao1x_hal::acram::ONEWAY_MAX_VALUE);
+#[cfg(all(feature = "board-dabao", feature = "hw-controls"))]
+const _: () = assert!(SIGNET_SPEND_OWC_OFFSET < bao1x_hal::acram::MAX_ONEWAY_COUNTERS);
 
 const DEFAULT_ALLOWLISTED_RECIPIENT: [u8; 20] = [0x11; 20];
 
@@ -87,19 +96,45 @@ impl SpendCounter {
     }
 
     fn increment(&mut self, ticks: u32) -> bool {
+        if ticks == 0 {
+            return true;
+        }
         #[cfg(not(feature = "board-dabao"))]
         {
-            let Some(updated) = self.ticks.checked_add(ticks) else {
-                return false;
-            };
-            self.ticks = updated;
+            match self.ticks.checked_add(ticks) {
+                Some(updated) if updated <= MAX_OWC_TICKS => {
+                    self.ticks = updated;
+                }
+                _ => return false,
+            }
         }
         #[cfg(feature = "board-dabao")]
-        for _ in 0..ticks {
-            // SAFETY: This is an application offset, outside the system OWC range.
-            if let Err(err) = unsafe { self.keystore.inc_owc(SIGNET_SPEND_OWC_OFFSET) } {
-                log::error!("signet-vault: spend OWC increment failed: {:?}", err);
-                return false;
+        {
+            let current = match self.keystore.get_owc(SIGNET_SPEND_OWC_OFFSET) {
+                Ok(val) => val,
+                Err(err) => {
+                    log::error!("signet-vault: spend OWC pre-read failed: {:?}", err);
+                    return false;
+                }
+            };
+            match current.checked_add(ticks) {
+                Some(next) if next <= MAX_OWC_TICKS => {}
+                _ => {
+                    log::error!(
+                        "signet-vault: spend OWC increment ({} + {}) exceeds wear limit {}",
+                        current,
+                        ticks,
+                        MAX_OWC_TICKS
+                    );
+                    return false;
+                }
+            }
+            for _ in 0..ticks {
+                // SAFETY: This is an application offset, outside the system OWC range.
+                if let Err(err) = unsafe { self.keystore.inc_owc(SIGNET_SPEND_OWC_OFFSET) } {
+                    log::error!("signet-vault: spend OWC increment failed: {:?}", err);
+                    return false;
+                }
             }
         }
         true
@@ -522,5 +557,22 @@ mod tests {
             .verify_prehash(&digest(Some(payment)), &signature)
             .is_ok());
         assert!(recovered.verify_prehash(&digest(None), &signature).is_err());
+    }
+
+    #[cfg(not(feature = "board-dabao"))]
+    #[test]
+    fn spend_counter_enforces_owc_wear_limit() {
+        let mut counter = SpendCounter { ticks: 0 };
+        assert!(counter.increment(0));
+        assert_eq!(counter.ticks, 0);
+
+        assert!(counter.increment(MAX_OWC_TICKS));
+        assert_eq!(counter.ticks, MAX_OWC_TICKS);
+
+        assert!(!counter.increment(1));
+        assert_eq!(counter.ticks, MAX_OWC_TICKS);
+
+        assert!(!counter.increment(u32::MAX));
+        assert_eq!(counter.ticks, MAX_OWC_TICKS);
     }
 }

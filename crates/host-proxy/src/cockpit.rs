@@ -106,7 +106,7 @@ impl Prompt {
         let reason = self.escalation_reason.map(|reason| format!("{reason:?}"));
         let mut out = json!({"challenge_id":self.request.challenge_id,
             "host_claimed_tier":self.request.host_claimed_tier.as_str(),
-            "effective_tier":self.request.host_claimed_tier.as_str(),
+            "effective_tier":null,
             "lines":self.lines,"reason":reason.as_deref().unwrap_or("Device escalation reason is unavailable in v1 NDJSON"),
             "escalation_reason":reason,"amount_micro_usdc":self.request.eip3009.as_ref().map(|intent|intent.value_micro_usdc),
             "cancelled_by_stop":self.cancelled_by_stop,"scroll_pos":0,"total_lines":self.lines.len(),
@@ -134,6 +134,7 @@ impl Prompt {
 struct State {
     server_id: String,
     mode: &'static str,
+    device_connected: bool,
     armed: bool,
     spent: u64,
     busy: bool,
@@ -157,8 +158,9 @@ struct State {
 impl State {
     fn snapshot(&self) -> Value {
         json!({"server_id":self.server_id,"mode":self.mode,"armed":self.armed,"busy":self.busy,
+            "device_connected":self.device_connected,
             "pending":self.prompt.is_some(),"revision":self.revision,
-            "device_state": if !self.armed {"KILL_SWITCH"} else if self.prompt.is_some() {"WAITING FOR PHYSICAL DIAL"} else {"ARMED"},
+            "device_state": if !self.device_connected {"USB LINK UNAVAILABLE"} else if !self.armed {"KILL_SWITCH"} else if self.prompt.is_some() && self.mode == "usb" {"WAITING FOR DABAO RESPONSE"} else if self.prompt.is_some() {"WAITING FOR PHYSICAL DIAL"} else {"ARMED"},
             "cumulative_spent_micro_usdc":self.spent,"owc_ticks":self.spent.div_ceil(10_000),
             "prompt": self.prompt.as_ref().map(Prompt::view).unwrap_or_else(|| self.last_prompt.clone()),
             "receipt":self.receipt,"git":{"baseline":self.baseline,"head":self.head,
@@ -270,6 +272,7 @@ pub fn spawn_cockpit_server(config: CockpitConfig) -> Result<CockpitServerHandle
         state: Mutex::new(State {
             server_id: format!("{:032x}", rand::random::<u128>()),
             mode,
+            device_connected: true,
             armed,
             spent,
             busy: false,
@@ -317,21 +320,22 @@ pub fn spawn_cockpit_server(config: CockpitConfig) -> Result<CockpitServerHandle
                         let mut state = observing.state.lock().unwrap();
                         match result {
                             Ok(pong) => {
-                                if state.armed != pong.armed
+                                if !state.device_connected
+                                    || state.armed != pong.armed
                                     || state.spent != pong.cumulative_spent_micro_usdc
                                 {
+                                    state.device_connected = true;
                                     state.armed = pong.armed;
                                     state.spent = pong.cumulative_spent_micro_usdc;
                                     state.publish("state");
                                 }
                             }
-                            Err(e) => {
+                            Err(e) if state.device_connected => {
+                                state.device_connected = false;
                                 state.armed = false;
-                                if state.error.as_ref() != Some(&e) {
-                                    state.error = Some(e.clone());
-                                    state.log(format!("Heartbeat failed: {e}"));
-                                }
+                                state.log(format!("Heartbeat failed: {e}"));
                             }
+                            Err(_) => {}
                         }
                     }
                 }
@@ -520,7 +524,9 @@ fn record_receipt(
     r: &SignedReceipt,
     pin: Option<&[u8]>,
 ) {
-    let verified = verify_receipt(r, pin).is_ok();
+    let verified = r.challenge_id == req.challenge_id
+        && r.signed_digest == req.action_hash
+        && verify_receipt(r, pin).is_ok();
     state.receipt = json!({"challenge_id":r.challenge_id,"host_claimed_tier":req.host_claimed_tier.as_str(),
         "effective_tier":r.effective_tier.as_str(),"decision":r.decision.as_str(),
         "signer_pubkey":hex::encode(&r.signer_pubkey),"pin_verified":verified&&pin.is_some(),
@@ -533,7 +539,7 @@ fn record_receipt(
     if verified {
         state.spent = r.cumulative_spent_micro_usdc;
     }
-    if state.last_prompt.is_object() {
+    if verified && state.last_prompt["challenge_id"] == req.challenge_id {
         state.last_prompt["effective_tier"] = json!(r.effective_tier.as_str());
     }
     state.log(format!(
@@ -590,6 +596,12 @@ fn trigger(name: &str, engine: &mut Engine, shared: &Arc<Shared>) -> Result<Acti
                 return Ok(ActionOutcome::Blocked(format!(
                     "decision {}",
                     outcome.receipt.decision.as_str()
+                )));
+            }
+            if outcome.status_code != 200 {
+                return Ok(ActionOutcome::Blocked(format!(
+                    "payment fixture returned HTTP {}",
+                    outcome.status_code
                 )));
             }
         }
@@ -690,7 +702,7 @@ fn tamper(engine: &Engine) -> Result<Value, String> {
     let report = audit.verify_chain(engine.backend.pin(), None, None)?;
     if report.total_rows == 0 {
         return Ok(
-            json!({"tamper_detected":false,"message":"Run any signed trigger first, such as Safe $0.05 Quote."}),
+            json!({"tamper_detected":false,"message":"Complete a request with a signed receipt first."}),
         );
     }
     // Never open a caller-influenced destination that could alias the live DB.
@@ -1169,7 +1181,16 @@ fn route_post(req: Request, shared: &Arc<Shared>, engine: Arc<Mutex<Engine>>) ->
         }
         state.busy = true;
         state.error = None;
-        state.last_prompt = Value::Null;
+        if matches!(
+            known_trigger,
+            Some("x402-quote" | "hostile-lie" | "git-force-push" | "solana-transfer")
+        ) {
+            state.last_prompt = Value::Null;
+            state.receipt = Value::Null;
+        }
+        if matches!(known_trigger, Some("x402-quote" | "hostile-lie")) {
+            state.x402 = Value::Null;
+        }
         state.pipeline = ["active", "idle", "idle", "idle", "idle"];
         state.log(format!("Started {}", req.path));
         state.publish("pipeline");
@@ -1233,14 +1254,15 @@ fn route_post(req: Request, shared: &Arc<Shared>, engine: Arc<Mutex<Engine>>) ->
             match usb.ping() {
                 Ok(pong) => {
                     let mut state = s.state.lock().unwrap();
+                    state.device_connected = true;
                     state.armed = pong.armed;
                     state.spent = pong.cumulative_spent_micro_usdc;
                 }
                 Err(e) => {
-                    s.state
-                        .lock()
-                        .unwrap()
-                        .log(format!("Heartbeat failed: {e}"));
+                    let mut state = s.state.lock().unwrap();
+                    state.device_connected = false;
+                    state.armed = false;
+                    state.log(format!("Heartbeat failed: {e}"));
                 }
             }
         }
@@ -1341,6 +1363,17 @@ mod tests {
             session: Some(session),
             cancelled_by_stop: false,
         }
+    }
+
+    #[test]
+    fn usb_review_keeps_the_device_tier_unknown_until_a_receipt() {
+        let mut prompt = review();
+        prompt.session = None;
+        prompt.escalation_reason = None;
+        let view = prompt.view();
+        assert_eq!(view["host_claimed_tier"], "T1");
+        assert_eq!(view["effective_tier"], Value::Null);
+        assert_eq!(view["escalation_reason"], Value::Null);
     }
 
     #[test]

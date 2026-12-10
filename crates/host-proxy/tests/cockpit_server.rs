@@ -163,13 +163,14 @@ fn html_is_offline_instrument_dashboard_and_cli_modes_conflict() {
     assert!(headers.contains("Cache-Control: no-store"));
     let html = body.as_str().unwrap();
     for label in [
-        "Cockpit Instrument",
-        "128 × 64",
-        "Untrusted Sandbox",
-        "Baochip-1x Pipeline",
-        "Tamper-Evident Audit Log",
-        "HOST CLAIMED: ",
-        "DABAO SILICON OVERRIDE: ",
+        "Signet Mission Control",
+        "Request the $0.05 quote",
+        "Test the $45.00 request",
+        "Audit evidence",
+        "Host claimed T0",
+        "Payment fixture response",
+        "Request an offline Solana signature",
+        "Receipt and chain details",
     ] {
         assert!(html.contains(label), "{label}");
     }
@@ -222,6 +223,8 @@ fn quote_settles_and_hostile_lie_requires_live_deny_without_spend() {
         .starts_with("x402-"));
     assert_eq!(accepted["confirm_code"].as_str().unwrap().len(), 2);
     let pending = f.pending();
+    assert_eq!(pending["x402"], Value::Null);
+    assert_eq!(pending["receipt"], Value::Null);
     assert_eq!(pending["device_state"], "WAITING FOR PHYSICAL DIAL");
     assert_eq!(pending["prompt"]["host_claimed_tier"], "T0");
     assert_eq!(pending["prompt"]["effective_tier"], "T3");
@@ -353,7 +356,10 @@ fn tamper_copy_rejects_one_byte_edit_and_live_audit_remains_valid() {
     let f = Fixture::new();
     let empty = f.post("/api/tamper-check", json!({}));
     assert_eq!(empty["tamper_detected"], false);
-    assert!(empty["message"].as_str().unwrap().contains("Safe $0.05"));
+    assert!(empty["message"]
+        .as_str()
+        .unwrap()
+        .contains("signed receipt"));
     f.trigger("x402-quote");
     let state = f.idle();
     let before = fs::read(f.dir.join("audit.db")).unwrap();

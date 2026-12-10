@@ -65,19 +65,42 @@ function amountBanner() {
     escalation_reason: 'UnknownRecipient', reason: 'UnknownRecipient',
     lines: ['USDC $45.000000'], scroll_pos: 0, total_lines: 1,
   };
-  h.emit(snapshot('server-a', 1, { prompt }));
+  h.emit(snapshot('server-a', 1, { prompt, busy: true, pending: true }));
+  assert.equal(h.element('verdict').textContent, 'Review required · $45.00');
   assert.equal(h.element('discrepancy').hidden, false);
-  assert.equal(h.element('discrepancy-host').textContent, 'HOST CLAIMED: T0 SAFE');
-  assert.equal(h.element('discrepancy-device').textContent, 'DABAO SILICON OVERRIDE: T3 ($45.00 · UnknownRecipient)');
+  assert.equal(h.element('discrepancy-host').textContent, 'Host claimed T0 · low risk');
+  assert.match(h.element('discrepancy-device').textContent, /Simulator policy · T3 review required/);
   const quota = { ...prompt, amount_micro_usdc: 50_000, escalation_reason: 'CumulativeQuotaExceeded' };
-  h.emit(snapshot('server-a', 2, { prompt: quota }));
-  assert.equal(h.element('discrepancy-device').textContent, 'DABAO SILICON OVERRIDE: T3 ($0.05 · CumulativeQuotaExceeded)');
-  assert.ok(!h.element('discrepancy-device').textContent.includes('$45.00'));
-  h.emit(snapshot('server-a', 3, { receipt: quota }));
-  assert.equal(h.element('discrepancy').hidden, false);
-  assert.ok(h.element('discrepancy-device').textContent.includes('$0.05'));
-  h.emit(snapshot('server-a', 4, { prompt: { ...quota, amount_micro_usdc: null } }));
+  h.emit(snapshot('server-a', 2, { prompt: quota, busy: true, pending: true }));
+  assert.equal(h.element('verdict').textContent, 'Review required · $0.05');
+  assert.match(h.element('discrepancy-device').textContent, /autonomous budget reached/);
+
+  const usbPrompt = { ...prompt, effective_tier: null, escalation_reason: null };
+  h.emit(snapshot('server-a', 3, { mode: 'usb', prompt: usbPrompt, busy: true, pending: true }));
+  assert.equal(h.element('verdict').textContent, 'Waiting for Dabao · $45.00');
+  assert.match(h.element('verdict-detail').textContent, /Check the OLED/);
+  assert.equal(h.element('sim-review').hidden, true);
   assert.equal(h.element('discrepancy').hidden, true);
+  h.emit(snapshot('server-a', 4, {
+    mode: 'usb', receipt: { ...prompt, decision: 'DENY', pin_verified: true },
+    x402: { http_status: 402 },
+  }));
+  assert.equal(h.element('verdict').textContent, '$45.00 request denied');
+  assert.equal(h.element('discrepancy-device').textContent, 'Dabao receipt · T3 review required');
+
+  h.emit(snapshot('server-a', 5, {
+    mode: 'usb', armed: false,
+    receipt: { ...prompt, decision: 'KILL_SWITCH', pin_verified: false, signature: '' },
+  }));
+  assert.equal(h.element('verdict').textContent, 'Stopped');
+  assert.match(h.element('verdict-detail').textContent, /unsigned STOP response/);
+  assert.equal(h.element('discrepancy').hidden, true);
+
+  h.emit(snapshot('server-a', 6, {
+    mode: 'usb', device_connected: false, error: 'serial timeout',
+  }));
+  assert.equal(h.element('armed').textContent, 'USB unavailable');
+  assert.equal(h.element('verdict').textContent, 'Request blocked');
 }
 
 async function reconnect() {

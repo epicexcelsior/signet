@@ -17,7 +17,7 @@
   - `<1s` `signet-proxy reset-playground` (measured ~54 ms) recreates fresh bare Git remote, diverged scratch working tree, isolated `0600` out-of-sandbox Solana Devnet Ed25519 keypair, simulator key, and SQLite audit DB under `/tmp`.
 - **Hard Out-of-Sandbox Gateways (`gateway.rs`, `git_gate.rs`, `solana_gate.rs`, `mcp_proxy.rs`):**
   - `git-gate`: Enforces server-side T2/T3 classification, copies objects via descriptor-anchored `O_NOFOLLOW` paths into a private bare staging repo (immune to agent `.git/config`/hooks/symlinks), verifies secp256k1 `SignedReceipt` + signer pin + challenge ID + action digest + expiry + durable audit consumption, and pushes only the exact reviewed commit SHA.
-  - `solana-gate`: Holds out-of-sandbox Ed25519 keypair (`ed25519-dalek`), parses exact decimal SOL/USDC amounts without float rounding, binds all transfer fields into `IntentEnvelope v1`, verifies Dabao's secp256k1 receipt + pin before loading the keypair, builds & self-verifies real Solana Legacy Transactions (SystemProgram Transfer / SPL Token `TransferChecked` with derived ATAs), offline by default with opt-in `--broadcast-devnet`. Honestly documented in [THREAT_MODEL.md](THREAT_MODEL.md) as a hardware-gated host signer until native Baochip Ed25519 signing lands.
+  - `solana-gate`: Holds out-of-sandbox Ed25519 keypair (`ed25519-dalek`), parses exact decimal SOL/USDC amounts without float rounding, binds all transfer fields into `IntentEnvelope v1`, verifies Dabao's secp256k1 receipt + pin before loading the keypair, builds & self-verifies real Solana Legacy Transactions (SystemProgram Transfer / SPL Token `TransferChecked` with derived ATAs), offline by default with opt-in `--broadcast-devnet`. Honestly documented in [THREAT_MODEL.md](../THREAT_MODEL.md) as a hardware-gated host signer until native Baochip Ed25519 signing lands.
   - `mcp-proxy`: Universal bidirectional stdio JSON-RPC 2.0 firewall gating `run_shell`, `git_push`, `send_payment`, `delete_*`, and aliases; fails closed with zero bytes forwarded on denial, tamper, timeout, or `KILL_SWITCH`.
 - **Automated Proofs:** Real kernel `bwrap` secret/network/direct-push isolation tests, unsigned/tampered/wrong-pubkey receipt rejections, and `KILL_SWITCH` blocking across BOTH `MockTuiTransport` and Linux PTY USB-CDC loopback.
 
@@ -34,7 +34,7 @@
 - **Live Silicon Verification (`LIVE ON SILICON`, 2026-12-10):**
   - Attached board verified as Espressif `303a:1001` (`/dev/ttyACM0`, `esp32c6 rev v0.2`, `4MB` flash, MAC `10:bd:a3:ac:96:a0`; zero Dabao `1d50:*` attached).
   - Flashed via `espflash 4.7.0` (`471,760` bytes / `11.43%`), booted with zero panics, advertised `SIGNET-BLE` (`D0:BD:A3:AC:96:A0`, `-50 dBm`) with trust-boundary banner `UNTRUSTED RADIO BRIDGE — ZERO KEYS ON ESP32-C6`.
-  - Automated live Linux `bleak` round-trip (`scripts/verify_esp32c6_ble.py`) passed `exit_code=0` at negotiated `mtu=251`: exact banner match, pre-CCCD RX write, `ping`, multi-chunk `challenge`, single-chunk `248` B max-MTU write, exact `4,096` B wire limit, `4,097` B & `5,011` B overflow rejections + recovery, invalid UTF-8/non-object rejections, CRLF + write-without-response, TX clear across disconnect, and 3 consecutive connect/disconnect/re-advertise cycles. Transcript: [esp32c6_ble_proof.txt](esp32c6_ble_proof.txt).
+  - Automated live Linux `bleak` round-trip (`scripts/verify_esp32c6_ble.py`) passed `exit_code=0` at negotiated `mtu=251`: exact banner match, pre-CCCD RX write, `ping`, multi-chunk `challenge`, single-chunk `248` B max-MTU write, exact `4,096` B wire limit, `4,097` B & `5,011` B overflow rejections + recovery, invalid UTF-8/non-object rejections, CRLF + write-without-response, TX clear across disconnect, and 3 consecutive connect/disconnect/re-advertise cycles. Transcript: [esp32c6_ble_proof.txt](../evidence/esp32c6_ble_proof.txt).
 
 ---
 
@@ -83,4 +83,4 @@ git branch -d feat/berlin-cockpit-and-c6
 ```
 
 ### 4. Launch Live Mission Control with CrossBar Dabao in Berlin
-Use the [current Berlin walkthrough](SANDBOX_GATEWAYS.md#berlin-demo-sequence) and check the [hardware budget](CONTEXT.md#hardware-owc-demo-budget--rehearsal-rules) before the live demo.
+Use the [current Berlin walkthrough](../SANDBOX_GATEWAYS.md#berlin-demo-sequence) and check the [hardware budget](../CONTEXT.md#hardware-owc-demo-budget--rehearsal-rules) before the live demo.

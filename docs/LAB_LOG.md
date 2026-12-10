@@ -24,7 +24,7 @@ The six-agent Codex (`gpt-6.2-sol`) audit led to a hardened v1 receipt contract,
 - `cargo test --workspace --locked` passed 28 tests (12 protocol, 15 host integration, and 1 host unit). `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo fmt --all -- --check` passed.
 - **Detached Signet Xous build:** Verified `cargo +1.100.1 xtask dabao signet-comms signet-vault --no-timestamp` compiles both MMU-isolated processes into `loader.uf2`, `xous.uf2`, and `apps.uf2` (on-board USB/GPIO/TRNG/OWC testing pending hardware).
 - The `demo-x402` smoke run returned HTTP 200/T0 ALLOW for the quote and HTTP 402/T3 DENY for the trap. `verify-log` verified both rows against the signer pin, head, and minimum count, and rejected a higher minimum. All four protocol examples round-tripped through the host NDJSON codec.
-- **BIO Verilator:** Reproduced the saved `debounce_samples = 4` run with a 700 MHz fabric clock and 10 MHz sampling quantum. The simulator loaded the 274-byte binary as 69 words after zero padding to a word boundary. After 34,000 cycles, including adversarial `11 → 00` two-bit jumps, RX FIFO0 drained exactly `[0x00000001, 0x00000001, 0xffffffff]` (`[+1, +1, -1]`). In a temporary copy of the same config, changing the TX FIFO0 initialization words from `[26, 25, 4]` to `[26, 25, 1]` reproduced the same 69-word load, 34,000 cycles, and three FIFO results. The second run exercises the two-bit transition rejection with single-sample acceptance. [Saved four-sample run](bio_sim_proof.txt), [Test configuration](../bio/quad_encoder/quad_encoder.jsonc)
+- **BIO Verilator:** Reproduced the saved `debounce_samples = 4` run with a 700 MHz fabric clock and 10 MHz sampling quantum. The simulator loaded the 274-byte binary as 69 words after zero padding to a word boundary. After 34,000 cycles, including adversarial `11 → 00` two-bit jumps, RX FIFO0 drained exactly `[0x00000001, 0x00000001, 0xffffffff]` (`[+1, +1, -1]`). In a temporary copy of the same config, changing the TX FIFO0 initialization words from `[26, 25, 4]` to `[26, 25, 1]` reproduced the same 69-word load, 34,000 cycles, and three FIFO results. The second run exercises the two-bit transition rejection with single-sample acceptance. [Saved four-sample run](evidence/bio_sim_proof.txt), [Test configuration](../bio/quad_encoder/quad_encoder.jsonc)
 
 ## 2026-12-07 — First Live Hardware Bring-Up (Step 0 & Step 1 Complete)
 
@@ -55,7 +55,7 @@ The six-agent Codex (`gpt-6.2-sol`) audit led to a hardened v1 receipt contract,
     - `signet --hw-all` (`signet-comms` + `signet-vault` with `hw-oled` & `hw-controls`): `apps.uf2` `1.2M`
 - **Visual wiring guides, flash helper & project skill:**
   - Generated and visually verified annotated photo diagrams `docs/hardware_photos/step3-buttons-piezo-wiring.png` and `docs/hardware_photos/step4-encoder-killswitch-wiring.png` (current Step 4 filename).
-  - Added `scripts/flash_dabao.sh` (`bash -n` PASS) and project-local runbook skill `.agents/skills/signet-dabao-bringup/SKILL.md`; updated `AGENTS.md`, `docs/HARDWARE_PINOUT.md`, `docs/PROTOCOL.md`, `docs/CONTEXT.md`, and `docs/SESSION_DIGEST.md`.
+  - Added `scripts/flash_dabao.sh` (`bash -n` PASS) and project-local runbook skill `.agents/skills/signet-dabao-bringup/SKILL.md`. Updated `AGENTS.md`, `docs/HARDWARE_PINOUT.md`, `docs/PROTOCOL.md`, and `docs/CONTEXT.md`.
 - **Remaining physical verification:** Step 3 buttons/piezo bench run, Step 4 ALPS encoder + stop-switch bench run, and Step 5 live `/dev/ttyACM0` end-to-end `signet-proxy` <-> Dabao approval & tamper-proof audit verification.
 
 ## 2026-12-08 — Bench Prep: Step 2 PASSED, Steps 3–4 Pinouts LOCKED
@@ -101,10 +101,10 @@ The six-agent Codex (`gpt-6.2-sol`) audit led to a hardened v1 receipt contract,
 - **None during this overnight run** (CrossBar Dabao `HMV91R` remained unplugged per zero-hardware guardrail; zero USB flashes, zero `/dev/ttyACM0` I/O, and zero hardware OWC ticks consumed). Prior `LIVE ON SILICON` baselines (Step 1 bare Dabao `HMV91R` + Step 2 `COM-OLED2.42` SPI2 on isolated and 830-pt unified breadboard) remain unchanged.
 
 ### `COMPILED / SIMULATED`
-- **Milestone 1 (`49d549c`) — Stage-Gate Lock, Anti-Drift Rules & USB Hook Template:** Locked the canonical Sprint 1 Active Stage Gate and Sprint 2/parked scope fence across `AGENTS.md`, `docs/CONTEXT.md`, `docs/HARDWARE_PINOUT.md`, `docs/PROTOCOL.md`, `docs/ADR.md`, `docs/THREAT_MODEL.md`, `docs/SESSION_DIGEST.md`, `dabao-app/README.md`, and added `docs/claude-settings.usb.example.json`.
-- **Milestone 2 (`fd8c459`) — Independent Pure-Python Cryptographic Proof:** Added `scripts/verify_crypto_independent.py` and recorded `docs/crypto_verify_proof.txt` verifying `EIP-712` / `EIP-3009` typehashes (32/32B match vs. `crates/signet-proto/src/eip3009.rs`), `SIGNET_RECEIPT_V1` digests, live Rust `k256` signatures, `SIGNET_AUDIT_V2` SHA-256 hash chain, and 9 automated negative tamper/malleability/recovery-parity rejections.
+- **Milestone 1 (`49d549c`) — Stage-Gate Lock, Anti-Drift Rules & USB Hook Template:** Locked the canonical Sprint 1 Active Stage Gate and Sprint 2/parked scope fence across `AGENTS.md`, `docs/CONTEXT.md`, `docs/HARDWARE_PINOUT.md`, `docs/PROTOCOL.md`, `docs/ADR.md`, `docs/THREAT_MODEL.md`, `dabao-app/README.md`, and added `docs/claude-settings.usb.example.json`.
+- **Milestone 2 (`fd8c459`) — Independent Pure-Python Cryptographic Proof:** The [verifier transcript](evidence/crypto_verify_proof.txt) covers `EIP-712` / `EIP-3009` typehashes (32/32B match vs. `crates/signet-proto/src/eip3009.rs`), `SIGNET_RECEIPT_V1` digests, Rust `k256` signatures, the `SIGNET_AUDIT_V2` SHA-256 hash chain, and 9 automated negative tamper/malleability/recovery-parity rejections.
 - **Milestone 3 (`b1c5a8f`) — Offline Berlin Demo Harness, `--sim-key-file` & OWC Wear-Limit Guard:** Added `scripts/berlin_demo.sh` (`--sim` / `--usb`), added `--sim-key-file` to `signet-proxy` (sharing one ephemeral simulator signer identity across `hook-claude` and `demo-x402` with negative key-file validation tests), added `MAX_OWC_TICKS = 10_000` (`ONEWAY_MAX_VALUE`) pre-check + compile-time bounds assertions in `dabao-app/signet-vault`, and documented the hardware OWC budget & rehearsal rules in `docs/CONTEXT.md`.
-- **Milestone 4 (Submission Polish & Morning Handoff Bundle):** Added read-only upstream keystore audit & Sprint 1b/2 caller-gate plan ([KEYSTORE_ACL_PLAN.md](KEYSTORE_ACL_PLAN.md)), created root landing page ([README.md](../README.md)), added portable handoff generator ([scripts/handoff.sh](../scripts/handoff.sh)), and compiled [OVERNIGHT_REPORT.md](OVERNIGHT_REPORT.md) + `HANDOFF.md`.
+- **Milestone 4 (Submission Polish & Morning Handoff Bundle):** Added read-only upstream keystore audit & Sprint 1b/2 caller-gate plan ([KEYSTORE_ACL_PLAN.md](deferred/KEYSTORE_ACL_PLAN.md)), created root landing page ([README.md](../README.md)), added portable handoff generator ([scripts/handoff.sh](../scripts/handoff.sh)), and compiled [OVERNIGHT_REPORT.md](archive/OVERNIGHT_REPORT.md) + `HANDOFF.md`.
 - **Full verification suite (all exited `0`, `_refs/xous-core` clean):**
   - `cargo test --workspace`: **38/38 PASS** (`1` host unit + `25` host integration incl. `9` Linux PTY USB-CDC loopback + `12` protocol golden-vector tests).
   - `cargo clippy --workspace --all-targets -- -D warnings`: **PASS** (0 warnings).
@@ -245,7 +245,7 @@ The six-agent Codex (`gpt-6.2-sol`) audit led to a hardened v1 receipt contract,
 - Implemented allocation-free `4,096`-byte NDJSON `LineFramer` (`esp32c6-bridge/src/framing.rs`) with `6` host unit tests (`rustc --test esp32c6-bridge/src/framing.rs`: **6/6 passed**, exit **0**).
 - Hostile audit against `trouble-host-0.6.0` primary source caught and fixed:
   - **P1-1:** Negotiated `ATT_MTU = 251` permits `248`-byte legal writes while initial `rx`/`incoming` buffers were `244` bytes, and early error exit could race `peripheral.advertise` before HCI `DisconnectionComplete`. Fixed by sizing `MAX_RX_WRITE_BYTES = 252`, rejecting oversized writes cleanly with `AttErrorCode::INVALID_ATTRIBUTE_VALUE_LENGTH`, explicitly rejecting ATT Long Writes (`PrepareWrite`/`ExecuteWrite`) with `REQUEST_NOT_SUPPORTED`, and draining `DisconnectionComplete` before re-advertising.
-  - **P1-2:** Redacted local filesystem paths and unrelated laptop USB entries from `docs/esp32c6_ble_proof.txt`, normalized LF line endings, and acquired negotiated MTU cleanly in `scripts/verify_esp32c6_ble.py`.
+  - **P1-2:** Redacted local filesystem paths and unrelated laptop USB entries from `docs/evidence/esp32c6_ble_proof.txt`, normalized LF line endings, and acquired negotiated MTU cleanly in `scripts/verify_esp32c6_ble.py`.
   - **P2-1/P2-2/P2-4/P2-5/P3-1:** Added `esp32c6-bridge/README.md`, cleared TX characteristic value on disconnect, aborted pending notification chunks if disconnected, and strengthened `scripts/verify_esp32c6_ble.py` with exact banner match, scan-response UUID check, pre-CCCD RX write test, 248-byte max-MTU single-chunk write test, and TX-clear verification.
 - Root offline verification remained completely isolated and clean: `./scripts/check_all.sh` exited **0** (**98/98** host/protocol tests), and `git diff --exit-code -- dabao-app/ crates/signet-proto/ docs/HARDWARE_PINOUT.md _refs/ Cargo.lock` exited **0**.
 
@@ -254,7 +254,7 @@ The six-agent Codex (`gpt-6.2-sol`) audit led to a hardened v1 receipt contract,
 - **Verified live on physical ESP32-C6 (`esp32c6 rev v0.2`, `4MB` flash, `WiFi 6, BT 5`, MAC `10:bd:a3:ac:96:a0`)** on `/dev/ttyACM0` after verifying sysfs USB identity `303a:1001` (zero Dabao `1d50:*` attached; zero Dabao touches):
   - `ESPFLASH_SKIP_UPDATE_CHECK=true espflash flash --non-interactive --chip esp32c6 --port /dev/ttyACM0 esp32c6-bridge/target/riscv32imac-unknown-none-elf/release/esp32c6-bridge`: exit **0** (`471,760` bytes / `11.43%`).
   - `timeout -k 2 10 env ESPFLASH_SKIP_UPDATE_CHECK=true espflash monitor --non-interactive --port /dev/ttyACM0`: clean single boot, zero panics/watchdog resets, logged `SIGNET ESP32-C6 BLE BRIDGE | UNTRUSTED RADIO BRIDGE — ZERO KEYS ON ESP32-C6` and `SIGNET-BLE advertising; waiting for client`.
-  - `uv run --with bleak python3 scripts/verify_esp32c6_ble.py`: exit **0** against live `SIGNET-BLE` (`D0:BD:A3:AC:96:A0`, `-50 dBm`, `mtu=251`). Verified custom service `8e7f1a10-b2c3-4d5e-9f60-7369676e0001`, exact status banner, pre-CCCD RX write without disconnect, `ping` (`45` B), multi-chunk `challenge` (`438` B), max-MTU single-chunk `248` B write, exact `4,096` B wire boundary, `4,097` B & `5,011` B `frame_exceeds_4096_bytes` rejections + recovery, invalid non-object/UTF-8 rejections, CRLF + write-without-response, TX clear across disconnect, and 3 consecutive connect/disconnect/re-advertise cycles. Full transcript: [esp32c6_ble_proof.txt](esp32c6_ble_proof.txt).
+  - `uv run --with bleak python3 scripts/verify_esp32c6_ble.py`: exit **0** against live `SIGNET-BLE` (`D0:BD:A3:AC:96:A0`, `-50 dBm`, `mtu=251`). Verified custom service `8e7f1a10-b2c3-4d5e-9f60-7369676e0001`, exact status banner, pre-CCCD RX write without disconnect, `ping` (`45` B), multi-chunk `challenge` (`438` B), max-MTU single-chunk `248` B write, exact `4,096` B wire boundary, `4,097` B & `5,011` B `frame_exceeds_4096_bytes` rejections + recovery, invalid non-object/UTF-8 rejections, CRLF + write-without-response, TX clear across disconnect, and 3 consecutive connect/disconnect/re-advertise cycles. Full transcript: [esp32c6_ble_proof.txt](evidence/esp32c6_ble_proof.txt).
 - **`PENDING ON SILICON`:** Physical 3.3V UART wiring from ESP32-C6 to Dabao reserved pins `PC11`/`PB3` (deferred post-Berlin); Dabao `signet-proxy serve --usb /dev/ttyACM0` live session; Dabao perfboard transfer and mid-prompt `PC8` override.
 
 ## 2026-12-10 — Product review and demo evidence
@@ -335,10 +335,14 @@ The USB cockpit approval flow and perfboard transfer remain pending. [Current sc
 - `git diff --exit-code cf0bca2 -- dabao-app/ crates/signet-proto/ docs/HARDWARE_PINOUT.md _refs/ Cargo.toml Cargo.lock crates/host-proxy/Cargo.toml` exited `0`.
 - The release binary read public issue `rust-lang/rust#31844` with `gh-issue-gate --read-only` using a fresh temporary audit DB. It exited `0` and returned the expected issue URL. The live Solana CLI reached a deliberate simulator `DENY` after devnet genesis and blockhash queries. The Solana command exited `1` with no signed transaction in stdout.
 
-### LIVE ON SILICON
-
-The host gateway verification used simulator receipts and Linux kernel namespaces.
-
 ### PENDING ON SILICON
 
-Run the credentialed GitHub push, issue write, webhook delivery, and funded devnet confirmation with physical Dabao decisions. [Live gateway setup](SANDBOX_GATEWAYS.md#use-live-host-gateways)
+Run the credentialed GitHub push, issue comment or closure, comms webhook delivery, and funded Solana Devnet transfer through confirmation with physical Dabao decisions. [Live gateway setup](SANDBOX_GATEWAYS.md#use-live-host-gateways)
+
+## 2026-12-10 — Documentation and handoff verification
+
+### COMPILED / SIMULATED
+
+- The Python link check found zero broken targets or fragments across 21 Markdown files, including the generated handoff. It resolved Xous citations against the clean local reference checkout.
+- `./scripts/handoff.sh`, `shellcheck --severity=warning scripts/handoff.sh`, and `git diff --exit-code ad0e4ea -- docs/HARDWARE_PINOUT.md dabao-app/ crates/ _refs/ Cargo.toml Cargo.lock` each exited `0`.
+- `./scripts/check_all.sh` exited `0` with all eight stages and 110 Rust tests in a temporary verification copy with the clean Xous reference checkout. The direct child-worktree run exited `128` at stage 8 because `_refs/xous-core` was absent.

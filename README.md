@@ -1,32 +1,57 @@
-# Signet
+# Signet — Physical Approval Firewall for Sandboxed AI Agents
 
-Signet gives a person a physical approve, deny, and stop control for consequential actions requested by an agent. The CrossBar Dabao shows the request on its own screen. For an eligible small payment, it can sign automatically within a budget stored on the device.
+1. Run the agent in a Linux bubblewrap (`bwrap`) sandbox without the credentials for protected actions.
+2. The agent requests a GitHub push, issue comment or closure, comms webhook send, or Solana Devnet transfer over a Unix socket. The trusted host gateway holds the credentials and performs approved actions.
+3. Review the request on the CrossBar Dabao OLED. Use the rotary encoder and buttons to approve or deny. Flip the hardware STOP switch to block a pending request.
+4. The gateway verifies Dabao's secp256k1 signature and records the receipt in a hash-chained audit log before executing an approved request. An unsigned STOP blocks execution and is recorded as a host observation.
 
-## Try the demo
+**COMPILED / SIMULATED** covers the live gateway builds and local approval and isolation tests. **LIVE ON SILICON** covers Dabao's December 9–10 USB runs with a scratch Git remote, signed x402 fixture decisions, STOP, and approval for offline Solana signing. **PENDING ON SILICON** covers a credentialed GitHub push, issue write, webhook delivery, and confirmed Devnet transfer with physical Dabao decisions. [Current proof and next run](docs/CONTEXT.md)
 
-Use the wired Dabao to stop a pending Git push to a scratch remote. Verify that the remote commit stayed put, then open the audit evidence. The same dashboard also shows payment policy against a local fixture. [Berlin walkthrough](docs/SANDBOX_GATEWAYS.md#berlin-demo-sequence)
+## Live demo
 
-To run the offline checks from the terminal, use Cargo, Git and Python 3 with the Rust dependencies cached.
+Use Linux with Git, bubblewrap, curl, the Rust toolchain, and a wired Dabao running `signet --hw-all`. Put the demo credentials in the host's `~/.config/signet-live.env` with mode `0600`. Set `DABAO_SIGNER_PUBKEY` to the trusted Dabao secp256k1 public key before starting. [Live gateway setup](docs/SANDBOX_GATEWAYS.md#use-live-host-gateways)
+
+Build the proxy. On builds that list `--live` in `signet-proxy serve --help`, start Mission Control and open the printed localhost URL.
 
 ```bash
-./scripts/berlin_demo.sh --sim
+cargo build --locked -p host-proxy
+live_demo="$(mktemp -d /tmp/signet-demo.XXXXXX)"
+target/debug/signet-proxy serve --live --usb /dev/ttyACM0 \
+  --expected-pubkey "$DABAO_SIGNER_PUBKEY" --port 0 --playground "$live_demo"
 ```
 
-The script creates a fresh scratch directory for each run and prints the path to its audit database.
+For a terminal session, start the live sandbox with a fresh playground. The reset clones the configured nonempty disposable GitHub repository.
 
-Look for three outcomes:
+```bash
+live_demo="$(mktemp -d /tmp/signet-demo.XXXXXX)"
+./scripts/signet-run.sh --live --reset --playground "$live_demo" \
+  --usb /dev/ttyACM0 --expected-pubkey "$DABAO_SIGNER_PUBKEY" -- /bin/sh
+```
 
-1. The demo's Claude hook request to force-push returns a denial. The scratch Git remote keeps its original commit.
-2. The allowlisted 5¢ quote receives a signed authorization. The untrusted $45 request is escalated to physical review and denied by the scripted simulator.
-3. Three signed receipts verify. Changing one byte in a copy of the audit database causes verification to fail.
+From the sandbox shell, use `signet-proxy gateway-call` to request an action against the disposable destination. Compare the resulting commit, issue, webhook delivery, or confirmed transaction with the pinned Dabao receipt. [Demo sequence](docs/SANDBOX_GATEWAYS.md#berlin-demo-sequence)
 
-The payment service is a local fixture. It accepts a signed authorization in the demo. A real USD Coin transfer requires an enrolled payer and settlement on the network. The December 9 Dabao run repeated these outcomes over USB-C and advanced the hardware spend counter by 5 ticks. A December 10 USB test confirmed that the red STOP switch cancels a pending Git approval. [Bench evidence and current next step](docs/CONTEXT.md)
+## Offline fallback
 
-## Verify or work on Signet
+```bash
+cargo build --locked -p host-proxy
+offline_demo="$(mktemp -d /tmp/signet-demo-offline.XXXXXX)"
+target/debug/signet-proxy serve --sim --port 0 --playground "$offline_demo"
+```
 
-- Run `./scripts/check_all.sh` for the offline host and simulator suite. It expects Python 3 with PyCryptodome and ecdsa, Node.js, Linux bubblewrap, and the local Xous reference checkout. The command includes an independent signature verifier and a fresh simulator run. [Lab evidence](docs/LAB_LOG.md)
-- Try the local Mission Control dashboard, Linux sandbox, and gated Git or Solana actions. [Host runbook](docs/SANDBOX_GATEWAYS.md)
-- Review the request and receipt formats and the limits of host, device and audit trust. [Wire protocol](docs/PROTOCOL.md), [Threat model](docs/THREAT_MODEL.md)
-- Wire or build for Dabao. [Pinout and bench sequence](docs/HARDWARE_PINOUT.md#monday-bring-up), [Xous firmware](dabao-app/README.md), [BIO encoder simulation](bio/quad_encoder/README.md)
-- Reproduce the separate ESP32-C6 BLE loopback. [Bridge instructions](esp32c6-bridge/README.md)
-- Run `./scripts/handoff.sh` to refresh a local, copyable `HANDOFF.md` before switching sessions. [Current scope and evidence](docs/CONTEXT.md)
+Open the localhost URL. Request the 5¢ fixture quote, deny the $45 request, stop a scratch Git push, and run the audit tamper check. For the scripted simulator run use `./scripts/berlin_demo.sh --sim`. [Dashboard walkthrough](docs/SANDBOX_GATEWAYS.md#mission-control-dashboard)
+
+## Docs map
+
+| Guide | What it covers |
+|---|---|
+| [Current stage](docs/CONTEXT.md) | Verified behavior and the next physical proof |
+| [Host gateways](docs/SANDBOX_GATEWAYS.md) | Live configuration, sandbox, demo, and verification |
+| [Protocol](docs/PROTOCOL.md) | Request, policy, and receipt formats |
+| [Threat model](docs/THREAT_MODEL.md) | Trust boundaries and security limits |
+| [Hardware pinout](docs/HARDWARE_PINOUT.md) | Wiring and bench sequence |
+| [Lab log](docs/LAB_LOG.md) | Commands and results |
+| [Architecture decisions](docs/ADR.md) | Design decisions and tradeoffs |
+| [Perfboard guide](docs/PERFBOARD_GUIDE.md) | Post-demo solder transfer |
+| [Evidence](docs/evidence/) · [Deferred work](docs/deferred/) · [Archive](docs/archive/) | Raw proofs, backlog, and dated reports |
+
+Run `./scripts/check_all.sh` for offline verification. Run `./scripts/handoff.sh` to refresh the local `HANDOFF.md`. [Verification prerequisites and commands](docs/SANDBOX_GATEWAYS.md#verify-the-result)

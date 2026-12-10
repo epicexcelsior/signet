@@ -22,8 +22,8 @@ Checkout: \`$branch\` at \`$revision\` ($tree_state).
 See [agent rules](AGENTS.md) for hardware safety and [the lab log](docs/LAB_LOG.md) for exact evidence.
 
 MARKDOWN
-  # Resolve links from the context file's directory to the repository root.
-  sed -E '1d; s@\]\(([[:alnum:]_-]+\.(md|txt))([#)])@](docs/\1\3@g; s@\]\(\.\./@](@g' docs/CONTEXT.md
+  # Resolve local document links, including nested docs paths, from the repository root.
+  sed -E '1d; s@\]\((([[:alnum:]_-]+/)*[[:alnum:]_-]+\.(md|txt))([#)])@](docs/\1\4@g; s@\]\(\.\./@](@g' docs/CONTEXT.md
   printf '\n## Recent commits\n\n```text\n'
   git log -5 --format='%h %s'
   printf '```\n'

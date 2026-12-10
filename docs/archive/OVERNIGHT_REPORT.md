@@ -1,6 +1,6 @@
 # Signet Overnight Sprint 1 Hardening Report
 
-> **Status update (2026-12-09 PM):** The Wednesday morning checklist's Sprint 1 gate (`bench-all-smoke` Steps 3+4 + `signet --hw-all` Step 5 over USB-C) **PASSED LIVE ON SILICON**; see [PM lab evidence](LAB_LOG.md).
+> **Status update (2026-12-09 PM):** The Wednesday morning checklist's Sprint 1 gate (`bench-all-smoke` Steps 3+4 + `signet --hw-all` Step 5 over USB-C) **PASSED LIVE ON SILICON**; see [PM lab evidence](../LAB_LOG.md).
 > Physical mid-prompt `PC8` override on `signet --hw-all` and perfboard transfer/post-solder checks remain pending; the overnight report below is historical.
 
 - **Branch:** `overnight/sprint1-hardening`
@@ -11,10 +11,10 @@
 
 | Milestone | Commit | Scope Delivered |
 |---|---|---|
-| **M1 — Stage Gate & Anti-Drift Lock** | `49d549c` | Locked canonical Sprint 1 Active Stage Gate & Sprint 2 scope fence across repo docs (`AGENTS.md`, `docs/CONTEXT.md`, `docs/HARDWARE_PINOUT.md`, `docs/PROTOCOL.md`, `docs/ADR.md`, `docs/THREAT_MODEL.md`, `docs/SESSION_DIGEST.md`, `dabao-app/README.md`) and added `docs/claude-settings.usb.example.json`. |
-| **M2 — Independent Crypto Anti-Lie Proof** | `fd8c459` | Built pure-Python verifier (`scripts/verify_crypto_independent.py`) + proof log (`docs/crypto_verify_proof.txt`) checking `EIP-712` / `EIP-3009`, `SIGNET_RECEIPT_V1`, `SIGNET_AUDIT_V2` SHA-256 chain, live Rust `k256` signatures, and 9 automated negative tamper/malleability/recovery-parity break-it tests. |
+| **M1 — Stage Gate & Anti-Drift Lock** | `49d549c` | Locked canonical Sprint 1 Active Stage Gate & Sprint 2 scope fence across repo docs (`AGENTS.md`, `docs/CONTEXT.md`, `docs/HARDWARE_PINOUT.md`, `docs/PROTOCOL.md`, `docs/ADR.md`, `docs/THREAT_MODEL.md`, `dabao-app/README.md`) and added `docs/claude-settings.usb.example.json`. |
+| **M2 — Independent Crypto Anti-Lie Proof** | `fd8c459` | Built pure-Python verifier (`scripts/verify_crypto_independent.py`) + proof log (`docs/evidence/crypto_verify_proof.txt`) checking `EIP-712` / `EIP-3009`, `SIGNET_RECEIPT_V1`, `SIGNET_AUDIT_V2` SHA-256 chain, live Rust `k256` signatures, and 9 automated negative tamper/malleability/recovery-parity break-it tests. |
 | **M3 — Offline Berlin Demo & OWC Guard** | `b1c5a8f` | Added offline demo harness (`scripts/berlin_demo.sh` supporting `--sim` and `--usb`), added `--sim-key-file` to `signet-proxy` (unified simulator signer across hook + x402 with negative tests), added `MAX_OWC_TICKS = 10_000` (`ONEWAY_MAX_VALUE`) wear-limit pre-check + compile-time assertions in `dabao-app/signet-vault`, and documented OWC demo budget rules in `docs/CONTEXT.md`. |
-| **M4 — Submission Polish & Handoff Bundle** | *(working tree -> final audit & commit)* | Audited upstream Dabao `keystore` + Xous `msg.sender.pid()` (read-only) and authored [docs/KEYSTORE_ACL_PLAN.md](KEYSTORE_ACL_PLAN.md), created root [README.md](../README.md), added portable [scripts/handoff.sh](../scripts/handoff.sh), updated [docs/LAB_LOG.md](LAB_LOG.md), and generated this report + `HANDOFF.md`. |
+| **M4 — Submission Polish & Handoff Bundle** | *(working tree -> final audit & commit)* | Audited upstream Dabao `keystore` + Xous `msg.sender.pid()` (read-only) and authored the [keystore access plan](../deferred/KEYSTORE_ACL_PLAN.md), created root [README.md](../../README.md), added portable [scripts/handoff.sh](../../scripts/handoff.sh), updated [docs/LAB_LOG.md](../LAB_LOG.md), and generated this report + `HANDOFF.md`. |
 
 ## 2. Verification Suite Results
 
@@ -52,7 +52,7 @@ Every milestone passed a separate read-only adversarial review before commit; al
   - **1 BLOCKER:** `scripts/berlin_demo.sh --usb` did not assert `armed=true` on the initial `ping --usb` preflight or diagnose a mid-prompt unsigned `KILL_SWITCH` receipt — added explicit `armed=true` preflight check and clear `KILL_SWITCH` operator diagnostics.
   - **5 MINORs:** Tightened `dabao-app/signet-vault` compile-time OWC bounds guard to `#[cfg(all(feature = "board-dabao", feature = "hw-controls"))]`, asserted `*tampered*` in the `berlin_demo.sh` tamper-rejection check, asserted `effective_tier=T0` and exact 3-row audit count, expanded `--sim-key-file` negative tests (bad length / all-zero key / `--usb` conflict), and updated `docs/CONTEXT.md` to the verified `38` workspace test count.
 - **Milestone 4 (fixed before commit):**
-  - **2 BLOCKERs:** Corrected `docs/KEYSTORE_ACL_PLAN.md` `xous-names` `max_conns = Some(1)` behavior and citations (`CheckedHashMap::connect` at `L172-L183`, `Opcode::Lookup` immediate `Err(ServerNotFound)` at `L457-L497` vs. `Opcode::BlockingConnect` indefinite wait in `waiting_connections` at `L293-L321`/`L446-L454`), and logged fresh post-Milestone-3 `./scripts/flash_dabao.sh signet --hw-all --build-only` compile proof (`1,189,376 B`, `0` Signet warnings) in both `docs/OVERNIGHT_REPORT.md` and `docs/LAB_LOG.md`.
+  - **2 BLOCKERs:** Corrected `docs/deferred/KEYSTORE_ACL_PLAN.md` `xous-names` `max_conns = Some(1)` behavior and citations (`CheckedHashMap::connect` at `L172-L183`, `Opcode::Lookup` immediate `Err(ServerNotFound)` at `L457-L497` vs. `Opcode::BlockingConnect` indefinite wait in `waiting_connections` at `L293-L321`/`L446-L454`), and logged fresh post-Milestone-3 `./scripts/flash_dabao.sh signet --hw-all --build-only` compile proof (`1,189,376 B`, `0` Signet warnings) in both `docs/archive/OVERNIGHT_REPORT.md` and `docs/LAB_LOG.md`.
   - **2 MINORs:** Added relative Markdown link rebasing for embedded `docs/*.md` sections in `scripts/handoff.sh` so all links resolve cleanly from repo-root `HANDOFF.md`, and corrected the Milestone 3 `--sim-key-file` negative-test description above.
 
 ## 4. 5-Minute Wednesday Morning Live-Silicon Checklist
@@ -88,4 +88,4 @@ Every milestone passed a separate read-only adversarial review before commit; al
    - **Hardware OWC budget reminder:** Each live `$0.05` `T0` `/api/quote` approval permanently burns **`5` of `100`** autonomous OWC ticks on slot `128` (**`20` live runs max** before `T3` escalation). Keep all rehearsals on `./scripts/berlin_demo.sh --sim`.
 5. **Verify physical `KILL_SWITCH` override & record silicon evidence:**
    - Flip the red `PC8` toggle **open** (`KILL_SWITCH`), re-run `ping --usb /dev/ttyACM0` (expect `armed=false`) and confirm a challenge returns an unsigned fail-closed `KILL_SWITCH` block.
-   - Record all observed `LIVE ON SILICON` outputs (serial banner, `ping`, `berlin_demo.sh --usb`, `verify-log`, and `KILL_SWITCH` test) in [docs/LAB_LOG.md](LAB_LOG.md) and update [docs/CONTEXT.md](CONTEXT.md).
+   - Record all observed `LIVE ON SILICON` outputs (serial banner, `ping`, `berlin_demo.sh --usb`, `verify-log`, and `KILL_SWITCH` test) in [docs/LAB_LOG.md](../LAB_LOG.md) and update [docs/CONTEXT.md](../CONTEXT.md).

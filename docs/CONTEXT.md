@@ -1,23 +1,18 @@
 # Signet project context
 
-Signet lets a person leave an agent working in an isolated environment, then review or stop consequential actions on a physical device. The demo should show an agent doing useful work, a real protected action, and evidence the audience can verify independently.
+Signet is a physical approval firewall for sandboxed AI agents. An agent works in a Linux bubblewrap sandbox and asks the trusted host gateway to perform protected actions. Dabao lets the operator review and stop those actions. The gateway verifies and records signed decisions.
 
 ## Active Stage Gate
 
-The Sprint 1 silicon gate passed on December 9, 2026. The verified rig is the unified Dabao breadboard running `signet --hw-all` over USB-C. The lab records cover OLED and controls, a Git hook denial, and the two payment outcomes below. Keep the breadboard for Berlin. [Silicon evidence](LAB_LOG.md#2026-12-09-pm--sprint-1-full-silicon-gate-passed-bench-all-smoke--signet---hw-all-over-usb-c), [Wiring and bring-up](HARDWARE_PINOUT.md#monday-bring-up)
+The Sprint 1 silicon gate passed on December 9, 2026. Keep the unified Dabao breadboard running `signet --hw-all` over USB-C for the demo. [Wiring and bring-up](HARDWARE_PINOUT.md#monday-bring-up)
 
-1. Lead with Git. Show the agent preparing a change, then use Dabao to decide whether it can update a disposable remote. The browser STOP rehearsal proved that the pending push was blocked and the remote stayed unchanged. Linux sandbox tests prove the approved exact commit can reach a real bare repository. The next integration proof is both outcomes in one model-backed agent workflow with the write credential held by the gateway. [Demo runbook](SANDBOX_GATEWAYS.md#berlin-demo-sequence), [Browser evidence](LAB_LOG.md#2026-12-10--berlin-mission-control-walkthrough)
-2. Read the release issue through the host-only GitHub connector, then verify an approved comment and a denied write on a disposable issue. The connector gates and Linux isolation passed local tests. A provider-backed write with Dabao remains pending. [Live gateway setup](SANDBOX_GATEWAYS.md#use-live-host-gateways)
-3. Use a confirmed devnet transfer as another protected action after the Git flow works. A live Dabao already approved an offline Solana signature. Use the direct live devnet path to submit and confirm the first transaction, then verify it independently. Keep the x402 fixture for the automatic policy example. [Devnet proof](SANDBOX_GATEWAYS.md#first-confirmed-devnet-transfer)
+- **COMPILED / SIMULATED**. The host build and local tests cover live GitHub push (`git-gate --live`), GitHub issue reads and writes (`gh-issue-gate`), comms webhook delivery (`webhook-gate`), and Devnet RPC submission and confirmation (`solana-gate --live-devnet`). The host also read a public GitHub issue and reached a deliberate simulator denial after live Devnet genesis and blockhash queries. [Host gateway evidence](LAB_LOG.md#2026-12-10--host-side-live-gateways)
+- **LIVE ON SILICON**. Dabao verified signed x402 fixture decisions and hardware spend accounting, blocked a pending scratch Git push with physical STOP, and approved an intent that the host signed offline with its Solana key. The bench verified the receipt chain and rejected a tampered copy. [December 9 proof](LAB_LOG.md#2026-12-09-pm--sprint-1-full-silicon-gate-passed-bench-all-smoke--signet---hw-all-over-usb-c), [December 10 browser proof](LAB_LOG.md#2026-12-10--berlin-mission-control-walkthrough), [Offline Solana signature](LAB_LOG.md#2026-12-10--additional-usb-payment-and-solana-checks)
+- **PENDING ON SILICON**. Run a model-backed agent against a disposable GitHub repository such as `epicexcelsior/signet-demo`. Show an approved push reaching the exact reviewed commit and use STOP on a fresh request while the remote still has its baseline head. Read a release issue, verify an approved comment or closure and a denied write, and verify one approved webhook delivery. Then submit a funded Devnet transfer and independently verify confirmation. Retain the pinned receipt chain and provider evidence. [Demo sequence](SANDBOX_GATEWAYS.md#berlin-demo-sequence), [Devnet proof](SANDBOX_GATEWAYS.md#first-confirmed-devnet-transfer)
 
-For the CrossBar submission, retain the receipt and tamper evidence and show the physical interaction. Defer perfboard transfer, Dabao-to-ESP32-C6 UART, Seeker, Solana badge, OpenSK, enclosure, and GPIO fixtures until after Berlin. The standalone C6 result is a USB-powered BLE loopback on a separate board. [BLE evidence](esp32c6_ble_proof.txt), [Perfboard procedure](PERFBOARD_GUIDE.md)
+Keep `~/.config/signet-live.env` and the Devnet keypair on the host with mode `0600`. Neither file is mounted into `bwrap`. The agent passes intents over the Unix socket. [Live variables and credential boundary](SANDBOX_GATEWAYS.md#use-live-host-gateways), [Threat model](THREAT_MODEL.md#host-sandbox-and-privileged-gateways-milestone-1)
 
-## What the proof covers
-
-- **x402.** Dabao derives the payment digest and review fields from the structured intent. The 5¢ and $45 tests use a local service and a fixture payer. Real Base settlement requires an enrolled payer and token contract execution. [Protocol](PROTOCOL.md), [ERC-3009](https://eips.ethereum.org/EIPS/eip-3009)
-- **Solana.** Dabao approves a transaction intent, then the host signs with the isolated Ed25519 key. The browser uses a placeholder blockhash for offline signing. The opt-in CLI and sandbox gateway can fetch a fresh devnet blockhash, submit and poll for confirmation. A funded transfer approved on Dabao remains pending. [Latest USB evidence](LAB_LOG.md#2026-12-10--additional-usb-payment-and-solana-checks)
-- **Git and connectors.** The host gateways support GitHub pushes, issue reads and writes, and HTTPS webhook sends. Linux tests verify local Git, credential isolation, and approval gating. A model-backed sandbox session with live writes still needs an end-to-end proof. [Live gateway evidence](LAB_LOG.md#2026-12-10--host-side-live-gateways), [Trust boundaries](THREAT_MODEL.md)
-- **Evidence.** `./scripts/check_all.sh` exercises the host, simulator, independent Python signature verifier and Linux integration checks. Record firmware, hardware and chain results separately. Use the existing vault, protocol and demo paths for the next proof. [Evidence ledger](LAB_LOG.md), [Hardening backlog](RESILIENCE_TODO.md)
+For the CrossBar submission, retain the receipt and tamper evidence and show the physical interaction. Defer perfboard transfer, Dabao-to-ESP32-C6 UART, Seeker, Solana badge, OpenSK, enclosure, and GPIO fixtures until after Berlin. The separate ESP32-C6 board completed its standalone USB-powered BLE loopback. [BLE evidence](evidence/esp32c6_ble_proof.txt), [Perfboard procedure](PERFBOARD_GUIDE.md), [Hardening backlog](deferred/RESILIENCE_TODO.md)
 
 ## Hardware OWC Demo Budget & Rehearsal Rules
 
@@ -27,7 +22,7 @@ The 100-tick ceiling triggers manual review. The RRAM wear ceiling is 10,000 tic
 
 ## Project milestones
 
-The working dates are December 15, 2026, 21:00 ET for the CrossBar submission and January 17, 2027 for the next LMU project milestone. Confirm the LMU assessment date against the course schedule. [Sprint 2 and hardening roadmap](ROADMAP.md)
+The working dates are December 15, 2026, 21:00 ET for the CrossBar submission and January 17, 2027 for the next LMU project milestone. Confirm the LMU assessment date against the course schedule. [Sprint 2 and hardening roadmap](deferred/ROADMAP.md)
 
 ## Run a direction review
 

@@ -55,4 +55,4 @@ Lines exceeding `4096` bytes emit `{"bridge":"esp32c6-live","status":"error","er
    bluetoothctl power on
    uv run --with bleak python3 scripts/verify_esp32c6_ble.py
    ```
-   Verified live silicon transcript is recorded in [../docs/esp32c6_ble_proof.txt](../docs/esp32c6_ble_proof.txt).
+   Verified live silicon transcript is recorded in [../docs/evidence/esp32c6_ble_proof.txt](../docs/evidence/esp32c6_ble_proof.txt).

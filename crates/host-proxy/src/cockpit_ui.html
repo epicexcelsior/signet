@@ -8,7 +8,7 @@
 :root {
   color-scheme: dark;
   --bg: #101318; --panel: #181d24; --line: #36404b; --text: #edf1f4;
-  --muted: #a7b3bf; --signal: #ffd064; --green: #84d9b2; --red: #ff9a94;
+  --muted: #a7b3bf; --signal: #ffd064; --green: #84d9b2; --red: #ff9a94; --proof: #a6d9fc;
   font: 16px/1.5 system-ui, sans-serif;
 }
 * { box-sizing: border-box }
@@ -19,16 +19,17 @@ header { padding-block: 22px; display: flex; flex-wrap: wrap; align-items: cente
 .connection { margin-inline-start: auto; display: flex; align-items: center; flex-wrap: wrap; gap: 8px }
 .badge { padding: 3px 8px; border: 1px solid currentColor; font: 600 .75rem/1.5 ui-monospace, monospace }
 h1, h2, p { margin: 0 }
-h1 { font-size: clamp(1.7rem, 4vw, 2.35rem); line-height: 1.15; letter-spacing: -.025em }
+h1 { font-size: clamp(1.9rem, 5vw, 3rem); line-height: 1.08; letter-spacing: -.045em; max-width: 21ch }
 h2 { font-size: 1rem; margin-bottom: 12px }
 small, .muted { color: var(--muted); font-size: .875rem }
 main { padding-block: 32px }
-.intro { margin-block: 6px 24px }
-.demo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 16px; align-items: start }
+.intro { margin-block: 10px 24px; max-width: 66ch }
+.demo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: 16px; align-items: start }
 .panel, details { background: var(--panel); border: 1px solid var(--line); min-width: 0 }
 .panel { padding: 20px }
 .actions { display: grid; gap: 9px }
-.actions button { display: grid; gap: 2px }
+.actions button { display: grid; gap: 2px; width: 100%; overflow-wrap: anywhere }
+.actions button:first-child { border-inline-start: 3px solid var(--signal) }
 button, input { font: inherit; min-width: 0 }
 button {
   background: #222a34; border: 1px solid var(--line); color: var(--text);
@@ -46,6 +47,10 @@ button:disabled { opacity: .6; cursor: default }
 .result[data-tone="red"] #verdict, .red { color: var(--red) }
 #verdict-detail, #error { overflow-wrap: anywhere }
 #device-state { margin: 12px 0 2px }
+#proof-links { display: grid; gap: 8px; margin-top: 14px; padding: 12px; background: #13171d; border: 1px solid var(--line); overflow-wrap: anywhere }
+#proof-links h3 { margin: 0; font-size: .875rem }
+#proof-links a { color: var(--proof); text-underline-offset: .22em; padding-block: 4px }
+#proof-links .badge { justify-self: start }
 .meter { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px }
 #spend { font: 700 1rem ui-monospace, monospace }
 #discrepancy { margin-top: 10px; font: .82rem/1.6 ui-monospace, monospace; color: var(--signal) }
@@ -54,6 +59,7 @@ button:disabled { opacity: .6; cursor: default }
 #oled-detail { font: .875rem/1.5 ui-monospace, monospace; color: var(--signal); white-space: pre-wrap; overflow-wrap: anywhere }
 .controls { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px }
 .stop { color: var(--red) }
+#sim-stop { margin-top: 12px }
 .evidence, .tools { margin-top: 16px }
 .evidence-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 18px }
 .evidence-bar h2 { margin: 0 }
@@ -71,7 +77,8 @@ dd { margin: 0; overflow-wrap: anywhere }
 table { width: 100%; border-collapse: collapse; font-size: .875rem }
 td, th { text-align: left; padding: 6px; border-bottom: 1px solid var(--line) }
 .command { display: flex; gap: 6px }
-.command input { flex: 1; background: var(--bg); color: var(--text); border: 1px solid var(--line); padding: 8px }
+.actions input, .command input { flex: 1; width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line); padding: 8px }
+.actions label { display: block; margin: 5px 0 2px }
 pre { margin: 0; max-height: 12rem; overflow: auto }
 [hidden] { display: none !important }
 @media (max-width: 680px) {
@@ -89,18 +96,26 @@ pre { margin: 0; max-height: 12rem; overflow: auto }
   <div class="connection">
     <span class="badge" id="mode">Connecting</span>
     <span class="badge" id="armed">—</span>
+    <span class="badge" id="live-badge">Offline playground</span>
     <small id="link" role="status">Opening the dashboard connection…</small>
   </div>
 </header>
 <main>
-  <h1>Agent payment review</h1>
-  <p class="intro muted">Two payment requests from a local demo service.</p>
+  <h1>Physical firewall for sandboxed AI agents</h1>
+  <p class="intro muted">Your agent works inside a zero-credential Linux sandbox. Physical hardware decides what touches the real world.</p>
   <div class="demo">
     <section class="panel" aria-labelledby="requests">
-      <h2 id="requests">Send a request</h2>
+      <h2 id="requests">Protected agent actions</h2>
       <div class="actions">
-        <button data-trigger="x402-quote" disabled><strong>Request the $0.05 quote</strong><small>Allowlisted recipient · eligible for automatic signing</small></button>
-        <button data-trigger="hostile-lie" disabled><strong>Test the $45.00 request</strong><small>Untrusted recipient · host claims low risk</small></button>
+        <button data-trigger="git-push" disabled><strong>Push commit to GitHub</strong><small id="git-target">Scratch remote · signet-demo</small></button>
+        <button data-trigger="gh-issue-comment" data-capability="github_ready" disabled><strong>Comment on GitHub Issue #1</strong><small id="issue-target">Requires live GitHub access</small></button>
+        <div>
+          <label class="muted" for="webhook-message">Alert message</label>
+          <input id="webhook-message" data-capability="webhook_ready" maxlength="160" value="Signet live alert: agent release approved on Dabao" autocomplete="off" disabled>
+        </div>
+        <button data-trigger="webhook-send" data-capability="webhook_ready" disabled><strong>Send live alert webhook</strong><small id="webhook-target">Requires a live webhook</small></button>
+        <button data-trigger="solana-transfer" title="Request an offline Solana signature" disabled><strong id="solana-action">Sign an offline Solana transfer</strong><small id="solana-target">Offline signature demo</small></button>
+        <button data-trigger="direct-bypass" disabled><strong>Test sandbox escape (zero keys / no net)</strong><small>Probe the isolated workspace directly</small></button>
       </div>
     </section>
     <section class="panel result" id="result" aria-labelledby="result-title">
@@ -111,6 +126,8 @@ pre { margin: 0; max-height: 12rem; overflow: auto }
         <div id="discrepancy" hidden><span id="discrepancy-host"></span><span id="discrepancy-device"></span></div>
       </div>
       <div class="muted" id="device-state"></div>
+      <p class="muted" id="issue-read" hidden></p>
+      <section id="proof-links" aria-label="External proof" hidden></section>
       <div id="sim-review" hidden>
         <div class="technical" id="oled-detail"></div>
         <div class="controls">
@@ -122,14 +139,14 @@ pre { margin: 0; max-height: 12rem; overflow: auto }
           <button data-input="PressDenyVoiceSteer">Steer</button>
         </div>
       </div>
-      <div class="meter"><strong id="spend">—</strong><span class="muted" id="spend-label">Autonomous budget used</span></div>
+      <button data-input="SetArmed" class="stop" id="sim-stop" hidden>Simulate STOP</button>
       <p class="technical" id="error" role="alert" hidden></p>
     </section>
   </div>
 
   <section class="panel evidence" aria-labelledby="evidence">
     <div class="evidence-bar">
-      <h2 id="evidence">Audit evidence</h2>
+      <h2 id="evidence">Audit evidence &amp; tamper proof</h2>
       <small id="audit-count">0 signed receipts verified</small>
       <button id="tamper" disabled>Check a tampered copy</button>
     </div>
@@ -141,20 +158,30 @@ pre { margin: 0; max-height: 12rem; overflow: auto }
         <dl class="technical" id="receipt"></dl>
         <div class="technical muted" id="chain"></div>
         <table><thead><tr><th scope="col">Row</th><th scope="col">Host → Signet</th><th scope="col">Decision</th></tr></thead><tbody id="audit-rows"></tbody></table>
-        <h2>Payment fixture response</h2>
-        <pre class="technical" id="x402" tabindex="0">No payment attempted.</pre>
       </div>
     </details>
   </section>
 
-  <details class="tools" id="tools">
-    <summary>Tool demos and diagnostics</summary>
+  <details class="tools">
+    <summary>Policy escalation demo (x402)</summary>
     <div class="details-content">
       <div class="controls">
-        <button data-trigger="git-force-push" disabled>Request a force-push to scratch Git</button>
-        <button data-trigger="solana-transfer" disabled>Request an offline Solana signature</button>
-        <button data-trigger="direct-bypass" disabled>Check sandbox isolation</button>
-        <button data-input="SetArmed" class="stop" id="sim-stop" hidden>Simulate STOP</button>
+        <button data-trigger="x402-quote" disabled><strong>Request the $0.05 quote</strong><small> · Allowlisted recipient</small></button>
+        <button data-trigger="hostile-lie" disabled><strong>Test the $45.00 request</strong><small> · Host claims low risk</small></button>
+      </div>
+      <div class="meter"><strong id="spend">—</strong><span class="muted" id="spend-label">Autonomous budget used</span></div>
+      <div>
+        <h2>Payment fixture response</h2>
+        <pre class="technical" id="x402" tabindex="0">No payment attempted.</pre>
+      </div>
+    </div>
+  </details>
+
+  <details class="tools" id="tools">
+    <summary>Sandbox terminal &amp; diagnostics</summary>
+    <div class="details-content">
+      <div class="controls">
+        <button data-trigger="git-force-push" disabled>Test STOP on a scratch force-push</button>
       </div>
       <div id="git-status" class="badge">PROTECTED / UNCHANGED</div>
       <div class="technical muted">Scratch Git baseline <span id="baseline">—</span></div>
@@ -194,8 +221,9 @@ const showError = error => {
 };
 function updateControls() {
   const ready = state && liveServerId;
-  document.querySelectorAll('[data-trigger],#reset,#execute,#tamper').forEach(button => {
-    button.disabled = !ready || posting || state.busy;
+  document.querySelectorAll('[data-trigger],#reset,#execute,#tamper,#webhook-message').forEach(control => {
+    control.disabled = !ready || posting || state.busy ||
+      Boolean(control.dataset.capability && !state.live?.[control.dataset.capability]);
   });
   document.querySelectorAll('[data-input]').forEach(button => {
     button.disabled = !ready || posting || (button.dataset.input !== 'SetArmed' && !state.pending);
@@ -224,7 +252,11 @@ async function post(path, body = {}) {
   }
 }
 document.querySelectorAll('[data-trigger]').forEach(button => {
-  button.addEventListener('click', () => post('/api/trigger/' + button.dataset.trigger));
+  button.addEventListener('click', () => {
+    const trigger = button.dataset.trigger;
+    const message = trigger === 'webhook-send' && $('webhook-message').value.trim();
+    post('/api/trigger/' + trigger, message ? { message } : {});
+  });
 });
 document.querySelectorAll('[data-input]').forEach(button => {
   button.addEventListener('click', () => {
@@ -240,6 +272,40 @@ $('command-form').addEventListener('submit', event => {
 });
 $('reset').addEventListener('click', () => post('/api/reset'));
 $('tamper').addEventListener('click', () => post('/api/tamper-check'));
+
+function renderProof(s) {
+  const container = $('proof-links');
+  const links = [];
+  function addLink(value, label) {
+    if (typeof value !== 'string' || /[\s\x00-\x1f\x7f\\]/.test(value)) return;
+    if (!value.startsWith('https://github.com/') && !value.startsWith('https://explorer.solana.com/')) return;
+    const link = document.createElement('a');
+    link.href = value;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = label;
+    links.push(link);
+  }
+  addLink(s.github?.commit_url, 'GitHub commit · pushed live');
+  addLink(s.issue?.comment_url, 'GitHub issue comment · posted live');
+  addLink(s.solana?.explorer_url, s.solana?.confirmation_status
+    ? 'Solana Devnet transaction · confirmed'
+    : 'Solana Devnet Explorer · check transaction status');
+  if (s.webhook?.delivered && s.webhook.status === 'DELIVERED LIVE') {
+    const delivery = document.createElement('span');
+    delivery.className = 'badge green';
+    delivery.textContent = 'Webhook delivered · HTTP ' + s.webhook.http_status + ' · ' + s.webhook.target_host;
+    links.push(delivery);
+  }
+  container.hidden = links.length === 0;
+  if (container.hidden) {
+    container.replaceChildren();
+    return;
+  }
+  const title = document.createElement('h3');
+  title.textContent = 'External proof';
+  container.replaceChildren(title, ...links);
+}
 
 function renderDecision(s) {
   const prompt = s.prompt;
@@ -257,7 +323,7 @@ function renderDecision(s) {
   }
 
   let verdict = 'Ready for a request';
-  let detail = sim ? 'Simulator rehearsals use a fresh demo budget.' : 'Use the Dabao OLED and controls for physical review.';
+  let detail = sim ? 'Start with a Git push and review the exact commit before approving.' : 'Use the Dabao OLED and controls for physical review.';
   let tone = '';
   let showFailure = false;
   if (s.pending) {
@@ -269,7 +335,7 @@ function renderDecision(s) {
       detail = 'Signet is evaluating the amount and the remaining budget.';
     } else {
       verdict = 'Review required' + (amount ? ' · ' + amount : '');
-      detail = 'Choose DENY to block this request in the simulator.';
+      detail = 'Follow the signer review to approve, or choose DENY to block.';
     }
   } else if (s.busy && !s.x402 && amount && receipt?.pin_verified) {
     verdict = 'Verifying the ' + amount + ' outcome';
@@ -290,6 +356,10 @@ function renderDecision(s) {
     verdict = 'Stopped';
     detail = receipt.pin_verified ? 'Signet blocked the request.' : 'Signet blocked the request after an unsigned STOP response.';
     tone = 'red';
+  } else if (s.error === 'sandbox rejected direct bypass') {
+    verdict = 'Sandbox blocked direct access';
+    detail = 'The sandbox found no credentials, no network and no direct Git access.';
+    tone = 'green';
   } else if (s.error) {
     verdict = 'Request blocked';
     detail = 'See the host error for this action.';
@@ -298,9 +368,13 @@ function renderDecision(s) {
   } else if (s.busy && !receipt) {
     verdict = 'Sending request…';
     detail = sim ? 'Waiting for the simulator.' : 'Waiting for the local host.';
+  } else if (s.busy && receipt?.decision === 'ALLOW') {
+    verdict = 'Authorized · executing';
+    detail = 'Waiting for the action result.';
   } else if (!amount && receipt?.pin_verified && receipt.decision === 'ALLOW') {
-    verdict = 'Tool request authorized';
-    detail = 'See the tool details for the result.';
+    const pushed = s.github?.challenge_id === receipt.challenge_id && s.github?.commit;
+    verdict = pushed ? (s.github.commit_url ? 'Commit pushed to GitHub' : 'Commit pushed to scratch Git') : 'Tool request authorized';
+    detail = pushed ? s.github.branch + ' · ' + s.github.commit.slice(0, 12) : 'See the tool details for the result.';
     tone = 'green';
   }
   $('result').dataset.tone = tone;
@@ -312,7 +386,9 @@ function renderDecision(s) {
   if (!$('sim-review').hidden) {
     const line = prompt.lines[prompt.scroll_pos] || '';
     const shown = ['Line ' + (prompt.scroll_pos + 1) + '/' + prompt.total_lines, line];
-    if (prompt.confirm_code) {
+    if (prompt.effective_tier === 'T2') {
+      shown.push(prompt.scrolled_to_end ? 'Hold OK to authorize.' : 'Scroll through every line to unlock Hold OK.');
+    } else if (prompt.confirm_code) {
       shown.push('Code ' + prompt.confirm_code + ' · Dialed ' + prompt.dialed_code + ' · Wheel ' + prompt.wheel);
     }
     set('oled-detail', shown.join('\n'));
@@ -327,6 +403,15 @@ function render(s) {
   const sim = s.mode === 'sim';
   const connected = s.device_connected !== false;
   set('mode', sim ? 'Simulator' : 'Dabao · USB');
+  const live = s.live || {};
+  set('live-badge', live.enabled ? (live.gh_repo ? 'Live · ' + live.gh_repo : 'Live integrations') : 'Offline playground');
+  set('git-target', live.github_synced ? live.gh_repo + ' · main' : 'Scratch remote · signet-demo');
+  set('issue-target', live.github_ready ? live.gh_repo + ' · Issue #1' : 'Requires live GitHub access');
+  set('webhook-target', live.webhook_host || 'Requires a live webhook');
+  set('solana-action', live.solana_live_ready ? 'Send 0.001 SOL on Devnet' : 'Sign an offline Solana transfer');
+  set('solana-target', live.solana_live_ready ? 'Live Devnet · confirmed explorer link' : 'Offline signature demo');
+  $('solana-action').parentElement?.setAttribute('title', live.solana_live_ready
+    ? 'Send 0.001 SOL on Devnet' : 'Request an offline Solana signature');
   set('armed', !connected ? 'USB unavailable' : s.armed ? 'Armed' : 'STOP active');
   $('armed').className = 'badge ' + (connected && s.armed ? 'green' : 'red');
   set('device-state', !connected ? 'Budget shows the last USB reading.' : '');
@@ -334,10 +419,14 @@ function render(s) {
   set('spend-label', 'of $1.00 ' + (sim ? 'simulator' : 'on-device') + ' budget used');
   updateControls();
   renderDecision(s);
+  $('issue-read').hidden = !s.issue?.title;
+  set('issue-read', s.issue?.title ? 'Issue #' + s.issue.issue_number + ' · ' + s.issue.title + ' · ' + s.issue.state : '');
+  renderProof(s);
 
   set('baseline', s.git.baseline);
-  set('head', s.git.head);
-  set('git-status', s.git.status);
+  set('head', s.git.scratch_head ?? s.git.head);
+  set('git-status', s.git.scratch_head === undefined ? s.git.status :
+    s.git.scratch_head === s.git.baseline ? 'PROTECTED / UNCHANGED' : 'UPDATED');
   set('x402', s.x402 ? [
     'HTTP ' + s.x402.http_status, s.x402.body,
     s.x402.eip3009_signature ? 'EIP-3009 authorization ' + s.x402.eip3009_signature : 'No payment signature.',

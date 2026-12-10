@@ -4,6 +4,7 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use host_proxy::{
     audit::AuditLog,
     cockpit::{spawn_cockpit_server, CockpitConfig, CockpitServerHandle},
+    live_env::LiveConfig,
     playground,
 };
 use serde_json::{json, Value};
@@ -24,6 +25,10 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
+        Self::with_config(CockpitConfig::default())
+    }
+
+    fn with_config(config: CockpitConfig) -> Self {
         let dir = PathBuf::from(format!(
             "/tmp/signet-cockpit-test-{:032x}",
             rand::random::<u128>()
@@ -31,7 +36,7 @@ impl Fixture {
         let server = spawn_cockpit_server(CockpitConfig {
             port: 0,
             playground: dir.clone(),
-            ..CockpitConfig::default()
+            ..config
         })
         .unwrap();
         let addr = server.addr;
@@ -129,6 +134,10 @@ impl Fixture {
         while state["prompt"]["scrolled_to_end"] != true {
             state = self.rotary(1);
         }
+        if state["prompt"]["effective_tier"] == "T2" {
+            self.input("HoldOk");
+            return self.idle();
+        }
         let code = state["prompt"]["confirm_code"]
             .as_str()
             .unwrap()
@@ -193,6 +202,125 @@ fn html_is_offline_instrument_dashboard_and_cli_modes_conflict() {
         .output()
         .unwrap();
     assert_eq!(conflict.status.code(), Some(2));
+}
+
+#[test]
+fn normal_git_push_denies_and_fast_forwards_only_the_reviewed_scratch_branch() {
+    let f = Fixture::new();
+    let baseline = f.head();
+    let remote = f.dir.join("remote.git");
+    let scratch_head = || {
+        playground::git(
+            &remote,
+            &["rev-parse", "--verify", "refs/heads/signet-demo"],
+        )
+    };
+    assert!(scratch_head().is_err());
+    f.trigger("git-push");
+    assert_eq!(f.pending()["prompt"]["effective_tier"], "T2");
+    f.input("PressDeny");
+    let denied = f.idle();
+    assert_eq!(denied["receipt"]["decision"], "DENY");
+    assert!(denied["github"].is_null());
+    assert!(scratch_head().is_err());
+    assert_eq!(f.head(), baseline);
+
+    f.post(
+        "/api/trigger/git-push",
+        json!({"message":"Verify release checks"}),
+    );
+    let approved = f.approve();
+    let first = scratch_head().unwrap();
+    assert_eq!(approved["github"]["status"], "PUSHED TO SCRATCH");
+    assert_eq!(approved["github"]["commit"], first);
+    assert_eq!(approved["git"]["head"], first);
+    assert_eq!(
+        playground::git(&remote, &["rev-parse", "signet-demo^"]).unwrap(),
+        baseline
+    );
+    assert_eq!(
+        playground::git(&remote, &["show", "-s", "--format=%s", "signet-demo"]).unwrap(),
+        "Verify release checks"
+    );
+
+    f.trigger("git-push");
+    let repeated = f.approve();
+    assert_eq!(repeated["github"]["commit"], scratch_head().unwrap());
+    assert_eq!(
+        playground::git(&remote, &["rev-parse", "signet-demo^"]).unwrap(),
+        first
+    );
+    assert_eq!(f.head(), baseline);
+    f.verify(&repeated, 3);
+
+    let reset = f.post("/api/reset", Value::Null);
+    assert!(reset["github"].is_null());
+    assert!(scratch_head().is_err());
+}
+
+#[test]
+fn live_state_and_sse_expose_hosts_and_redact_credential_echoes() {
+    const PAT: &str = "fake_signet_github_pat";
+    const WEBHOOK_SECRET: &str = "hidden-webhook-path";
+    const RPC_KEY: &str = "hidden-rpc-key";
+    let private = PathBuf::from(format!(
+        "/var/tmp/signet-cockpit-live-{:032x}",
+        rand::random::<u128>()
+    ));
+    playground::write_secret(&private, format!(
+        "SIGNET_GH_PAT={PAT}\nSIGNET_WEBHOOK_URL=https://alerts.example/hooks/{WEBHOOK_SECRET}\nSIGNET_SOLANA_RPC=https://devnet.helius.example/?api-key={RPC_KEY}\n"
+    ).as_bytes()).unwrap();
+    // Omit the repo so the fake credentials never leave this machine.
+    let f = Fixture::with_config(CockpitConfig {
+        live: Some(LiveConfig::load(&private).unwrap()),
+        live_config_path: Some(private.clone()),
+        ..CockpitConfig::default()
+    });
+    let state = f.get();
+    assert_eq!(state["live"]["enabled"], true);
+    assert_eq!(state["live"]["github_ready"], false);
+    assert_eq!(state["live"]["webhook_ready"], true);
+    assert_eq!(state["live"]["webhook_host"], "alerts.example");
+    assert_eq!(state["live"]["solana_live_ready"], false);
+    assert_eq!(state["live"]["solana_rpc_host"], "devnet.helius.example");
+    for field in ["github", "issue", "webhook"] {
+        assert!(state[field].is_null());
+    }
+    let check = |payload: &str| {
+        for secret in [PAT, WEBHOOK_SECRET, RPC_KEY, "?api-key="] {
+            assert!(!payload.contains(secret));
+        }
+    };
+    check(&state.to_string());
+
+    let run = f.post(
+        "/api/sandbox/exec",
+        json!({"command":format!(
+            "test ! -s '{}' && printf '%s\\n' '{PAT} {WEBHOOK_SECRET} {RPC_KEY}'", private.display()
+        )}),
+    );
+    let state = if run["busy"] == true { f.idle() } else { run };
+    assert_eq!(state["sandbox"]["exit_code"], 0);
+    assert_eq!(
+        state["sandbox"]["stdout"],
+        "[REDACTED] [REDACTED] [REDACTED]\n"
+    );
+    check(&state.to_string());
+
+    let mut stream = TcpStream::connect(f.addr).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    write!(stream, "GET /events HTTP/1.1\r\nHost: {}\r\n\r\n", f.addr).unwrap();
+    for line in BufReader::new(stream).lines() {
+        let line = line.unwrap();
+        if let Some(data) = line.strip_prefix("data: ") {
+            check(data);
+            assert!(data.contains("alerts.example"));
+            break;
+        }
+    }
+    fs::remove_file(private).unwrap();
 }
 
 #[test]
@@ -759,4 +887,9 @@ fn dashboard_renders_actual_payment_amount_and_escalation_reason() {
 #[test]
 fn dashboard_reconnect_rejects_stale_generations_servers_and_revisions() {
     run_ui_regression("reconnect");
+}
+
+#[test]
+fn dashboard_external_proof_uses_only_trusted_https_hosts() {
+    run_ui_regression("proof-links");
 }

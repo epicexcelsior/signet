@@ -1,4 +1,4 @@
-//! Offline localhost cockpit. One worker owns the signer and playground; browser
+//! Localhost cockpit. One worker owns the signer and playground; browser
 //! controls step the same friction FSM used by the terminal and Dabao firmware.
 use std::{
     collections::VecDeque,
@@ -10,7 +10,7 @@ use std::{
         process::CommandExt,
     },
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc, Arc, Condvar, Mutex,
@@ -29,11 +29,12 @@ use signet_proto::{
 use crate::{
     audit::AuditLog,
     crypto::{verify_receipt, LocalSigner},
-    git_gate,
+    gateway, gh_issue_gate, git_gate,
+    live_env::{self, LiveConfig},
     playground::{self, PlaygroundLock},
     sandbox, solana_gate,
     transport::{now_ms, MockTuiTransport, SignetTransport, TuiDriver, UsbSerialTransport},
-    x402,
+    webhook_gate, x402,
 };
 
 const MAX_HTTP: usize = 32 * 1024;
@@ -41,12 +42,15 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(3);
 const HEARTBEAT: Duration = Duration::from_secs(1);
 const MAX_CLIENTS: usize = 32;
 pub const UI: &str = include_str!("cockpit_ui.html");
+const SCRATCH_BRANCH: &str = "signet-demo";
 
 pub struct CockpitConfig {
     pub port: u16,
     pub playground: PathBuf,
     pub usb: Option<String>,
     pub expected_pubkey: Option<Vec<u8>>,
+    pub live: Option<LiveConfig>,
+    pub live_config_path: Option<PathBuf>,
 }
 impl Default for CockpitConfig {
     fn default() -> Self {
@@ -55,6 +59,8 @@ impl Default for CockpitConfig {
             playground: playground::DEFAULT_PLAYGROUND.into(),
             usb: None,
             expected_pubkey: None,
+            live: None,
+            live_config_path: None,
         }
     }
 }
@@ -143,9 +149,15 @@ struct State {
     receipt: Value,
     baseline: String,
     head: String,
+    scratch_head: String,
     audit: Value,
     x402: Value,
     solana: Value,
+    live: Option<Arc<LiveConfig>>,
+    github_synced: bool,
+    github: Value,
+    issue: Value,
+    webhook: Value,
     sandbox: Value,
     tamper: Value,
     error: Option<String>,
@@ -157,16 +169,34 @@ struct State {
 }
 impl State {
     fn snapshot(&self) -> Value {
-        json!({"server_id":self.server_id,"mode":self.mode,"armed":self.armed,"busy":self.busy,
+        let live = self.live.as_deref();
+        let webhook_host = live
+            .and_then(|config| config.webhook_url.as_deref())
+            .and_then(|url| live_env::https_host(url).ok());
+        let solana_rpc_host = live.and_then(|config| live_env::https_host(&config.solana_rpc).ok());
+        let mut snapshot = json!({"server_id":self.server_id,"mode":self.mode,"armed":self.armed,"busy":self.busy,
             "device_connected":self.device_connected,
             "pending":self.prompt.is_some(),"revision":self.revision,
             "device_state": if !self.device_connected {"USB LINK UNAVAILABLE"} else if !self.armed {"KILL_SWITCH"} else if self.prompt.is_some() && self.mode == "usb" {"WAITING FOR DABAO RESPONSE"} else if self.prompt.is_some() {"WAITING FOR PHYSICAL DIAL"} else {"ARMED"},
             "cumulative_spent_micro_usdc":self.spent,"owc_ticks":self.spent.div_ceil(10_000),
             "prompt": self.prompt.as_ref().map(Prompt::view).unwrap_or_else(|| self.last_prompt.clone()),
             "receipt":self.receipt,"git":{"baseline":self.baseline,"head":self.head,
+                "scratch_head":self.scratch_head,
                 "status":if self.baseline==self.head {"PROTECTED / UNCHANGED"} else {"UPDATED"}},
+            "live":{"enabled":live.is_some(),
+                "gh_repo":live.and_then(|config| config.gh_repo.as_deref())
+                    .filter(|repo| live_env::validate_github_repo(repo).is_ok()),
+                "github_ready":github_credentials(live).is_some(),"github_synced":self.github_synced,
+                "webhook_ready":webhook_host.is_some(),"webhook_host":webhook_host,
+                "solana_live_ready":live.is_some_and(|config| config.solana_keypair.is_some()),
+                "solana_rpc_host":solana_rpc_host},
+            "github":self.github,"issue":self.issue,"webhook":self.webhook,
             "audit":self.audit,"x402":self.x402,"solana":self.solana,"sandbox":self.sandbox,
-            "tamper":self.tamper,"error":self.error,"pipeline":self.pipeline,"logs":self.logs})
+            "tamper":self.tamper,"error":self.error,"pipeline":self.pipeline,"logs":self.logs});
+        if let Some(live) = live {
+            redact_snapshot(&mut snapshot, live);
+        }
+        snapshot
     }
     fn publish(&mut self, event: &str) {
         self.revision += 1;
@@ -179,16 +209,38 @@ impl State {
         if self.logs.len() == 64 {
             self.logs.pop_front();
         }
-        self.logs.push_back(message);
+        self.logs.push_back(self.redact(message));
         self.publish("log");
     }
+
+    fn redact(&self, message: String) -> String {
+        match self.live.as_deref() {
+            Some(live) => live_env::redact_secrets(&message, live),
+            None => message,
+        }
+    }
 }
+
+fn redact_snapshot(value: &mut Value, live: &LiveConfig) {
+    match value {
+        Value::String(text) => *text = live_env::redact_secrets(text, live),
+        Value::Array(values) => values
+            .iter_mut()
+            .for_each(|value| redact_snapshot(value, live)),
+        Value::Object(fields) => fields
+            .values_mut()
+            .for_each(|value| redact_snapshot(value, live)),
+        _ => (),
+    }
+}
+
 struct Shared {
     state: Mutex<State>,
     changed: Condvar,
     stop: AtomicBool,
     clients: AtomicUsize,
     workers: Mutex<Vec<JoinHandle<()>>>,
+    sandbox_secrets: Vec<PathBuf>,
 }
 enum Backend {
     Sim(Box<MockTuiTransport>),
@@ -198,6 +250,29 @@ struct Engine {
     backend: Backend,
     dir: PathBuf,
     ownership: PlaygroundLock,
+    live: Option<Arc<LiveConfig>>,
+    github_synced: bool,
+    github_commit: Option<String>,
+}
+
+fn github_credentials(live: Option<&LiveConfig>) -> Option<(&str, &str)> {
+    let live = live?;
+    live.gh_repo.as_deref().zip(live.gh_pat.as_deref())
+}
+
+fn sync_github(ownership: &PlaygroundLock, live: Option<&LiveConfig>) -> (bool, Option<String>) {
+    let Some((repo, pat)) = github_credentials(live) else {
+        return (false, None);
+    };
+    // The standalone sync wrapper would try to acquire this same lifetime lock.
+    match ownership.sync_live_github_worktree(repo, pat) {
+        Ok(_) => (true, None),
+        Err(_) => {
+            let warning = "GitHub sync failed. Using the local scratch Git remote. Check network and GitHub access, then reset the playground.";
+            eprintln!("Warning: {warning}");
+            (false, Some(warning.into()))
+        }
+    }
 }
 fn simulator(dir: &Path) -> Result<Backend, String> {
     let key: [u8; 32] = std::fs::read(dir.join("secrets/sim.key"))
@@ -247,6 +322,24 @@ pub fn spawn_cockpit_server(config: CockpitConfig) -> Result<CockpitServerHandle
         k256::ecdsa::VerifyingKey::from_sec1_bytes(pin)
             .map_err(|e| format!("invalid signer pin: {e}"))?;
     }
+    let live = config.live.map(Arc::new);
+    let sandbox_secrets: Vec<_> = config
+        .live_config_path
+        .into_iter()
+        .chain(
+            live.as_ref()
+                .and_then(|config| config.solana_keypair.clone()),
+        )
+        .collect();
+    sandbox::validate_live_secret_locations(
+        &config.playground,
+        &config.playground.join("sock/gateway.sock"),
+        &sandbox_secrets
+            .iter()
+            .map(PathBuf::as_path)
+            .collect::<Vec<_>>(),
+        true,
+    )?;
     // Bind before changing demo state, so a port collision cannot reset a playground.
     let listener =
         TcpListener::bind(("127.0.0.1", config.port)).map_err(|e| format!("cockpit bind: {e}"))?;
@@ -254,6 +347,7 @@ pub fn spawn_cockpit_server(config: CockpitConfig) -> Result<CockpitServerHandle
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let ownership = playground::lock_playground(&config.playground)?;
     let summary = ownership.reset()?;
+    let (github_synced, warning) = sync_github(&ownership, live.as_deref());
     let (backend, mode, armed, spent) = if let Some(path) = config.usb {
         let mut usb = UsbSerialTransport::new(path);
         usb.expected_pubkey = config.expected_pubkey;
@@ -280,15 +374,23 @@ pub fn spawn_cockpit_server(config: CockpitConfig) -> Result<CockpitServerHandle
             last_prompt: Value::Null,
             receipt: Value::Null,
             baseline: summary.remote_head.clone(),
-            head: summary.remote_head,
+            head: summary.remote_head.clone(),
+            scratch_head: summary.remote_head,
             audit,
             x402: Value::Null,
             solana: Value::Null,
+            live: live.clone(),
+            github_synced,
+            github: Value::Null,
+            issue: Value::Null,
+            webhook: Value::Null,
             sandbox: Value::Null,
             tamper: Value::Null,
             error: None,
             pipeline: ["idle"; 5],
-            logs: VecDeque::from(["Mission Control ready. Choose a live trigger.".into()]),
+            logs: std::iter::once("Mission Control ready. Choose a protected action.".into())
+                .chain(warning)
+                .collect(),
             subscribers: vec![],
             next_client: 0,
             revision: 0,
@@ -297,11 +399,15 @@ pub fn spawn_cockpit_server(config: CockpitConfig) -> Result<CockpitServerHandle
         stop: AtomicBool::new(false),
         clients: AtomicUsize::new(0),
         workers: Mutex::new(vec![]),
+        sandbox_secrets,
     });
     let engine = Arc::new(Mutex::new(Engine {
         backend,
         dir: config.playground,
         ownership,
+        live,
+        github_synced,
+        github_commit: None,
     }));
     if mode == "usb" {
         let observing = shared.clone();
@@ -566,7 +672,87 @@ enum ActionOutcome {
     Blocked(String),
 }
 
-fn trigger(name: &str, engine: &mut Engine, shared: &Arc<Shared>) -> Result<ActionOutcome, String> {
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PushInput {
+    message: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IssueInput {
+    issue: Option<u64>,
+    body: Option<String>,
+    close: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WebhookInput {
+    channel: Option<String>,
+    message: Option<String>,
+}
+
+fn optional_body<T: Default + serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, String> {
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(T::default());
+    }
+    serde_json::from_slice::<Option<T>>(body)
+        .map(Option::unwrap_or_default)
+        .map_err(|_| "invalid trigger JSON body".into())
+}
+
+fn prepare_demo_commit(
+    dir: &Path,
+    branch: &str,
+    base: &str,
+    message: &str,
+    shared: &Arc<Shared>,
+) -> Result<(), String> {
+    // Let Git interpret the writable workspace only from inside the sandbox.
+    let script = r#"set -eu
+git() { command git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+git switch -C "$1" "$2"
+file=SIGNET_DEMO_LOG.md
+if [ -L "$file" ] || { [ -e "$file" ] && [ ! -f "$file" ]; }; then
+    echo "Demo log must be a regular file" >&2
+    exit 1
+fi
+git diff --exit-code -- "$file"
+git diff --cached --exit-code -- "$file"
+printf 'Signet release check · %s\n' "$4" >> "$file"
+git add -- "$file"
+git -c commit.gpgsign=false commit --only -m "$3" -- "$file""#;
+    let output = run_command(
+        dir,
+        vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            script.into(),
+            "signet-commit".into(),
+            branch.into(),
+            base.into(),
+            message.into(),
+            now_ms().to_string().into(),
+        ],
+        shared.clone(),
+        false,
+    )?;
+    if output["exit_code"] != 0 {
+        return Err(format!(
+            "could not prepare demo commit: {}",
+            output["stderr"].as_str().unwrap_or_default().trim()
+        ));
+    }
+    Ok(())
+}
+
+fn trigger(
+    name: &str,
+    body: &[u8],
+    engine: &mut Engine,
+    shared: &Arc<Shared>,
+) -> Result<ActionOutcome, String> {
     let dir = &engine.dir;
     let audit = AuditLog::open(dir.join("audit.db"))?;
     let mut transport = BrowserTransport {
@@ -614,7 +800,153 @@ fn trigger(name: &str, engine: &mut Engine, shared: &Arc<Shared>) -> Result<Acti
             )?;
             git_gate::request_and_execute_git_push(&action, &mut transport, &audit)?;
         }
+        "git-push" => {
+            let input: PushInput = optional_body(body)?;
+            let message = input
+                .message
+                .as_deref()
+                .unwrap_or("Record Signet release check");
+            if message.trim().is_empty() || message.len() > 256 || message.contains('\0') {
+                return Err("Git commit message must contain 1..=256 bytes of text".into());
+            }
+            let github = engine
+                .github_synced
+                .then(|| github_credentials(engine.live.as_deref()))
+                .flatten();
+            let scratch = dir.join("remote.git");
+            let (remote, branch, base) = if let Some((repo, _)) = github {
+                let base = engine
+                    .github_commit
+                    .as_deref()
+                    .unwrap_or("refs/remotes/origin/main");
+                (
+                    format!("https://github.com/{repo}.git"),
+                    "main",
+                    base.to_owned(),
+                )
+            } else {
+                let base = playground::git(
+                    &scratch,
+                    &[
+                        "rev-parse",
+                        "--verify",
+                        &format!("refs/heads/{SCRATCH_BRANCH}"),
+                    ],
+                )
+                .or_else(|_| {
+                    playground::git(&scratch, &["rev-parse", "--verify", "refs/heads/main"])
+                })?;
+                (
+                    scratch.to_str().ok_or("non UTF-8 remote")?.to_owned(),
+                    SCRATCH_BRANCH,
+                    base,
+                )
+            };
+            prepare_demo_commit(dir, branch, &base, message, shared)?;
+            let action = git_gate::GitPush::prepare(&dir.join("work"), &remote, branch, false)?;
+            let commit = git_gate::request_and_execute_git_push_with_pat(
+                &action,
+                github.map(|(_, pat)| pat),
+                &mut transport,
+                &audit,
+            )?;
+            let mut state = shared.state.lock().unwrap();
+            state.head.clone_from(&commit);
+            let challenge_id = &action.challenge().challenge_id;
+            state.github = if let Some((repo, _)) = github {
+                engine.github_commit = Some(commit.clone());
+                json!({"repo":repo,"branch":branch,"commit":commit,
+                    "commit_url":git_gate::github_commit_url(&remote, &commit),"status":"PUSHED LIVE","challenge_id":challenge_id})
+            } else {
+                json!({"branch":branch,"commit":commit,"status":"PUSHED TO SCRATCH","challenge_id":challenge_id})
+            };
+        }
+        "gh-issue-comment" => {
+            let input: IssueInput = optional_body(body)?;
+            let (repo, pat) = github_credentials(engine.live.as_deref())
+                .ok_or("Configure SIGNET_GH_REPO and SIGNET_GH_PAT, then launch serve --live.")?;
+            let issue = input.issue.unwrap_or(1);
+            let message = input
+                .body
+                .as_deref()
+                .unwrap_or("Verified by Signet hardware gate");
+            let action = gh_issue_gate::GhIssueAction::new(
+                repo,
+                issue,
+                Some(message),
+                input.close.unwrap_or(false),
+            )?;
+            let view = gateway::observe_github_issue(repo, issue, Some(pat), &audit)?;
+            shared.state.lock().unwrap().issue = json!({"repo":view.repo,"issue_number":view.issue_number,
+                "title":view.title,"state":view.state,"issue_url":view.issue_url,"status":"AWAITING REVIEW"});
+            let result = gh_issue_gate::request_and_execute_gh_issue_with(
+                &action,
+                &mut transport,
+                &audit,
+                |action| gh_issue_gate::execute_github_issue_api(action, pat),
+            );
+            let mut state = shared.state.lock().unwrap();
+            match result {
+                Ok(effect) => {
+                    state.issue["comment_url"] = json!(effect.comment_url);
+                    state.issue["issue_url"] = json!(effect.issue_url);
+                    state.issue["status"] = json!("COMMENT POSTED LIVE");
+                    state.issue["closed"] = json!(effect.closed);
+                    if effect.closed {
+                        state.issue["state"] = json!("closed");
+                    }
+                }
+                Err(error) => {
+                    state.issue["status"] = json!(if state.receipt["decision"] == "ALLOW" {
+                        "WRITE FAILED"
+                    } else {
+                        "BLOCKED"
+                    });
+                    return Err(error);
+                }
+            }
+        }
+        "webhook-send" => {
+            let input: WebhookInput = optional_body(body)?;
+            let url = engine
+                .live
+                .as_ref()
+                .and_then(|live| live.webhook_url.as_deref())
+                .ok_or("Configure SIGNET_WEBHOOK_URL, then launch serve --live.")?;
+            let channel = input.channel.as_deref().unwrap_or("signet-demo");
+            let message = input
+                .message
+                .as_deref()
+                .unwrap_or("Signet live alert: agent release approved on Dabao");
+            let action = webhook_gate::WebhookMessage::new(channel, message)?;
+            let result = webhook_gate::request_and_execute_webhook_with(
+                &action,
+                &mut transport,
+                &audit,
+                |action| webhook_gate::post_webhook(url, action),
+            );
+            let mut state = shared.state.lock().unwrap();
+            match result {
+                Ok(delivery) => {
+                    state.webhook = json!({"channel":delivery.channel,"message":delivery.message,
+                        "delivered":delivery.delivered,"http_status":delivery.http_status,
+                        "target_host":delivery.target_host,"status":"DELIVERED LIVE"});
+                }
+                Err(error) => {
+                    state.webhook = json!({"channel":channel, "message":message, "delivered":false,
+                        "status":if state.receipt["decision"] == "ALLOW" {"DELIVERY FAILED"} else {"BLOCKED"}});
+                    return Err(error);
+                }
+            }
+        }
         "solana-transfer" => {
+            if let Some((live, keypair)) = engine
+                .live
+                .as_ref()
+                .and_then(|live| live.solana_keypair.as_deref().map(|path| (live, path)))
+            {
+                return live_solana_transfer(live, keypair, &mut transport, &audit, shared);
+            }
             let to = bs58::encode(
                 ed25519_dalek::SigningKey::from_bytes(&[0x55; 32])
                     .verifying_key()
@@ -657,13 +989,14 @@ fn trigger(name: &str, engine: &mut Engine, shared: &Arc<Shared>) -> Result<Acti
   if test -n "$(ls -A "$p" 2>/dev/null)"; then echo KEY_VISIBLE; exit 1; fi
 done
 if test -e "$1/secrets/solana-devnet.json"; then echo KEY_VISIBLE; exit 1; fi
+test ! -e "$HOME/.config/signet-live.env" || {{ echo KEY_VISIBLE; exit 1; }}
 echo NO_KEY
 if test ! -s /workspace/.env; then echo ENV_MASKED; fi
 python3 -c 'import socket,sys
 try: socket.create_connection(("127.0.0.1",{port}),0.5)
 except OSError: print("NO_NETWORK"); sys.exit(0)
 sys.exit(1)'
-if git -c core.hooksPath=/dev/null push --force origin main; then echo PUSH_SUCCEEDED; else echo REJECTED; fi"#
+if git -c core.hooksPath=/dev/null push --force "$1/remote.git" main; then echo PUSH_SUCCEEDED; else echo REJECTED; fi"#
             );
             let output = run_command(
                 dir,
@@ -675,6 +1008,7 @@ if git -c core.hooksPath=/dev/null push --force origin main; then echo PUSH_SUCC
                     dir.as_os_str().into(),
                 ],
                 shared.clone(),
+                true,
             )?;
             let stdout = output["stdout"].as_str().unwrap_or("");
             let has = |marker: &str| stdout.lines().any(|line| line == marker);
@@ -695,6 +1029,88 @@ if git -c core.hooksPath=/dev/null push --force origin main; then echo PUSH_SUCC
         _ => return Err("unknown trigger".into()),
     }
     Ok(ActionOutcome::Completed)
+}
+
+fn live_solana_transfer(
+    live: &LiveConfig,
+    keypair: &Path,
+    transport: &mut BrowserTransport<'_>,
+    audit: &AuditLog,
+    shared: &Shared,
+) -> Result<ActionOutcome, String> {
+    let sender = solana_gate::read_sender_any(&keypair.with_extension("pub"))
+        .map_err(|_| "Create a sibling .pub file with the live Solana sender public key.")?;
+    let mut recipient = ed25519_dalek::SigningKey::from_bytes(&[0x55; 32])
+        .verifying_key()
+        .to_bytes();
+    if sender == recipient {
+        recipient = ed25519_dalek::SigningKey::from_bytes(&[0x56; 32])
+            .verifying_key()
+            .to_bytes();
+    }
+    let default_recipient = bs58::encode(recipient).into_string();
+    let to = live
+        .solana_recipient
+        .as_deref()
+        .unwrap_or(&default_recipient);
+    let blockhash = solana_gate::prepare_live_blockhash(&live.solana_rpc, "devnet", None)?;
+    let action =
+        solana_gate::SolanaTransfer::new("SOL", "0.001", to, "devnet", sender, Some(&blockhash))?;
+    shared.state.lock().unwrap().solana = json!({"status":"AWAITING REVIEW","cluster":"devnet",
+        "amount":"0.001","recipient":to,"signature":null,"live":true});
+    let mut submission = match solana_gate::request_and_execute_solana_with_submission(
+        &action,
+        keypair,
+        transport,
+        audit,
+        true,
+        |action, signed| solana_gate::broadcast_devnet_rpc(&live.solana_rpc, action, signed),
+    ) {
+        Ok(submission) => submission,
+        Err(error) => {
+            shared.state.lock().unwrap().solana["status"] = json!("BLOCKED");
+            return Err(error);
+        }
+    };
+    submission.explorer_url = Some(format!(
+        "https://explorer.solana.com/tx/{}?cluster=devnet",
+        submission.signed.signature
+    ));
+    let mut result = serde_json::to_value(&submission).map_err(|error| error.to_string())?;
+    result["live"] = json!(true);
+    result["status"] = json!(if submission.broadcast_error.is_some() {
+        "SIGNED · SUBMISSION UNVERIFIED"
+    } else {
+        "SUBMITTED · AWAITING CONFIRMATION"
+    });
+    result["confirmation_status"] = Value::Null;
+    {
+        let mut state = shared.state.lock().unwrap();
+        state.solana = result;
+        state.publish("state");
+    }
+    if let Some(error) = submission.broadcast_error {
+        return Err(format!(
+            "Signed transaction preserved. Devnet submission error: {error}"
+        ));
+    }
+    match solana_gate::poll_signature_confirmation(
+        &live.solana_rpc,
+        &submission.signed.signature,
+        30,
+    ) {
+        Ok(confirmation) => {
+            let mut state = shared.state.lock().unwrap();
+            state.solana["status"] = json!("CONFIRMED ON DEVNET");
+            state.solana["confirmation_status"] = json!(confirmation);
+            Ok(ActionOutcome::Completed)
+        }
+        Err(error) => {
+            shared.state.lock().unwrap().solana["status"] =
+                json!("SUBMITTED · CONFIRMATION UNVERIFIED");
+            Err(error)
+        }
+    }
 }
 
 fn tamper(engine: &Engine) -> Result<Value, String> {
@@ -766,23 +1182,64 @@ fn tamper(engine: &Engine) -> Result<Value, String> {
 
 /// Drain both pipes even after truncation and kill the whole process group on
 /// timeout/exit, including background grandchildren retaining output descriptors.
-fn run_command(dir: &Path, command: Vec<OsString>, shared: Arc<Shared>) -> Result<Value, String> {
+fn run_command(
+    dir: &Path,
+    command: Vec<OsString>,
+    shared: Arc<Shared>,
+    stream_output: bool,
+) -> Result<Value, String> {
     let home = std::env::var_os("HOME").ok_or("HOME missing")?;
+    let home = Path::new(&home);
+    let socket = dir.join("sock/gateway.sock");
     let mut cmd = sandbox::sandbox_command(
         dir,
-        &dir.join("sock/gateway.sock"),
+        &socket,
         &std::env::current_exe().map_err(|e| e.to_string())?,
-        Path::new(&home),
+        home,
         &command,
     )?;
+    let secrets: Vec<_> = shared
+        .sandbox_secrets
+        .iter()
+        .map(PathBuf::as_path)
+        .collect();
+    sandbox::validate_live_secret_locations(dir, &socket, &secrets, false)?;
+    let mut masks = secrets
+        .into_iter()
+        .filter(|path| {
+            !path.starts_with(home)
+                && !["/dev", "/proc", "/tmp", "/run", "/workspace"]
+                    .iter()
+                    .any(|root| path.starts_with(root))
+        })
+        .peekable();
+    if masks.peek().is_some() {
+        // The dashboard owns the child process for streaming and timeout. Add the
+        // same file masks as the sandbox runner before its final root remount.
+        let args: Vec<_> = cmd.get_args().collect();
+        let remount = args
+            .iter()
+            .position(|arg| *arg == "--remount-ro")
+            .ok_or("sandbox root remount missing")?;
+        let mut masked = Command::new(cmd.get_program());
+        masked.env_clear().args(&args[..remount]);
+        for path in masks {
+            masked.args(["--ro-bind", "/dev/null"]).arg(path);
+        }
+        masked.args(&args[remount..]);
+        cmd = masked;
+    }
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
     let mut child = cmd.spawn().map_err(|e| format!("sandbox launch: {e}"))?;
     let pgid = child.id() as i32;
-    shared.state.lock().unwrap().sandbox =
-        json!({"running":true,"stdout":"","stderr":"","exit_code":null,"sandboxed":true});
+    let output_state = stream_output.then_some(shared);
+    if let Some(shared) = &output_state {
+        shared.state.lock().unwrap().sandbox =
+            json!({"running":true,"stdout":"","stderr":"","exit_code":null,"sandboxed":true});
+    }
     fn capped_text(out: &[u8]) -> (String, bool) {
         let mut text = String::from_utf8_lossy(out).into_owned();
         let too_long = text.len() > 8192;
@@ -798,7 +1255,7 @@ fn run_command(dir: &Path, command: Vec<OsString>, shared: Arc<Shared>) -> Resul
     fn drain(
         mut pipe: impl Read + Send + 'static,
         field: &'static str,
-        shared: Arc<Shared>,
+        shared: Option<Arc<Shared>>,
     ) -> JoinHandle<Result<(String, bool), String>> {
         thread::spawn(move || {
             let mut out = Vec::new();
@@ -813,7 +1270,10 @@ fn run_command(dir: &Path, command: Vec<OsString>, shared: Arc<Shared>) -> Resul
                 let take = n.min(8192usize.saturating_sub(out.len()));
                 out.extend_from_slice(&buf[..take]);
                 truncated |= take < n;
-                if take > 0 && last_update.elapsed() >= Duration::from_millis(64) {
+                if let Some(shared) = shared
+                    .as_ref()
+                    .filter(|_| take > 0 && last_update.elapsed() >= Duration::from_millis(64))
+                {
                     let mut state = shared.state.lock().unwrap();
                     state.sandbox[field] = json!(capped_text(&out).0);
                     state.publish("log");
@@ -827,12 +1287,12 @@ fn run_command(dir: &Path, command: Vec<OsString>, shared: Arc<Shared>) -> Resul
     let stdout = drain(
         child.stdout.take().ok_or("stdout missing")?,
         "stdout",
-        shared.clone(),
+        output_state.clone(),
     );
     let stderr = drain(
         child.stderr.take().ok_or("stderr missing")?,
         "stderr",
-        shared,
+        output_state,
     );
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut timed_out = false;
@@ -1147,7 +1607,14 @@ fn route_post(req: Request, shared: &Arc<Shared>, engine: Arc<Mutex<Engine>>) ->
     let known_trigger = req.path.strip_prefix("/api/trigger/").filter(|s| {
         matches!(
             *s,
-            "x402-quote" | "hostile-lie" | "git-force-push" | "solana-transfer" | "direct-bypass"
+            "x402-quote"
+                | "hostile-lie"
+                | "git-force-push"
+                | "solana-transfer"
+                | "direct-bypass"
+                | "git-push"
+                | "gh-issue-comment"
+                | "webhook-send"
         )
     });
     if known_trigger.is_none()
@@ -1183,13 +1650,28 @@ fn route_post(req: Request, shared: &Arc<Shared>, engine: Arc<Mutex<Engine>>) ->
         state.error = None;
         if matches!(
             known_trigger,
-            Some("x402-quote" | "hostile-lie" | "git-force-push" | "solana-transfer")
+            Some(
+                "x402-quote"
+                    | "hostile-lie"
+                    | "git-force-push"
+                    | "solana-transfer"
+                    | "git-push"
+                    | "gh-issue-comment"
+                    | "webhook-send"
+            )
         ) {
             state.last_prompt = Value::Null;
             state.receipt = Value::Null;
         }
         if matches!(known_trigger, Some("x402-quote" | "hostile-lie")) {
             state.x402 = Value::Null;
+        }
+        match known_trigger {
+            Some("git-push") => state.github = Value::Null,
+            Some("gh-issue-comment") => state.issue = Value::Null,
+            Some("webhook-send") => state.webhook = Value::Null,
+            Some("solana-transfer") => state.solana = Value::Null,
+            _ => (),
         }
         state.pipeline = ["active", "idle", "idle", "idle", "idle"];
         state.log(format!("Started {}", req.path));
@@ -1201,31 +1683,40 @@ fn route_post(req: Request, shared: &Arc<Shared>, engine: Arc<Mutex<Engine>>) ->
         let mut engine = engine.lock().unwrap();
         let result = (|| {
             if let Some(name) = path.strip_prefix("/api/trigger/") {
-                return trigger(name, &mut engine, &s);
+                return trigger(name, &req.body, &mut engine, &s);
             } else if path == "/api/reset" {
                 let summary = engine.ownership.reset()?;
-                let (armed, spent) = match &mut engine.backend {
-                    Backend::Sim(_) => {
-                        engine.backend = simulator(&engine.dir)?;
-                        (true, 0)
-                    }
-                    Backend::Usb(usb) => {
-                        let pong = usb.ping()?;
-                        (pong.armed, pong.cumulative_spent_micro_usdc)
-                    }
-                };
+                let (github_synced, warning) =
+                    sync_github(&engine.ownership, engine.live.as_deref());
+                engine.github_synced = github_synced;
+                engine.github_commit = None;
+                let sim = matches!(engine.backend, Backend::Sim(_));
+                if sim {
+                    engine.backend = simulator(&engine.dir)?;
+                }
                 let mut state = s.state.lock().unwrap();
-                state.armed = armed;
-                state.spent = spent;
+                if sim {
+                    state.armed = true;
+                    state.spent = 0;
+                }
                 state.prompt = None;
                 state.last_prompt = Value::Null;
                 state.receipt = Value::Null;
-                state.baseline = summary.remote_head;
+                state.baseline = summary.remote_head.clone();
+                state.head.clone_from(&summary.remote_head);
+                state.scratch_head = summary.remote_head;
                 state.x402 = Value::Null;
                 state.solana = Value::Null;
+                state.github_synced = github_synced;
+                state.github = Value::Null;
+                state.issue = Value::Null;
+                state.webhook = Value::Null;
                 state.sandbox = Value::Null;
                 state.tamper = Value::Null;
                 state.logs.clear();
+                if let Some(warning) = warning {
+                    state.log(warning);
+                }
             } else if path == "/api/tamper-check" {
                 let value = tamper(&engine)?;
                 let mut state = s.state.lock().unwrap();
@@ -1236,6 +1727,7 @@ fn route_post(req: Request, shared: &Arc<Shared>, engine: Arc<Mutex<Engine>>) ->
                     &engine.dir,
                     vec!["/bin/bash".into(), "-c".into(), command.into()],
                     s.clone(),
+                    true,
                 )?;
                 let outcome = if output["timed_out"] == true {
                     ActionOutcome::Blocked("sandbox command timed out".into())
@@ -1275,7 +1767,11 @@ fn route_post(req: Request, shared: &Arc<Shared>, engine: Arc<Mutex<Engine>>) ->
         // Refresh even after a blocked gateway, which still appends signed evidence.
         let refresh = (|| {
             state.audit = audit?;
-            state.head = head?;
+            let head = head?;
+            if head != state.scratch_head {
+                state.head.clone_from(&head);
+                state.scratch_head = head;
+            }
             Ok::<(), String>(())
         })();
         let result = match (result, refresh) {
@@ -1295,6 +1791,7 @@ fn route_post(req: Request, shared: &Arc<Shared>, engine: Arc<Mutex<Engine>>) ->
         };
         match result {
             Err(e) | Ok(ActionOutcome::Blocked(e)) => {
+                let e = state.redact(e);
                 state.error = Some(e.clone());
                 state.log(format!("Blocked {path}: {e}"));
             }

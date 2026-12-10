@@ -10,7 +10,8 @@ const script = html.split('<script>')[1].split('</script>')[0];
 
 function harness() {
   class Element {
-    constructor() {
+    constructor(tagName) {
+      this.tagName = tagName;
       this.textContent = '';
       this.children = [];
       this.dataset = {};
@@ -34,7 +35,7 @@ function harness() {
   }
   const requests = [];
   const context = vm.createContext({
-    document: { getElementById: element, createElement: () => new Element(), querySelectorAll: () => [] },
+    document: { getElementById: element, createElement: tag => new Element(tag), querySelectorAll: () => [] },
     EventSource,
     fetch: () => new Promise(resolve => requests.push(value => resolve({ ok: true, json: async () => value }))),
   });
@@ -142,7 +143,44 @@ async function reconnect() {
   assert.equal(h.element('spend').textContent, '$0.10');
 }
 
-const cases = { 'amount-banner': amountBanner, reconnect };
+function proofLinks() {
+  const h = harness();
+  h.open();
+  const commit = 'https://github.com/example/demo/commit/123';
+  const comment = 'https://github.com/example/demo/issues/1#issuecomment-456';
+  const explorer = 'https://explorer.solana.com/tx/789?cluster=devnet';
+  h.emit(snapshot('server-a', 1, {
+    github: { commit_url: commit },
+    issue: { comment_url: comment },
+    solana: { explorer_url: explorer, confirmation_status: 'confirmed' },
+    webhook: { delivered: true, http_status: 204, target_host: 'alerts.example', status: 'DELIVERED LIVE' },
+  }));
+  const proof = h.element('proof-links');
+  const anchors = () => proof.children.filter(child => child.tagName === 'a');
+  assert.equal(proof.hidden, false);
+  assert.deepEqual(anchors().map(anchor => anchor.href), [commit, comment, explorer]);
+  for (const anchor of anchors()) {
+    assert.equal(anchor.rel, 'noopener noreferrer');
+    assert.equal(anchor.target, '_blank');
+  }
+  assert.match(proof.children.at(-1).textContent, /Webhook delivered · HTTP 204 · alerts.example/);
+  h.emit(snapshot('server-a', 2, {
+    github: { commit_url: 'http://github.com/example/demo' },
+    issue: { comment_url: 'javascript:alert(1)' },
+    solana: { explorer_url: 'https://explorer.solana.com.attacker.example/tx/789' },
+  }));
+  assert.equal(proof.hidden, true);
+  assert.equal(anchors().length, 0);
+  h.emit(snapshot('server-a', 3, {
+    github: { commit_url: 'https://github.com@attacker.example/' },
+    issue: { comment_url: '//github.com/example/demo/issues/1' },
+    solana: { explorer_url: 'https://explorer.solana.com/\\attacker.example' },
+  }));
+  assert.equal(proof.hidden, true);
+  assert.equal(anchors().length, 0);
+}
+
+const cases = { 'amount-banner': amountBanner, reconnect, 'proof-links': proofLinks };
 assert.ok(cases[process.argv[2]], 'unknown dashboard regression');
 const deadline = setTimeout(() => { console.error('Dashboard regression did not complete'); process.exitCode = 1; }, 3000);
 Promise.resolve(cases[process.argv[2]]()).then(

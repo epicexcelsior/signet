@@ -10,6 +10,7 @@ use signet_proto::{
 use host_proxy::audit::AuditLog;
 use host_proxy::claude_hook::{handle_claude_pre_tool_use, ClaudeHookInput, ClaudeHookOutput};
 use host_proxy::crypto::{verify_receipt, LocalSigner};
+use host_proxy::live_env::{self, LiveConfig};
 use host_proxy::transport::{
     now_ms, MockTuiTransport, SignetTransport, TuiDriver, UsbSerialTransport,
 };
@@ -30,7 +31,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Open the offline Mission Control dashboard on localhost (simulator by default).
+    /// Open Mission Control on localhost (offline simulator by default).
     Serve {
         #[arg(long, default_value_t = 8787)]
         port: u16,
@@ -42,6 +43,12 @@ enum Commands {
         expected_pubkey: Option<String>,
         #[arg(long, default_value = host_proxy::playground::DEFAULT_PLAYGROUND)]
         playground: PathBuf,
+        /// Load host configuration from ~/.config/signet-live.env.
+        #[arg(long)]
+        live: bool,
+        /// Load live configuration from an alternate private host file.
+        #[arg(long, value_name = "PATH")]
+        live_env: Option<PathBuf>,
     },
     #[command(flatten)]
     Gateways(Box<host_proxy::gateway_cli::GatewayCommands>),
@@ -138,13 +145,23 @@ fn main() {
             sim: _,
             expected_pubkey,
             playground,
+            live,
+            live_env,
         } => parse_optional_pubkey(expected_pubkey).and_then(|pin| {
+            let (live, live_config_path) = if live || live_env.is_some() {
+                let path = live_env::config_path(live_env.as_deref())?;
+                (Some(LiveConfig::load(&path)?), Some(path))
+            } else {
+                (None, None)
+            };
             let server =
                 host_proxy::cockpit::spawn_cockpit_server(host_proxy::cockpit::CockpitConfig {
                     port,
                     playground,
                     usb,
                     expected_pubkey: pin,
+                    live,
+                    live_config_path,
                 })?;
             println!("Signet Mission Control: http://{}", server.addr);
             server.run()

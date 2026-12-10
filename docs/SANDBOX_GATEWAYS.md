@@ -4,7 +4,7 @@ Use this runbook to rehearse Git and Solana approval gates without hardware or p
 
 ## Prerequisites
 
-Use Linux with Git, bubblewrap, and the workspace's Rust toolchain. Install bubblewrap with `sudo apt install bubblewrap`, `sudo dnf install bubblewrap`, or `sudo pacman -S bubblewrap`. Kernel namespaces must be available. The offline test proofs also require Python 3.
+Use Linux with Git, bubblewrap, and the workspace's Rust toolchain. Install bubblewrap with `sudo apt install bubblewrap`, `sudo dnf install bubblewrap`, or `sudo pacman -S bubblewrap`. Kernel namespaces must be available. Offline verification also requires Python 3 and Node.js; dashboard JavaScript regressions use Node's built-in VM/assert modules with no npm packages. The dashboard server itself does not require Node.js.
 
 Build the CLI using the locked, cached dependencies:
 
@@ -15,6 +15,26 @@ CARGO_NET_OFFLINE=true cargo build -p host-proxy --bin signet-proxy --locked
 The three new direct dependencies are `ed25519-dalek` for Ed25519 signing, verification, and public-key decompression; `bs58` for Solana addresses/signatures; and `base64` for transaction encoding. Existing `sha2`, `k256`, `rand`, `rusqlite`, and `libc` cover the remaining work; no Solana SDK or HTTP/TLS dependency tree was added. Explicit devnet broadcast uses installed `curl` with its personal config disabled.
 
 ## Reset and inspect the sandbox
+
+### Mission Control dashboard
+
+Start the offline three-panel dashboard:
+
+```bash
+target/debug/signet-proxy serve --port 8787 --sim --playground /tmp/signet-playground
+```
+
+Open `http://127.0.0.1:8787`. Omitting `--sim` also selects the simulator. The server binds only to IPv4 loopback, embeds all HTML/CSS/JavaScript, and makes no CDN requests. Startup resets the dedicated marked playground, including its prior keys, commits and audit history. A lifetime lock excludes another gateway, server, or external reset; the dashboard's own reset keeps that lock across replacement. Finish or deny a pending review before resetting. An interrupted reset can be retried after restarting the server.
+
+The five triggers exercise a real local x402 quote, a hostile raw payment intent, the immutable-commit Git gate, the offline Solana host signer, and real bubblewrap bypass probes. High-risk calls return `202` while review continues in a worker. Scroll each line, dial the displayed two-character hex code with Scroll and OK, then press OK again. DENY, STEER, and STOP feed the shared protocol friction state machine. STOP works while idle and during review; cancellation stays latched to the current prompt even if re-armed before commit. Re-arming permits a new prompt. Solana approval produces a verified offline transaction with a placeholder blockhash; it does not broadcast. The terminal runs every custom command inside bubblewrap, streams bounded output, and kills the process group after five seconds. There is no unsandboxed fallback.
+
+The dashboard reads signed rows from `audit.db`, verifies the receipt signer pin and chain, and compares baseline/current bare `main` SHAs. Each tamper check exclusively creates a mode-`0600` copy in a fresh private `tamper-check-<random>/` directory, edits one decision byte, verifies rejection against the original signer, head and row count, then removes the directory. It never overwrites an existing `tampered_audit.db` alias and verifies the live database remains intact. Pipeline completion reflects the current action's receipt, command exit/timeout, or blocked bypass; the persistent last-receipt inspector does not determine unrelated actions' status. The discrepancy banner uses the structured payment amount and escalation reason, including a `$0.05` quote escalating at the quota boundary. The pipeline represents host-observed protocol progress; simulator telemetry does not prove execution on silicon.
+
+USB mode accepts `--usb PATH` instead of `--sim`, with `--expected-pubkey HEX` to authorize actions against a trusted hardware signer. Without a pin, USB heartbeat telemetry is available but actions fail closed. Browser simulator inputs return `409` in USB mode. Review and input occur on the physical OLED, ALPS encoder, OK/DENY buttons and PC8 toggle; the host cannot observe live physical scrolling or dial position through v1 NDJSON. Idle and post-action heartbeats update armed state and spend. Reset clears disposable host state but cannot reset physical OWC spend. USB behavior for this dashboard remains unverified on silicon.
+
+`GET /api/state` returns the current snapshot; `GET /events` sends named `state`, `pipeline`, `log`, and `tamper` SSE events plus heartbeat comments. Every snapshot has a unique per-server `server_id` and a revision increasing within that instance. The browser accepts only responses matching its current SSE instance and connection generation, then checks revision order; a reconnect invalidates pending POST responses, including responses from the same server. Playground reset preserves the server ID. Optional query parameters do not change route matching. Mutations require an exact localhost Host and, when present, an exact matching localhost Origin on the bound port. `POST /api/trigger/{x402-quote,hostile-lie,git-force-push,solana-transfer,direct-bypass}`, `/api/reset`, `/api/tamper-check`, and `/api/sandbox/exec` accept one active action at a time; concurrent actions return `409`. Simulator input is `POST /api/sim/input` with JSON `{"input":"PressDeny"}`, `{"input":"RotaryDelta","delta":1}`, or `{"input":"SetArmed","armed":false}`. Fast actions return a final `200` snapshot; longer actions return `202` with current state, and live events carry completion. HTTP requests have a three-second absolute read deadline and a 32 KiB total size limit; command stdout/stderr each have an 8 KiB cap. Slow SSE consumers are disconnected rather than blocking the signer. Payment prompt/receipt telemetry includes `amount_micro_usdc` and `escalation_reason`; the latter is null for USB because the unchanged v1 receipt does not carry that reason.
+
+### Command-line sandbox
 
 ```bash
 target/debug/signet-proxy reset-playground

@@ -149,7 +149,10 @@ impl MockTuiTransport {
         }
     }
 
-    fn build_display_lines(req: &ChallengeRequest, reason: EscalationReason) -> Vec<String> {
+    pub(crate) fn build_display_lines(
+        req: &ChallengeRequest,
+        reason: EscalationReason,
+    ) -> Vec<String> {
         let mut lines = Vec::new();
         if reason != EscalationReason::None {
             lines.push(format!("!! ESCALATED: {:?} !!", reason));
@@ -377,6 +380,19 @@ impl SignetTransport for MockTuiTransport {
             }
         };
 
+        self.finish_session(req, &session, verdict.effective_tier, voice_note)
+    }
+}
+
+impl MockTuiTransport {
+    /// Complete the shared friction FSM identically for terminal and browser input.
+    pub(crate) fn finish_session(
+        &mut self,
+        req: &ChallengeRequest,
+        session: &FrictionSession,
+        effective_tier: RiskTier,
+        voice_note: Option<String>,
+    ) -> Result<SignedReceipt, String> {
         let (decision, request_voice_steer) = match session.status() {
             FrictionStatus::AutoApproved | FrictionStatus::Approved => {
                 match self.policy.commit_approval(req, now_ms()) {
@@ -395,11 +411,11 @@ impl SignetTransport for MockTuiTransport {
 
         self.sign_receipt(
             req,
-            verdict.effective_tier,
+            effective_tier,
             decision,
             request_voice_steer,
             voice_note,
-            on_device_digest,
+            Self::compute_on_device_digest(req),
         )
     }
 }

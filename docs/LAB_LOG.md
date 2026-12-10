@@ -186,3 +186,53 @@ The six-agent Codex (`gpt-6.2-sol`) audit led to a hardened v1 receipt contract,
 ### `LIVE ON SILICON`
 
 - **Not run.** No USB devices, removable media, firmware, pinouts, or reference sources were modified. The existing v1 wire format is unchanged; hardware checks remain pending as previously recorded. Solana submission recovery used an offline injected error, with actual broadcast and chain execution unrun.
+
+## 2026-12-10 — Milestone 2 Mission Control cockpit
+
+### `COMPILED / SIMULATED`
+
+- Added `signet-proxy serve [--port 8787] [--sim | --usb PATH] [--expected-pubkey HEX] [--playground DIR]` and a library server supporting port zero. The std-only HTTP/SSE implementation binds IPv4 loopback, checks localhost Host/Origin, rejects ambiguous or oversized HTTP framing, enforces three-second absolute request deadlines, and bounds client/event queues. No socket write holds the simulator prompt mutex. All UI assets are embedded with no external fonts, scripts, styles, or Cargo dependency changes.
+- The three-panel cockpit exercises all five real paths: pinned local x402 settlement with a 65-byte payment signature and five simulator ticks; hostile T0-to-T3 policy escalation; immutable-commit Git force pushes with before/after remote SHA evidence; receipt-gated offline Ed25519 Solana signing; and kernel bubblewrap probes for credentials, dotenv masking, network isolation and direct-push rejection. Custom commands stream bounded text, report exit status, and terminate their process groups at five seconds. Invalid UTF-8 cannot expand output beyond the 16 KiB combined cap.
+- Browser buttons step a live shared-protocol `FrictionSession` while the worker waits on a condvar. DENY, STEER, idle STOP and mid-prompt STOP produce real signed simulator receipts; the final approval commit also checks STOP. Terminal and browser transports share receipt finalization. Playground reset retains exclusive ownership across directory replacement, replaces simulator keys/state, and clears audit/settlement state. Tamper simulation flips one decision byte in a temporary database copy, observes the exact anchored verification failure, removes the copy, and verifies the live database remains unchanged.
+- Added **14 HTTP/SSE integration tests**, all using isolated disposable playgrounds and real TCP on `127.0.0.1:0`. Tests cover every trigger, exact-code Git/Solana approval, cryptographic Ed25519 wire verification, DENY/STOP with unchanged remote HEAD, early-OK rejection, real bubblewrap bypass and command execution, streaming output, output caps, timeout/recovery, reset, tamper detection, origin/framing rejection, SSE initial/live events and heartbeat, and shutdown/lock release.
+- Inspected the dashboard in Orca's browser and exercised quote → hostile attack → DENY. Observed `$0.05`, two verified rows, a verified signer pin and unchanged remote SHA. Browser testing found and fixed delayed HTTP snapshots overwriting newer SSE state; an injected older revision was rejected. A command printing an HTML image payload appeared literally, created no image node, and all observed resource requests stayed on the local origin. Preview terminals and the browser tab were closed after inspection.
+- Exact verification commands and observed results on this machine:
+  - `CARGO_NET_OFFLINE=true cargo test --workspace --locked`: exit **0**, **90 passed / 0 failed / 0 ignored** (`4` host unit + `29` existing host integration + `19` sandbox/gateway + `12` audit regression + `14` cockpit integration + `12` protocol vectors).
+  - `CARGO_NET_OFFLINE=true cargo clippy --workspace --all-targets --locked -- -D warnings`: exit **0**, no warnings.
+  - `cargo fmt --all -- --check`: exit **0**.
+  - `./scripts/check_all.sh`: exit **0**, all **8** stages passed, including the new HTTP/SSE suite, every shell script and cockpit CLI syntax, independent cryptographic proofs with nine negative cases, isolated Berlin simulator demo and expected tamper rejection, seven static HAL startup-barrier checks, and clean reference-checkout verification.
+  - `git diff --exit-code -- dabao-app/ crates/signet-proto/ docs/HARDWARE_PINOUT.md _refs/`: exit **0**, zero protected-path changes.
+  - `git diff --exit-code -- Cargo.toml Cargo.lock crates/host-proxy/Cargo.toml`: exit **0**.
+  - `git diff --check`: exit **0**.
+- Changes remain **uncommitted** on `feat/berlin-cockpit-and-c6` at `4d79ee2` for the coordinator's independent review. [Dashboard operation, API and limits](SANDBOX_GATEWAYS.md#mission-control-dashboard).
+
+### `LIVE ON SILICON`
+
+- **Not run in this session.** No USB devices, removable media, embedded code, pinouts, or reference sources were changed. Dashboard USB startup, serialized idle/post-action heartbeats and physical operator review are implemented but remain unverified on silicon. Browser simulator mutations are rejected in USB mode, and actions require an explicit trusted signer pin. The v1 wire format exposes no live physical scroll/dial position; the dashboard labels the USB OLED view as a host mirror.
+- **Not broadcast:** Solana signatures were verified offline using disposable host Ed25519 keys behind secp256k1 receipt gates. No chain submission, chain acceptance, native Baochip Ed25519 custody, or physical OWC reset was tested or claimed.
+
+## 2026-12-10 — Milestone 2 audit corrections R1–R6
+
+### `COMPILED / SIMULATED`
+
+- **R1:** Tamper checking now exclusively creates a mode-`0600` destination inside a fresh mode-`0700` temporary directory, copies through the newly opened file handle, and removes that directory after verification. A pre-existing `tampered_audit.db` hard link is never opened or replaced. The regression verifies successful tamper rejection, identical live/alias database bytes, unchanged anchored audit verification, and temporary-directory cleanup.
+- **R2:** Each prompt latches `cancelled_by_stop` when disarmed. The final simulator commit checks that latch as well as the current armed state. A deterministic unit test transitions to `Approved`, disarms, re-arms, then completes the real signer path and verifies a signed `KILL_SWITCH` receipt; a new prompt can subsequently approve.
+- **R3:** Completion uses an explicit result for the current action. Nonzero command exit, timeout and rejected direct bypass mark the pipeline blocked; a succeeding command after a prior denial passes while preserving the prior receipt inspector. Targeted coverage asserts exit `7`, success after DENY, blocked bypass, timeout and corresponding completion logs.
+- **R4:** Prompt and receipt telemetry include the structured payment amount and escalation reason. The banner builds its text from those values. Tests exercise 20 automatic quotes followed by the 21st `$0.05` quote, verify `50_000` micro-USDC and `CumulativeQuotaExceeded` on the prompt and denial receipt, and execute the actual dashboard JavaScript to check both `$45.00` and `$0.05` banners. USB reason telemetry stays null because the unchanged v1 receipt omits it.
+- **R5:** Every snapshot carries a unique per-server `server_id`, preserved across playground reset. The browser increments its connection generation on SSE open, accepts the live SSE instance, rejects invalidated or wrong-instance POST responses, and enforces increasing revisions within that instance. Tests cover distinct server IDs, reset/HTTP/SSE consistency, same-server reconnects with delayed high-revision responses, server replacement with a lower revision, wrong-instance events/responses, stale same-instance revisions and valid new responses.
+- **R6:** Route matching strips optional query parameters. Regression coverage checks `/?view=review`, `/api/state?ts=1`, a trigger with a query string and `/events?retry=1`.
+- Added **8 regression tests**: one host unit test and seven integration tests, including two tests executing the complete embedded JavaScript with a minimal DOM and deferred fetch responses. These use Node.js **v24.10.0** built-ins only; no npm packages, Cargo crates, manifests or lockfiles changed. Before fixes, `CARGO_NET_OFFLINE=true cargo test -p host-proxy --test cockpit_server --locked -- --test-threads=1` exited **101** with **14 passed / 4 failed**, reproducing the hard-link overwrite, incorrect command pipeline, absent quota telemetry and query-routing defects. All final regressions pass.
+- Inspected the real browser at `/?view=review` after 20 simulator quotes. The next quote displayed **`DABAO SILICON OVERRIDE: T3 ($0.05 · CumulativeQuotaExceeded)`**, with `amount_micro_usdc = 50_000` and the correct pending state. Preview terminals and the browser tab were closed after inspection.
+- Exact final verification commands and observed results:
+  - `CARGO_NET_OFFLINE=true cargo test --workspace --locked`: exit **0**, unfiltered **98 passed / 0 failed / 0 ignored** (`5` host unit + `12` audit regression + `21` cockpit integration + `29` existing host integration + `19` sandbox/gateway + `12` protocol vectors).
+  - `CARGO_NET_OFFLINE=true cargo clippy --workspace --all-targets --locked -- -D warnings`: exit **0**, no warnings.
+  - `cargo fmt --all -- --check`: exit **0**.
+  - `./scripts/check_all.sh`: exit **0**, all **8** offline stages passed, including all JavaScript regressions, independent cryptographic verification, the Berlin simulator demo and expected tamper rejection, shell/CLI checks, seven static HAL barriers and clean reference checkout.
+  - `git diff --exit-code -- dabao-app/ crates/signet-proto/ docs/HARDWARE_PINOUT.md _refs/ Cargo.toml Cargo.lock`: exit **0**.
+  - `git diff --exit-code -- crates/host-proxy/Cargo.toml`: exit **0**.
+  - `git diff --check`: exit **0**.
+- Changes remain **uncommitted** on `feat/berlin-cockpit-and-c6` at `4d79ee2` for the coordinator's final check and commit. [Current dashboard behavior](SANDBOX_GATEWAYS.md#mission-control-dashboard).
+
+### `LIVE ON SILICON`
+
+- **Not run.** No USB devices, removable media, embedded sources, pinouts or reference sources were changed. The STOP-latch proof and quota-boundary run used the host simulator; physical cockpit behavior remains unverified. No Solana transaction was broadcast, and no physical OWC ticks were consumed or reset.

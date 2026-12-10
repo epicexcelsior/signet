@@ -6,7 +6,7 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO_ROOT"
 export CARGO_NET_OFFLINE=true
 
-echo '[1/8] Workspace tests'
+echo '[1/8] Workspace tests (protocol, sandbox/gateways, cockpit HTTP/SSE)'
 cargo test --workspace --locked
 
 echo '[2/8] Clippy'
@@ -15,10 +15,11 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 echo '[3/8] Formatting'
 cargo fmt --all -- --check
 
-echo '[4/8] Shell syntax (every script)'
+echo '[4/8] Shell syntax (every script, including signet-run.sh) and cockpit CLI'
 for script in scripts/*.sh; do
   bash -n "$script"
 done
+target/debug/signet-proxy serve --help >/dev/null
 
 echo '[5/8] Independent cryptographic verification'
 python3 -B scripts/verify_crypto_independent.py

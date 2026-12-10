@@ -30,6 +30,19 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Open the offline Mission Control dashboard on localhost (simulator by default).
+    Serve {
+        #[arg(long, default_value_t = 8787)]
+        port: u16,
+        #[arg(long, conflicts_with = "sim", value_name = "PATH")]
+        usb: Option<String>,
+        #[arg(long, conflicts_with = "usb")]
+        sim: bool,
+        #[arg(long, requires = "usb", value_name = "HEX")]
+        expected_pubkey: Option<String>,
+        #[arg(long, default_value = host_proxy::playground::DEFAULT_PLAYGROUND)]
+        playground: PathBuf,
+    },
     #[command(flatten)]
     Gateways(host_proxy::gateway_cli::GatewayCommands),
     /// Claude Code PreToolUse hook (reads hook JSON from stdin, outputs permissionDecision JSON).
@@ -119,6 +132,23 @@ fn default_policy_config() -> PolicyConfig {
 fn main() {
     let cli = Cli::parse();
     let res = match cli.command {
+        Commands::Serve {
+            port,
+            usb,
+            sim: _,
+            expected_pubkey,
+            playground,
+        } => parse_optional_pubkey(expected_pubkey).and_then(|pin| {
+            let server =
+                host_proxy::cockpit::spawn_cockpit_server(host_proxy::cockpit::CockpitConfig {
+                    port,
+                    playground,
+                    usb,
+                    expected_pubkey: pin,
+                })?;
+            println!("Signet Mission Control: http://{}", server.addr);
+            server.run()
+        }),
         Commands::Gateways(command) => host_proxy::gateway_cli::run(command),
         Commands::HookClaude {
             db,

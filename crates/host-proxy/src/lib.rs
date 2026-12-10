@@ -1,5 +1,6 @@
 pub mod audit;
 pub mod claude_hook;
+pub mod cockpit;
 pub mod crypto;
 pub mod gateway;
 pub mod gateway_cli;

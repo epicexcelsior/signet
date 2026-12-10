@@ -63,7 +63,14 @@ pub fn validate_dir(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub struct PlaygroundLock(File);
+pub struct PlaygroundLock(File, PathBuf);
+
+impl PlaygroundLock {
+    /// Reset while retaining exclusive ownership, including across the directory replacement.
+    pub fn reset(&self) -> Result<PlaygroundSummary, String> {
+        reset_owned_playground(&self.1)
+    }
+}
 
 impl Drop for PlaygroundLock {
     fn drop(&mut self) {
@@ -96,7 +103,7 @@ pub fn lock_playground(dir: &Path) -> Result<PlaygroundLock, String> {
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return Err("playground is in use; stop its gateway before resetting".into());
     }
-    Ok(PlaygroundLock(lock))
+    Ok(PlaygroundLock(lock, dir.to_path_buf()))
 }
 
 pub fn safe_git() -> Command {
@@ -156,7 +163,11 @@ pub struct PlaygroundSummary {
 }
 
 pub fn reset_playground(dir: &Path) -> Result<PlaygroundSummary, String> {
-    let _lock = lock_playground(dir)?;
+    lock_playground(dir)?.reset()
+}
+
+fn reset_owned_playground(dir: &Path) -> Result<PlaygroundSummary, String> {
+    validate_dir(dir)?;
     if dir.exists() {
         if !dir.join(MARKER).is_file()
             && fs::read_dir(dir)

@@ -256,3 +256,72 @@ The six-agent Codex (`gpt-6.2-sol`) audit led to a hardened v1 receipt contract,
   - `timeout -k 2 10 env ESPFLASH_SKIP_UPDATE_CHECK=true espflash monitor --non-interactive --port /dev/ttyACM0`: clean single boot, zero panics/watchdog resets, logged `SIGNET ESP32-C6 BLE BRIDGE | UNTRUSTED RADIO BRIDGE — ZERO KEYS ON ESP32-C6` and `SIGNET-BLE advertising; waiting for client`.
   - `uv run --with bleak python3 scripts/verify_esp32c6_ble.py`: exit **0** against live `SIGNET-BLE` (`D0:BD:A3:AC:96:A0`, `-50 dBm`, `mtu=251`). Verified custom service `8e7f1a10-b2c3-4d5e-9f60-7369676e0001`, exact status banner, pre-CCCD RX write without disconnect, `ping` (`45` B), multi-chunk `challenge` (`438` B), max-MTU single-chunk `248` B write, exact `4,096` B wire boundary, `4,097` B & `5,011` B `frame_exceeds_4096_bytes` rejections + recovery, invalid non-object/UTF-8 rejections, CRLF + write-without-response, TX clear across disconnect, and 3 consecutive connect/disconnect/re-advertise cycles. Full transcript: [esp32c6_ble_proof.txt](esp32c6_ble_proof.txt).
 - **`PENDING ON SILICON`:** Physical 3.3V UART wiring from ESP32-C6 to Dabao reserved pins `PC11`/`PB3` (deferred post-Berlin); Dabao `signet-proxy serve --usb /dev/ttyACM0` live session; Dabao perfboard transfer and mid-prompt `PC8` override.
+
+## 2026-12-10 — Product review and demo evidence
+
+### COMPILED / SIMULATED
+
+- Reviewed the supplied chat exports, local Neon coordination and worker records, and current code against the December 9 bench record. The active plan now keeps the verified breadboard for Berlin and leads with the payment decision. The payer in the demo is a fixed fixture address. Receipt-signature verification succeeds against the signer, and chain acceptance needs an enrolled payer. [Current scope](CONTEXT.md), [Payment proof limits](THREAT_MODEL.md#payment-proof-and-stop-boundary)
+- `./scripts/check_all.sh` exited `0` with 98 Rust workspace tests, all 8 stages, and all 9 independent crypto negatives. The fresh demo verified 3 rows. A 1-byte audit change was rejected. An occupied demo directory was rejected with exit `2`, and its audit database was byte-for-byte unchanged. A separate concurrent run check produced one exit `0` and one exit `2`.
+- A fresh Linux sandbox returned `/workspace` with a masked `.env` and empty SSH directory. A non-interactive Git gate denial returned exit `1` with the bare remote at its original commit. [Gateway runbook](SANDBOX_GATEWAYS.md)
+- The simulated cockpit showed the 5¢ authorization, the $45 escalation and denial, and the audit tamper rejection. Updated its labels to identify simulator policy, the local payment fixture, and offline Solana signing. `node crates/host-proxy/tests/cockpit_ui_regressions.js amount-banner` exited `0` with checks for simulator and USB labels.
+- `./scripts/handoff.sh` exited `0`. Temporary checkout checks covered clean and dirty status, link rebasing, and preserving the previous handoff if the context file is missing. An unreadable context caused generation to exit `2`. `shellcheck --severity=warning scripts/handoff.sh scripts/berlin_demo.sh scripts/check_all.sh` and `git diff --check` exited `0`.
+
+### LIVE ON SILICON
+
+This session did not observe a connected Dabao or run a physical test. The December 9 bench evidence remains the basis for the Sprint 1 gate.
+
+### PENDING ON SILICON
+
+Verify the physical STOP switch during a pending disposable tool action and confirm that the remote and spend stay unchanged. Pin the known signer for the first USB cockpit run. [Bench priorities](CONTEXT.md#active-stage-gate)
+
+## 2026-12-10 — Berlin bench physical STOP during Git review
+
+### COMPILED / SIMULATED
+
+- `./scripts/check_all.sh` exited `0` with all eight stages. The focused test `cargo test --locked -p host-proxy --test gateways_and_sandbox real_linux_pty_unsigned_kill_switch_blocks_all_three_gateways -- --exact` exited `0` with one pass.
+- The [project review skill](../.agents/skills/signet-project-review/SKILL.md) retains the intent, simplification and evidence workflow for substantial reviews. The skill validator exited `0`.
+
+### LIVE ON SILICON
+
+- `./scripts/flash_dabao.sh signet --hw-all` built successfully on the first attempt but exited `1` when the stale bootloader storage device disappeared during mount. After a physical RESET, the same command exited `0`, copied the app image, and cleanly unmounted `BAOCHIP`. After the operator pressed PROG, probing the stale mass-storage entry prompted Linux to enumerate Xous as `1d50:6197`. The reference checkout was clean.
+- `./target/debug/signet-proxy doctor --usb /dev/ttyACM0 --timeout-ms 3000` exited `0` and reported `armed=true` and `50000 micro-USDC` spent (5 ticks). A pinned `git-gate --force` request targeted only a disposable local bare `main`. While the request was pending, the operator opened the red toggle and reported `KILL_SWITCH` on the OLED.
+- The gate exited `1`. The local `gateway_events` row was `KILL_SWITCH|0|invalid signature bytes: signature error` and the signed audit chain had zero rows. The bare remote commit stayed `c964577da7493b1d219762fb6486cdb427c46b38` while the requested commit was `f352c4c752eac52d3ac7feb306a1c8fc0f421468`. `./target/debug/signet-proxy ping --usb /dev/ttyACM0` exited `0` and reported `armed=false` and the same `$0.050000` spent. The test used zero payment ticks. [Repeat the check](SANDBOX_GATEWAYS.md#check-physical-stop-over-usb)
+
+### PENDING ON SILICON
+
+The USB cockpit approval flow and perfboard transfer remain pending. [Current scope](CONTEXT.md)
+
+## 2026-12-10 — Berlin Mission Control walkthrough
+
+### COMPILED / SIMULATED
+
+- `./scripts/check_all.sh` exited `0` with 99 Rust tests and all eight stages. The cockpit regression tests cover an unknown device tier during USB review, a signed denial, an unsigned STOP, and a disconnected USB link.
+- In a fresh Orca browser rehearsal, the local fixture accepted the 5¢ authorization. The simulator escalated the $45 request and recorded a signed denial with spend unchanged at 5¢. The browser detected a one-byte audit edit, and `signet-proxy verify-log --expected-min-rows 2` against that session's original database exited `0` with two verified rows. The simulated STOP blocked a pending Git request with the scratch remote unchanged and spend still at 5¢.
+- Inspected Orca screenshots at desktop width and at 390 and 320 CSS pixels. The two phone viewports had no horizontal overflow. [Walkthrough](SANDBOX_GATEWAYS.md#mission-control-dashboard)
+
+### LIVE ON SILICON
+
+- `./target/debug/signet-proxy doctor --usb /dev/ttyACM0 --timeout-ms 3000` exited `0` on Xous USB `1d50:6197` with the switch armed and 5 of 100 autonomous ticks used. A fresh pinned USB cockpit started, and its browser showed **Dabao · USB**, **Armed**, and **$0.05** used.
+- In the USB dashboard, the operator selected the $45 request, read $45 on the OLED, and pressed physical DENY. The host received `T0 → T3 / DENY` from the pinned Dabao signer. Mission Control showed one verified receipt and $0.05 used. The payment result was `402` with zero authorization signature bytes. `signet-proxy verify-log --db <USB playground>/audit.db --expected-pubkey <Dabao pin> --expected-min-rows 1` exited `0` with head `7c4c7c3e160ceed974c858ecdc722e829b7a049331b8192a2ddff6ee64ea839f`. The browser detected a one-byte edit in a copy and verified the original audit.
+- During the same USB session, the operator requested a scratch Git force-push and flipped STOP during review. The event stream showed a pending request with no device tier and then `KILL_SWITCH`. The OLED showed `KILL_SWITCH`, and the browser showed **Stopped** and identified the unsigned response. A read-only query of `gateway_events` returned `KILL_SWITCH|0|invalid signature bytes: signature error` with exit `0`. Scratch `main` stayed at `7cc4c9873f880b6f570df38add3d9ab6e56c0e6b`, spend stayed at 50,000 micro-USDC, and `verify-log` with the same signer, head and minimum rows exited `0` with one signed receipt.
+
+### PENDING ON SILICON
+
+- Live 5¢ authorization through the browser remains unrehearsed to preserve hardware budget. The [December 9 CLI run](#2026-12-09-pm--sprint-1-full-silicon-gate-passed-bench-all-smoke--signet---hw-all-over-usb-c) verified live automatic authorization.
+
+## 2026-12-10 — Additional USB payment and Solana checks
+
+### COMPILED / SIMULATED
+
+- The USB cockpit assembled an Ed25519-signed Solana transaction on the host. Its requested cluster was devnet, its blockhash was the offline all-zero placeholder, and the result showed `SIGNED OFFLINE — NOT BROADCAST`. Read-only inspection of the cockpit JSON and `openssl pkeyutl -verify` against the extracted transaction message and signer public key exited `0`.
+- A read-only `getLatestBlockhash` call to `https://api.devnet.solana.com` returned a blockhash and last valid block height (exit `0`). The check established RPC reachability.
+
+### LIVE ON SILICON
+
+- The USB cockpit's pinned audit verified five receipts with `signet-proxy verify-log --db <USB playground>/audit.db --expected-pubkey <Dabao pin> --expected-min-rows 5 --expected-head 7425bd521457e6fadde47ab6e905d87afc207b2133d7fa1a37e4c3485ac50ecd` (exit `0`). After the earlier $45 denial, the operator approved a $45 fixture request and then a 5¢ fixture quote. Both were T3 and carried 65-byte authorizations. The counter rose from 50,000 to 45,100,000 micro-USDC (4,510 ticks). A later 5¢ request reached T3 and was denied. These requests used the local fixture.
+- The operator then approved the Solana tool intent through Dabao (T3). The receipt left the x402 counter unchanged. The host retained and used the Ed25519 signing key. [Solana gateway](SANDBOX_GATEWAYS.md#construct-a-solana-transaction-offline)
+
+### PENDING ON SILICON
+
+- A single model-backed sandbox session still needs to demonstrate a live MCP/API action and the Git publish path with physical decisions. A confirmed Solana devnet transfer from the direct USB gateway remains unverified. [Demo sequence](SANDBOX_GATEWAYS.md#berlin-demo-sequence)

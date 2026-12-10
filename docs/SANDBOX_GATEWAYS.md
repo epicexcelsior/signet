@@ -1,6 +1,6 @@
 # Run the isolated host playground
 
-Use this runbook to rehearse Git and Solana approval gates without hardware or personal configuration. All local state lives in a dedicated directory below `/tmp`; no existing repository is pushed by these examples. The [threat model](THREAT_MODEL.md#host-sandbox-and-privileged-gateways-milestone-1) defines the security limits.
+Use this runbook to rehearse Git and Solana approval gates or check physical STOP on Dabao. The examples use disposable Git remotes and local state below `/tmp`. The [threat model](THREAT_MODEL.md#host-sandbox-and-privileged-gateways-milestone-1) defines the security limits.
 
 ## Prerequisites
 
@@ -14,23 +14,48 @@ CARGO_NET_OFFLINE=true cargo build -p host-proxy --bin signet-proxy --locked
 
 The three new direct dependencies are `ed25519-dalek` for Ed25519 signing, verification, and public-key decompression; `bs58` for Solana addresses/signatures; and `base64` for transaction encoding. Existing `sha2`, `k256`, `rand`, `rusqlite`, and `libc` cover the remaining work; no Solana SDK or HTTP/TLS dependency tree was added. Explicit devnet broadcast uses installed `curl` with its personal config disabled.
 
+## Berlin demo sequence
+
+Use one release task to connect the agent, sandbox, device, and verifier. Show the real boundary of each step.
+
+1. **Agent prepares a Git change.** Today the sandbox can execute Git and submit a push intent through the host socket. The existing dashboard can reproduce the review on Dabao against a real scratch bare Git repository. The next live run should give a model-backed agent a small release task and show its working tree. [Sandbox and Git commands](#command-line-sandbox)
+2. **Operator controls the publish.** Present the action on the OLED. A physical STOP keeps the remote at its baseline. For the approved path, use a fresh scratch run and compare the remote head with the exact commit the gateway bound to the review. Show the signed approval and the separately recorded unsigned STOP. Success requires the actual remote ref to match the reviewed commit. [Git gate](#rehearse-git-denial-and-approval), [Physical STOP](#check-physical-stop-over-usb)
+3. **Agent uses one real connector.** For the same release task, read its issue or change request and try updating a disposable issue through a provider-backed MCP/API. Keep the provider credential with the trusted upstream, outside the agent filesystem. After approval, read the resource independently to verify the update. After denial, verify the upstream handled no write. The MCP proxy is implemented and tested with controlled upstreams. A provider-backed session and the model connection across the sandbox boundary still need proof. [MCP gateway](#firewall-an-mcp-server)
+4. **Show one additional action when its result is verifiable.** Use a confirmed devnet SOL transfer to demonstrate that the same physical approval guards another kind of action. Until confirmation is recorded, the browser can show the verified offline signature and the x402 policy fixture as supporting examples. [Devnet proof](#first-confirmed-devnet-transfer)
+
 ## Reset and inspect the sandbox
 
 ### Mission Control dashboard
 
-Start the offline three-panel dashboard:
+Start a fresh simulator session from the repository root.
 
 ```bash
-target/debug/signet-proxy serve --port 8787 --sim --playground /tmp/signet-playground
+cargo build --locked -p host-proxy
+demo="$(mktemp -d /tmp/signet-cockpit.XXXXXX)"
+target/debug/signet-proxy serve --port 0 --sim --playground "$demo"
 ```
 
-Open `http://127.0.0.1:8787`. Omitting `--sim` also selects the simulator. The server binds only to IPv4 loopback, embeds all HTML/CSS/JavaScript, and makes no CDN requests. Startup resets the dedicated marked playground, including its prior keys, commits and audit history. A lifetime lock excludes another gateway, server, or external reset; the dashboard's own reset keeps that lock across replacement. Finish or deny a pending review before resetting. An interrupted reset can be retried after restarting the server.
+Open the localhost URL printed by the server.
 
-The five triggers exercise a real local x402 quote, a hostile raw payment intent, the immutable-commit Git gate, the offline Solana host signer, and real bubblewrap bypass probes. High-risk calls return `202` while review continues in a worker. Scroll each line, dial the displayed two-character hex code with Scroll and OK, then press OK again. DENY, STEER, and STOP feed the shared protocol friction state machine. STOP works while idle and during review; cancellation stays latched to the current prompt even if re-armed before commit. Re-arming permits a new prompt. Solana approval produces a verified offline transaction with a placeholder blockhash; it does not broadcast. The terminal runs every custom command inside bubblewrap, streams bounded output, and kills the process group after five seconds. There is no unsandboxed fallback.
+1. Select **Request the $0.05 quote**. The local fixture accepts the authorization, the used budget rises to $0.05, and the audit shows one signed receipt.
+2. Select **Test the $45.00 request**. The host claims low risk, and Signet requires review. Select **DENY**. The audit shows two signed receipts, the used budget stays at $0.05, and the fixture receives no authorization for the $45 request.
+3. Select **Check a tampered copy**. The verifier rejects a one-byte edit and verifies the original audit again.
 
-The dashboard reads signed rows from `audit.db`, verifies the receipt signer pin and chain, and compares baseline/current bare `main` SHAs. Each tamper check exclusively creates a mode-`0600` copy in a fresh private `tamper-check-<random>/` directory, edits one decision byte, verifies rejection against the original signer, head and row count, then removes the directory. It never overwrites an existing `tampered_audit.db` alias and verifies the live database remains intact. Pipeline completion reflects the current action's receipt, command exit/timeout, or blocked bypass; the persistent last-receipt inspector does not determine unrelated actions' status. The discrepancy banner uses the structured payment amount and escalation reason, including a `$0.05` quote escalating at the quota boundary. The pipeline represents host-observed protocol progress; simulator telemetry does not prove execution on silicon.
+For USB, use the already-wired Dabao running `signet --hw-all`. Stop any other process polling its USB serial port. Set `usb` to the Xous serial path and `pin` to the previously verified signer public key. Close the red toggle to arm and run `doctor` before starting the browser server. [Signer and bench evidence](LAB_LOG.md#2026-12-09-pm--sprint-1-full-silicon-gate-passed-bench-all-smoke--signet---hw-all-over-usb-c)
 
-USB mode accepts `--usb PATH` instead of `--sim`, with `--expected-pubkey HEX` to authorize actions against a trusted hardware signer. Without a pin, USB heartbeat telemetry is available but actions fail closed. Browser simulator inputs return `409` in USB mode. Review and input occur on the physical OLED, ALPS encoder, OK/DENY buttons and PC8 toggle; the host cannot observe live physical scrolling or dial position through v1 NDJSON. Idle and post-action heartbeats update armed state and spend. Reset clears disposable host state but cannot reset physical OWC spend. USB behavior for this dashboard remains unverified on silicon.
+```bash
+target/debug/signet-proxy doctor --usb "$usb"
+demo="$(mktemp -d /tmp/signet-cockpit-usb.XXXXXX)"
+target/debug/signet-proxy serve --port 0 --usb "$usb" --expected-pubkey "$pin" --playground "$demo"
+```
+
+In the USB dashboard, select **Test the $45.00 request** and read the amount on Dabao. The browser shows **Waiting for Dabao** until it receives a response. Press the physical **DENY** button. Confirm the browser shows **$45.00 request denied**, one verified receipt on a fresh run, and the same budget reading as before. Run **Check a tampered copy** to verify the evidence. The payment service runs on the host as a fixture. Its accepted authorizations use hardware ticks in the live demo. Use the simulator to show the automatic 5¢ path with a fresh budget. [Current hardware budget](CONTEXT.md#hardware-owc-demo-budget--rehearsal-rules)
+
+**Tool demos and diagnostics** contains the scratch Git remote, offline Solana signing, and the isolated sandbox terminal. For a live STOP demonstration, send the scratch Git force-push and flip the red toggle during review. The board blocks the action, the remote head stays unchanged, and the unsigned STOP response adds no signed audit row. In simulator reviews, scroll every line, dial each displayed code character with Scroll and OK, then press OK to submit. DENY cancels, and the simulator STOP toggle also works while idle.
+
+The server binds to IPv4 loopback and embeds its assets. Starting or resetting the server replaces the dedicated playground's keys, commits and audit history. A lifetime lock protects the playground from other writers. Finish or deny a pending action before resetting. USB heartbeats show armed state and budget. The browser learns the device’s tier when the signed receipt arrives. USB review and input take place on Dabao, and without a signer pin the dashboard can only report heartbeat telemetry.
+
+Receipt and chain details show the verified signer and audit rows. The tamper check edits one decision byte in a private copy, verifies rejection against the original signer, head and row count, rechecks the live audit, and then removes the copy.
 
 `GET /api/state` returns the current snapshot; `GET /events` sends named `state`, `pipeline`, `log`, and `tamper` SSE events plus heartbeat comments. Every snapshot has a unique per-server `server_id` and a revision increasing within that instance. The browser accepts only responses matching its current SSE instance and connection generation, then checks revision order; a reconnect invalidates pending POST responses, including responses from the same server. Playground reset preserves the server ID. Optional query parameters do not change route matching. Mutations require an exact localhost Host and, when present, an exact matching localhost Origin on the bound port. `POST /api/trigger/{x402-quote,hostile-lie,git-force-push,solana-transfer,direct-bypass}`, `/api/reset`, `/api/tamper-check`, and `/api/sandbox/exec` accept one active action at a time; concurrent actions return `409`. Simulator input is `POST /api/sim/input` with JSON `{"input":"PressDeny"}`, `{"input":"RotaryDelta","delta":1}`, or `{"input":"SetArmed","armed":false}`. Fast actions return a final `200` snapshot; longer actions return `202` with current state, and live events carry completion. HTTP requests have a three-second absolute read deadline and a 32 KiB total size limit; command stdout/stderr each have an 8 KiB cap. Slow SSE consumers are disconnected rather than blocking the signer. Payment prompt/receipt telemetry includes `amount_micro_usdc` and `escalation_reason`; the latter is null for USB because the unchanged v1 receipt does not carry that reason.
 
@@ -64,7 +89,35 @@ scripts/signet-run.sh --sim -- \
 
 Normal pushes require T2; `--force` and a `+branch` require T3. The initial tree is deliberately divergent, so an approved normal push still fails Git's fast-forward check. Create a fast-forward commit from the remote branch to test normal push success. Agent-controlled configuration and hooks never run on the host gateway.
 
-The direct host CLI accepts `git-gate --repo PATH --remote PATH_OR_HTTPS_URL --branch main [--force] --db PATH --sim-key-file PATH [--non-interactive]`. All local state paths must be below `/tmp`. USB mode substitutes `--usb PATH --expected-pubkey HEX`; it requires an explicit trusted secp256k1 signer pin. The sandbox wrapper forwards the same USB options. These are runtime options; this milestone's tests use simulators and PTYs only.
+The direct host CLI accepts `git-gate --repo PATH --remote PATH_OR_HTTPS_URL --branch main [--force] --db PATH --sim-key-file PATH [--non-interactive]`. All local state paths must be below `/tmp`. USB mode substitutes `--usb PATH --expected-pubkey HEX`; it requires an explicit trusted secp256k1 signer pin. The sandbox wrapper forwards the same USB options. See the bench procedure below for the live STOP check.
+
+## Check physical STOP over USB
+
+Use the already-wired Dabao running `signet --hw-all`. Identify its Xous USB port and the [previously recorded signer public key](LAB_LOG.md#2026-12-09-pm--sprint-1-full-silicon-gate-passed-bench-all-smoke--signet---hw-all-over-usb-c). Set `usb` and `pin` to those values. Close the red toggle to arm and run `doctor`. Continue once the OLED and heartbeat both report armed. This check uses a tool approval and consumes zero payment ticks.
+
+```bash
+proxy=./target/debug/signet-proxy
+"$proxy" doctor --usb "$usb"
+bench="$(mktemp -d /tmp/signet-stop.XXXXXX)"
+"$proxy" reset-playground --dir "$bench"
+before="$(git --git-dir "$bench/remote.git" rev-parse refs/heads/main)"
+candidate="$(git -C "$bench/work" rev-parse refs/heads/main)"
+printf 'Bare remote before %s\nRequested commit %s\n' "$before" "$candidate"
+```
+
+Run the request below. The scratch commits diverge, so a force-push would change the remote if approved. When the request appears on Dabao, open the red toggle while review is pending. Leave it open through the second heartbeat.
+
+```bash
+"$proxy" git-gate --repo "$bench/work" --remote "$bench/remote.git" \
+  --branch main --force --db "$bench/audit.db" --usb "$usb" --expected-pubkey "$pin"
+printf 'Git gate exit %s\n' "$?"
+"$proxy" ping --usb "$usb"
+after="$(git --git-dir "$bench/remote.git" rev-parse refs/heads/main)"
+test "$before" = "$after" && test "$before" != "$candidate"
+sqlite3 "$bench/audit.db" 'SELECT decision, verified FROM gateway_events;'
+```
+
+Pass evidence is the STOP indication on the OLED, a gate exit of `1`, a `KILL_SWITCH|0` host observation for the unsigned device response, unchanged remote commit, and unchanged spend. A timeout or an unchanged remote alone is inconclusive. Keep the scratch audit database with the observation. Re-arm when finished.
 
 ## Construct a Solana transaction offline
 
@@ -78,7 +131,25 @@ The result is JSON with `transaction_base64`, base58 `signature`, sender, recipi
 
 The direct host command is `solana-gate --asset SOL --amount 0.01 --to PUBKEY --keypair /tmp/signet-playground/secrets/solana-devnet.json --db /tmp/signet-playground/audit.db --sim-key-file /tmp/signet-playground/secrets/sim.key`. Before approval it reads only a sibling `.pub` sender sidecar; use `--sender PUBKEY` for another isolated keypair without a sidecar. The signer verifies that the loaded secret matches the approved sender. The secret file is opened only after approval verification and durable audit.
 
-Default cluster is `devnet`. `--blockhash BASE58_32B` supplies a recent blockhash; omission produces an offline placeholder unsuitable for submission. Only the direct host command exposes `--broadcast-devnet`. That opt-in requires devnet and an explicit non-placeholder blockhash, validated before any approval request or keypair access, and posts `sendTransaction` to `https://api.devnet.solana.com`. The host CLI includes `broadcast_status` (`not_requested`, `submitted`, or `error`) in its JSON. If RPC submission fails, it still writes and flushes the signed transaction, Ed25519 signature, and `broadcast_error` to stdout, then exits nonzero. Retain that output to inspect the signature and determine whether submission reached the chain before requesting another approval. Recovery is tested with an injected offline RPC failure; actual broadcast and on-chain execution were not exercised. USDC supports the configured devnet mint only and requires pre-existing source and recipient associated token accounts.
+Default cluster is `devnet`. Omitting `--blockhash` uses an offline placeholder. The Mission Control Solana button uses this offline path. The December 10 USB run verified real Dabao approval and offline signing with the host's Ed25519 key. [Bench evidence](LAB_LOG.md#2026-12-10--additional-usb-payment-and-solana-checks)
+
+### First confirmed devnet transfer
+
+Use a funded devnet signer and a separate recipient you control. Keep the signer on the trusted host side of the sandbox. Start with SOL to avoid the token-account setup for USDC. The configured devnet USDC mint requires existing source and recipient associated token accounts.
+
+1. Stop other processes polling Dabao. Prepare a fresh audit path, choose the exact amount and recipient, and fetch a recent devnet blockhash just before requesting approval. [Solana getLatestBlockhash](https://solana.com/developers/docs/rpc/http/getlatestblockhash)
+2. Set `amount`, `recipient`, `host_keypair`, and `audit_db` for the agreed transfer. Verify the amount, recipient, and cluster on the trusted host before pressing OK on Dabao. Dabao approves a generic tool intent and the host signs with the devnet keypair.
+
+   ```bash
+   target/debug/signet-proxy solana-gate --asset SOL --amount "$amount" --to "$recipient" \
+     --cluster devnet --blockhash "$blockhash" --broadcast-devnet \
+     --keypair "$host_keypair" --db "$audit_db" --usb "$usb" --expected-pubkey "$pin"
+   ```
+
+3. Retain the output and query the returned signature using `getSignatureStatuses`. Pass evidence is `confirmed` or `finalized` with `err: null`, the expected sender, recipient and amount in the confirmed transaction, and the pinned Dabao receipt in the audit. `broadcast_status: submitted` records RPC acceptance. [Solana submission](https://solana.com/developers/docs/rpc/http/sendtransaction), [Solana confirmation](https://solana.com/developers/docs/rpc/http/getsignaturestatuses)
+4. Use a fresh request and physically deny it. Verify the signed denial and that the host emitted no signed Solana transaction or submission result. Keep both approval and denial evidence.
+
+On an RPC error, the CLI exits nonzero and preserves the signed transaction, signature, and `broadcast_error` in JSON. Look up that signature before requesting another approval. Recovery is tested with an injected RPC error. A live confirmed transfer is still pending.
 
 ## Firewall an MCP server
 

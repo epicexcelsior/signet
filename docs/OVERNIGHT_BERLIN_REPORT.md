@@ -83,11 +83,4 @@ git branch -d feat/berlin-cockpit-and-c6
 ```
 
 ### 4. Launch Live Mission Control with CrossBar Dabao in Berlin
-*(Verify `BAOCHIP` is unmounted and Dabao OLED shows `ARMED`; `95/100` autonomous OWC ticks remain on `HMV91R` slot `128`.)*
-```bash
-./target/release/signet-proxy doctor --usb /dev/ttyACM0
-./target/release/signet-proxy serve --port 8787 \
-  --usb /dev/ttyACM0 \
-  --expected-pubkey 02a96c9621e9b07e640141563e477997edb8d25f6f65a4e968c92b2fb5fcf94a3b
-# Open http://127.0.0.1:8787 in your browser
-```
+Use the [current Berlin walkthrough](SANDBOX_GATEWAYS.md#berlin-demo-sequence) and check the [hardware budget](CONTEXT.md#hardware-owc-demo-budget--rehearsal-rules) before the live demo.

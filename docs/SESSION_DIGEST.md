@@ -1,5 +1,7 @@
 # Signet Session Digest — Dec 8–9, 2026
 
+This is the December 8–9 record. See [current status](CONTEXT.md) for the later USB browser proof, hardware budget, and next demo milestone.
+
 ## Sprint 1 Silicon Gate PASSED — 2026-12-09 PM
 
 CrossBar Dabao `HMV91R` passed `bench-all-smoke` Steps 3+4 on the unified 830-point breadboard and `signet --hw-all` Step 5 over USB-C on 2026-12-09. Steps 1+2 were already live-verified. The gate pass leaves perfboard transfer/post-solder checks and the integrated mid-prompt `PC8` override pending. [Canonical silicon evidence](LAB_LOG.md), [Current scope](CONTEXT.md#active-stage-gate)
@@ -13,7 +15,7 @@ CrossBar Dabao `HMV91R` passed `bench-all-smoke` Steps 3+4 on the unified 830-po
 | 3+4 — `bench-all-smoke` | PASS (2026-12-09): `BTN_OK` (`PC7`) tap/hold, `BTN_DENY` (`PB1`), `PIEZO` (`PB2`) confirm/danger chimes, BIO Core 0 `ENC_A`/`ENC_B` (`PC10`/`PC9`) CW/CCW detents, and fail-closed `PC8` `KILL_SWITCH`/`ARMED`. |
 | 5 — `signet --hw-all` | PASS (2026-12-09): live `ping` and `./scripts/berlin_demo.sh --usb /dev/ttyACM0`; Row 1 `tool_call` (`git push --force origin main`) OLED + `PB1` T3 DENY, remote SHA unchanged; Row 2 `/api/quote` `$0.05` USDC T0 ALLOW with a 65-byte EIP-3009 secp256k1 signature and hardware OWC slot `128` `0 → 5` ticks; Row 3 `/api/trap` `$45.00` USDC T3 DENY. `verify-log` verified all 3 signed rows and rejected a 1-byte tampered copy. |
 
-Hardware-provisioned compressed secp256k1 public key: `02a96c9621e9b07e640141563e477997edb8d25f6f65a4e968c92b2fb5fcf94a3b` (RRAM app key `140`, absolute slot `524`). Post-demo ping reported `$0.050000` spent: slot `128` has `95/100` autonomous ticks remaining (`$0.95` / `19` more `$0.05` runs). Rehearse with `./scripts/berlin_demo.sh --sim`; rotate to an unused slot in `129..=255` with a matching `policy_epoch` increment when needed. [OWC budget](CONTEXT.md#hardware-owc-demo-budget--rehearsal-rules)
+Hardware-provisioned compressed secp256k1 public key `02a96c9621e9b07e640141563e477997edb8d25f6f65a4e968c92b2fb5fcf94a3b` (RRAM app key `140`, absolute slot `524`). The December 9 post-demo heartbeat reported `$0.050000` authorized on slot `128`. [Current hardware budget](CONTEXT.md#hardware-owc-demo-budget--rehearsal-rules)
 
 Live integration exposed and fixed the `signet-comms` HAL startup race and stranded binary RX frames (blocking HAL wait + newline-based receive). Host 32-byte writes with a 5 ms gap mitigate the upstream single-buffer USB RX overwrite race. Linux stale `1d50:6196` enumeration recovery is recorded with the remaining permanent fixes in the [resilience backlog](RESILIENCE_TODO.md).
 

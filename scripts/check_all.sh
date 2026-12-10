@@ -31,6 +31,14 @@ cleanup_demo_dir() {
 }
 trap cleanup_demo_dir EXIT
 ./scripts/berlin_demo.sh --sim --demo-dir "$TMP_DEMO_DIR"
+cp "$TMP_DEMO_DIR/audit.db" "$TMP_DEMO_DIR/audit.before-reuse.db"
+demo_reuse_status=0
+demo_reuse_output="$(./scripts/berlin_demo.sh --sim --demo-dir "$TMP_DEMO_DIR" 2>&1)" || demo_reuse_status=$?
+if [ "$demo_reuse_status" -ne 2 ] || ! cmp -s "$TMP_DEMO_DIR/audit.db" "$TMP_DEMO_DIR/audit.before-reuse.db"; then
+  printf 'FAIL: expected demo to preserve the occupied directory (exit=%s)\n%s\n' "$demo_reuse_status" "$demo_reuse_output" >&2
+  exit 1
+fi
+echo 'PASS: demo refused to overwrite existing audit evidence (exit=2)'
 
 echo '[7/8] Static HAL startup-barrier gate (ordering-aware)'
 python3 -B -c '

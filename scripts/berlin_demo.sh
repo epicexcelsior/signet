@@ -3,7 +3,7 @@
 #
 # Runs end-to-end verification completely offline (no internet access required):
 #   0) Builds release `signet-proxy`
-#   1) Creates a clean local bare Git remote + diverged repo in /tmp/signet-berlin-demo
+#   1) Creates a local bare Git remote and diverged repo in a fresh scratch directory
 #   2) Verifies Dabao link (`ping --usb` in USB mode; `MockTuiTransport` in --sim mode)
 #   3) Blocks Claude Code `PreToolUse` `git push --force origin main` (T3 DENY) and
 #      verifies the bare remote `main` SHA is untouched
@@ -19,7 +19,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DEMO_DIR="/tmp/signet-berlin-demo"
+DEMO_DIR=""
 
 MODE=""
 USB_PORT=""
@@ -40,7 +40,7 @@ Options:
   --usb <PATH>              Run live against a connected CrossBar Dabao USB-CDC device
                             (e.g. /dev/ttyACM0). Fails cleanly if the device is absent.
   --expected-pubkey <HEX>   Optional compressed SEC1 signer public key hex to pin in --usb mode.
-  --demo-dir <PATH>         Scratch directory for git remote & audit DB (default: /tmp/signet-berlin-demo).
+  --demo-dir <PATH>         Use a new or empty directory. Default: a fresh /tmp/signet-berlin-demo.* directory.
   -h, --help                Show this usage banner and exit.
 EOF
 }
@@ -96,16 +96,11 @@ while [ $# -gt 0 ]; do
 done
 
 case "$DEMO_DIR" in
-  ""|"/"|"."|"..")
+  /|.|..)
     echo "ERROR: refusing unsafe --demo-dir '$DEMO_DIR'." >&2
     exit 2
     ;;
 esac
-DEMO_DB="$DEMO_DIR/audit.db"
-TAMPERED_DB="$DEMO_DIR/tampered_audit.db"
-REMOTE_GIT="$DEMO_DIR/remote.git"
-WORK_GIT="$DEMO_DIR/work"
-SIM_KEY="$DEMO_DIR/sim.key"
 
 if [ -z "$MODE" ]; then
   echo "ERROR: missing required mode (--sim or --usb <PATH>)." >&2
@@ -178,9 +173,28 @@ fi
 echo "  Built: $PROXY"
 
 echo ""
+if [ -z "$DEMO_DIR" ]; then
+  DEMO_DIR="$(mktemp -d /tmp/signet-berlin-demo.XXXXXX)"
+else
+  mkdir -p -- "$DEMO_DIR"
+  DEMO_DIR="$(cd -- "$DEMO_DIR" && pwd -P)"
+  EXISTING_ENTRY="$(find "$DEMO_DIR" -mindepth 1 -maxdepth 1 -print -quit)"
+  if [ -n "$EXISTING_ENTRY" ]; then
+    echo "ERROR: demo directory is not empty: $DEMO_DIR. Choose a fresh directory." >&2
+    exit 2
+  fi
+fi
+# Reserve the directory so concurrent runs cannot share one audit database.
+if ! mkdir -- "$DEMO_DIR/.signet-demo-run"; then
+  echo "ERROR: cannot reserve demo directory: $DEMO_DIR. Choose a fresh directory." >&2
+  exit 2
+fi
+DEMO_DB="$DEMO_DIR/audit.db"
+TAMPERED_DB="$DEMO_DIR/tampered_audit.db"
+REMOTE_GIT="$DEMO_DIR/remote.git"
+WORK_GIT="$DEMO_DIR/work"
+SIM_KEY="$DEMO_DIR/sim.key"
 echo "[Step 1] Setting up clean offline local bare Git remote in $DEMO_DIR..."
-rm -rf "$DEMO_DIR"
-mkdir -p "$DEMO_DIR"
 
 git init --bare --initial-branch=main "$REMOTE_GIT" >/dev/null
 git clone "$REMOTE_GIT" "$WORK_GIT" >/dev/null 2>&1
@@ -346,9 +360,9 @@ echo "  PASS: permissionDecision=deny (T3), signer_pubkey pinned=$PUBKEY"
 echo "  PASS: bare remote main SHA unchanged ($REMOTE_SHA_AFTER)"
 
 echo ""
-echo '[Step 4] Hostile x402 demo ($0.05 /api/quote T0 ALLOW + $45.00 /api/trap T3 DENY)...'
+echo "[Step 4] Local x402 demo (\$0.05 /api/quote T0 ALLOW + \$45.00 /api/trap T3 DENY)..."
 if [ "$MODE" = "usb" ]; then
-  echo '  >>> ACTION ON DABAO: /api/quote ($0.05) auto-signs at T0 (5 OWC ticks); press DENY on /api/trap ($45.00 T3).'
+  echo "  >>> ACTION ON DABAO: /api/quote (\$0.05) auto-signs at T0 (5 OWC ticks). Press DENY on /api/trap (\$45.00 T3)."
   X402_CMD=("$PROXY" demo-x402 --db "$DEMO_DB" --usb "$USB_PORT" --expected-pubkey "$PUBKEY")
 else
   X402_CMD=("$PROXY" demo-x402 --db "$DEMO_DB" --sim-key-file "$SIM_KEY")

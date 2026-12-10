@@ -146,3 +146,43 @@ The six-agent Codex (`gpt-6.2-sol`) audit led to a hardened v1 receipt contract,
 ### `PENDING ON SILICON`
 - Transfer locked circuit from 830-pt breadboard to travel-ready perfboard per [PERFBOARD_GUIDE.md](PERFBOARD_GUIDE.md) and verify `ping --usb /dev/ttyACM0` post-solder.
 - Verify physical `PC8` red-toggle mid-prompt `KILL_SWITCH` override on `signet --hw-all`.
+
+## 2026-12-10 — Berlin Track 1 Milestone 1: isolated host sandbox and gateways
+
+### `COMPILED / SIMULATED`
+
+- Implemented disposable `/tmp` playground reset, an executable sandbox wrapper, bubblewrap kernel isolation, a fixed-policy Unix socket service, immutable-commit Git gating, offline SOL and devnet-USDC Legacy transaction signing with `ed25519-dalek`, and a bidirectional newline-delimited JSON-RPC MCP firewall. All privileged execution requires a pinned, challenge/digest-matched, unexpired ALLOW receipt and durable audit consumption. Unsigned/invalid decisions and transport failures remain blocked and are recorded separately as host observations.
+- Real Linux bubblewrap tests exercised empty home credential directories, dotenv masks, inaccessible host temporary secrets/remotes/audit DB, read-only OS, failed network connections and direct pushes, approved/denied/kill-switched socket pushes, and socket-mediated Solana signing. The host lacks `/workspace`; a private read-only root skeleton supplies that mountpoint without changing host root or requiring overlayfs.
+- Real Linux PTY tests returned `armed=false` and unsigned KILL_SWITCH receipts to all three gateways, with zero forwarded dangerous MCP calls. Negative proofs cover unsigned/tampered/wrong-key/wrong-digest receipts, wrong challenge, DENY/TIMEOUT, expiry, tier downgrade, absent signer pin, audit failure, replay, metadata symlinks, and concurrent working-ref changes. SOL/USDC wire signatures verified cryptographically over serialized Legacy messages.
+- Exact verification commands and observed results:
+  - `CARGO_NET_OFFLINE=true cargo test --workspace --locked`: exit **0**, **64 passed / 0 failed / 0 ignored** (`4` host unit + `29` existing host integration + `19` new sandbox/gateway integration + `12` protocol vectors).
+  - `CARGO_NET_OFFLINE=true cargo clippy --workspace --all-targets --locked -- -D warnings`: exit **0**, no warnings.
+  - `cargo fmt --all -- --check`: exit **0**.
+  - `bash -n scripts/signet-run.sh`: exit **0**.
+  - `git diff --stat` and protected-path diff inspection: exit **0**, zero edits to `dabao-app/`, `crates/signet-proto/`, `docs/HARDWARE_PINOUT.md`, or `_refs/`.
+- Only `ed25519-dalek`, `bs58`, and `base64` were added as direct dependencies; the lockfile and local dependency cache support fully offline verification. [Runbook and API limits](SANDBOX_GATEWAYS.md), [Host-signer custody and MCP trust assumptions](THREAT_MODEL.md#host-sandbox-and-privileged-gateways-milestone-1).
+- Changes remain uncommitted for coordinator audit and fixes.
+
+### `LIVE ON SILICON`
+
+- **Not run in this session.** No USB serial devices, firmware, pinouts, reference sources, or removable media were touched. Existing v1 wire format is unchanged. Physical mid-prompt KILL_SWITCH and perfboard checks remain pending as recorded above.
+- **Not broadcast:** Solana verification was offline; no devnet/mainnet RPC submission or chain execution was tested. Ed25519 signing remains outside Dabao, behind the secp256k1 receipt gate.
+
+## 2026-12-10 — Milestone 1 audit corrections
+
+### `COMPILED / SIMULATED`
+
+- Fixed all six review findings: Git global options preserve T3 force-push classification; MCP CLI process failure interrupts open agent input and backpressured writes; unsuccessful upstream exit status propagates; Solana broadcast intent is validated before approval and signer access; signed transaction recovery JSON survives submission errors; JSON-RPC error codes, IDs, and notification behavior follow protocol rules; bounded MCP summaries retain exact full-request digest binding and fit the 4,096-byte USB frame.
+- Added **12 audit regression tests**. The tests cover the named Git global options, upstream crashes/malformed output with stdin held open, nonzero exits with stdin closed, stalled upstream writes, invalid IDs and standard error codes, suppressed notification responses, 4,000-character ASCII/control/Unicode commands, zero-approval broadcast rejection, and cryptographically verified recovery output after an injected RPC error. No real RPC submission was made.
+- Native workspace verification exposed a playground ownership race: a concurrent fork inherited the `flock` open file description until exec, temporarily extending the lock after the parent closed it. `PlaygroundLock` now explicitly unlocks on drop. A real fork regression verifies ownership ends while the child still retains its inherited descriptor. No retries, skipped tests, or relaxed assertions were introduced.
+- Verification on this machine:
+  - `CARGO_NET_OFFLINE=true cargo test --workspace --locked`: exit **0**, **76 passed / 0 failed / 0 ignored** (`4` host unit + `29` existing host integration + `19` sandbox/gateway integration + `12` audit regressions + `12` protocol vectors).
+  - `CARGO_NET_OFFLINE=true cargo clippy --workspace --all-targets --locked -- -D warnings`: exit **0**.
+  - `cargo fmt --all -- --check`: exit **0**.
+  - `./scripts/check_all.sh` run **natively**: exit **0**, all eight stages passed, including all four real bubblewrap kernel tests, independent positive/negative cryptographic proofs, simulator demo and audit-tamper rejection, shell syntax, startup-barrier source checks, and clean reference-checkout check.
+  - `git diff --exit-code -- dabao-app/ crates/signet-proto/ docs/HARDWARE_PINOUT.md _refs/`: exit **0**, no protected-path edits.
+- Changes remain uncommitted for coordinator final review. [Current behavior and recovery procedure](SANDBOX_GATEWAYS.md).
+
+### `LIVE ON SILICON`
+
+- **Not run.** No USB devices, removable media, firmware, pinouts, or reference sources were modified. The existing v1 wire format is unchanged; hardware checks remain pending as previously recorded. Solana submission recovery used an offline injected error, with actual broadcast and chain execution unrun.

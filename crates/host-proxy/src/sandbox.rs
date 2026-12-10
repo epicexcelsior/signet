@@ -1,0 +1,178 @@
+//! Linux namespace boundary. Only work and the socket directory cross writable.
+use std::{
+    ffi::{OsStr, OsString},
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, ExitStatus},
+};
+
+pub const INSTALL_BWRAP: &str = "bubblewrap (bwrap) is required. Install with: sudo apt install bubblewrap / sudo dnf install bubblewrap / sudo pacman -S bubblewrap";
+pub fn find_bwrap(path: Option<&OsStr>) -> Result<PathBuf, String> {
+    use std::os::unix::fs::PermissionsExt;
+    path.into_iter()
+        .flat_map(std::env::split_paths)
+        .map(|p| p.join("bwrap"))
+        .find(|p| {
+            p.metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+        .ok_or_else(|| INSTALL_BWRAP.into())
+}
+
+pub fn sandbox_command(
+    playground: &Path,
+    socket: &Path,
+    exe: &Path,
+    home: &Path,
+    command: &[OsString],
+) -> Result<Command, String> {
+    if command.is_empty() {
+        return Err("sandbox requires a command after --".into());
+    }
+    crate::playground::validate_dir(playground)?;
+    if !home.is_absolute() || !home.starts_with("/home") || home.components().count() < 3 {
+        return Err("sandbox HOME must be an absolute user directory below /home".into());
+    }
+    let work = fs::canonicalize(playground.join("work")).map_err(|e| e.to_string())?;
+    if work != playground.join("work") {
+        return Err("symlink workspace forbidden".into());
+    }
+    let sock_dir = socket.parent().ok_or("socket parent missing")?;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let socket_meta = fs::metadata(sock_dir).map_err(|e| e.to_string())?;
+    // geteuid has no arguments and returns this process's effective user ID.
+    if socket_meta.uid() != unsafe { libc::geteuid() }
+        || socket_meta.permissions().mode() & 0o077 != 0
+    {
+        return Err("socket directory must be private to this user (mode 0700)".into());
+    }
+    if socket.file_name() != Some(OsStr::new("gateway.sock")) {
+        return Err("socket must be named gateway.sock".into());
+    }
+    if fs::canonicalize(sock_dir).map_err(|e| e.to_string())? != sock_dir {
+        return Err("symlink socket directory forbidden".into());
+    }
+    for entry in fs::read_dir(sock_dir).map_err(|e| e.to_string())? {
+        use std::os::unix::fs::FileTypeExt;
+        let entry = entry.map_err(|e| e.to_string())?;
+        if entry.file_name() != "gateway.sock"
+            || !entry.file_type().map_err(|e| e.to_string())?.is_socket()
+        {
+            return Err("socket directory may contain ONLY gateway.sock".into());
+        }
+    }
+    // A new root skeleton supplies /workspace without creating a host mountpoint.
+    // Rebind each OS root entry read-only; remount the skeleton read-only last.
+    // This works without overlayfs (some host filesystems reject overlay lowerdir=/).
+    let mut cmd = Command::new(find_bwrap(std::env::var_os("PATH").as_deref())?);
+    cmd.env_clear().args([
+        "--unshare-net",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--die-with-parent",
+        "--new-session",
+        "--cap-drop",
+        "ALL",
+        "--ro-bind",
+        "/",
+        "/",
+        "--tmpfs",
+        "/",
+        "--dir",
+        "/workspace",
+    ]);
+    for entry in fs::read_dir("/").map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if ["dev", "proc", "tmp", "run", "workspace"]
+            .iter()
+            .any(|name| entry.file_name() == *name)
+        {
+            continue;
+        }
+        if entry.file_type().map_err(|e| e.to_string())?.is_symlink() {
+            cmd.arg("--symlink")
+                .arg(fs::read_link(entry.path()).map_err(|e| e.to_string())?)
+                .arg(entry.path());
+        } else {
+            cmd.arg("--ro-bind").arg(entry.path()).arg(entry.path());
+        }
+    }
+    cmd.args([
+        "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run", "--tmpfs",
+    ])
+    .arg(home);
+    for suffix in [".ssh", ".aws", ".config/solana"] {
+        cmd.arg("--tmpfs").arg(home.join(suffix));
+    }
+    cmd.arg("--bind")
+        .arg(work)
+        .arg("/workspace")
+        .args(["--chdir", "/workspace"]);
+    for entry in fs::read_dir(playground.join("work")).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name();
+        let text = name.to_string_lossy();
+        if text == ".env" || text.starts_with(".env.") {
+            if !entry.file_type().map_err(|e| e.to_string())?.is_file() {
+                return Err("dotenv mask target must be a regular file".into());
+            }
+            cmd.args(["--ro-bind", "/dev/null"])
+                .arg(Path::new("/workspace").join(name));
+        }
+    }
+    cmd.arg("--bind")
+        .arg(sock_dir)
+        .arg("/run/signet/sock")
+        .arg("--ro-bind")
+        .arg(exe)
+        .arg("/run/signet/bin/signet-proxy")
+        .args([
+            "--remount-ro",
+            "/",
+            "--clearenv",
+            "--setenv",
+            "PATH",
+            "/run/signet/bin:/usr/local/bin:/usr/bin:/bin",
+            "--setenv",
+            "HOME",
+        ])
+        .arg(home)
+        .args([
+            "--setenv",
+            "TERM",
+            "xterm",
+            "--setenv",
+            "SIGNET_GATEWAY_SOCK",
+            "/run/signet/sock/gateway.sock",
+            "--setenv",
+            "SIGNET_SANDBOX",
+            "1",
+            "--setenv",
+            "GIT_CONFIG_NOSYSTEM",
+            "1",
+            "--setenv",
+            "GIT_CONFIG_GLOBAL",
+            "/dev/null",
+            "--",
+        ])
+        .args(command);
+    Ok(cmd)
+}
+
+pub fn run_sandbox(
+    playground: &Path,
+    socket: &Path,
+    command: &[OsString],
+) -> Result<ExitStatus, String> {
+    let home = std::env::var_os("HOME").ok_or("HOME is missing")?;
+    sandbox_command(
+        playground,
+        socket,
+        &std::env::current_exe().map_err(|e| e.to_string())?,
+        Path::new(&home),
+        command,
+    )?
+    .status()
+    .map_err(|e| format!("sandbox launch failed: {e}"))
+}

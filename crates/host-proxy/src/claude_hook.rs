@@ -125,17 +125,30 @@ pub fn classify_bash_command(cmd: &str) -> RiskTier {
     }
 
     let words: Vec<_> = cmd.split_ascii_whitespace().collect();
-    let force_push = words.windows(2).any(|pair| pair == ["git", "push"])
-        && words.iter().any(|word| {
+    let pushes: Vec<_> = words
+        .iter()
+        .enumerate()
+        .filter_map(|(index, word)| {
+            (word.trim_matches(['\'', '"']).rsplit('/').next() == Some("git"))
+                .then(|| git_push_args(&words[index + 1..]))
+                .flatten()
+        })
+        .collect();
+    let force_push = pushes.iter().any(|args| {
+        args.iter().any(|word| {
             let flag = word.trim_matches(['\'', '"']);
             flag == "--force"
                 || flag == "--force-with-lease"
                 || flag.starts_with("--force-with-lease=")
                 || flag.starts_with('+')
                 || short_option_contains(flag, 'f')
-        });
+        })
+    });
     if force_push {
         return RiskTier::T3;
+    }
+    if !pushes.is_empty() {
+        return RiskTier::T2;
     }
 
     // Shell syntax can change what runs. Only simple commands qualify for T0.
@@ -184,6 +197,60 @@ pub fn classify_bash_command(cmd: &str) -> RiskTier {
         }
         _ => RiskTier::T1,
     }
+}
+
+/// Skip Git's global options before identifying the subcommand. Values belong
+/// to their option, so a directory/config value named "push" cannot become it.
+fn git_push_args<'a>(mut words: &'a [&str]) -> Option<&'a [&'a str]> {
+    while let Some((word, remaining)) = words.split_first() {
+        let word = word.trim_matches(['\'', '"']);
+        if word == "push" {
+            return Some(remaining);
+        }
+        if matches!(
+            word,
+            "-C" | "-c"
+                | "--git-dir"
+                | "--work-tree"
+                | "--namespace"
+                | "--config-env"
+                | "--super-prefix"
+        ) {
+            words = remaining.get(1..)?;
+        } else if matches!(
+            word,
+            "-p" | "--paginate"
+                | "-P"
+                | "--no-pager"
+                | "--bare"
+                | "--no-replace-objects"
+                | "--literal-pathspecs"
+                | "--glob-pathspecs"
+                | "--noglob-pathspecs"
+                | "--icase-pathspecs"
+                | "--no-optional-locks"
+                | "--no-lazy-fetch"
+                | "--no-advice"
+        ) || word.starts_with("-C")
+            || word.starts_with("-c")
+            || matches!(
+                word.split_once('=').map(|(option, _)| option),
+                Some(
+                    "--git-dir"
+                        | "--work-tree"
+                        | "--namespace"
+                        | "--config-env"
+                        | "--exec-path"
+                        | "--super-prefix"
+                )
+            )
+        {
+            words = remaining;
+        } else {
+            return None;
+        }
+    }
+    None
 }
 
 fn is_read_only_git_arg(arg: &str) -> bool {

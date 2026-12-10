@@ -85,9 +85,47 @@ impl AuditLog {
             )
             .map_err(|e| format!("failed to update empty legacy audit schema: {e}"))?;
         }
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS gateway_events (
+                challenge_id TEXT PRIMARY KEY,
+                action_hash TEXT NOT NULL,
+                decision TEXT NOT NULL,
+                verified INTEGER NOT NULL,
+                reason TEXT NOT NULL
+            );",
+        )
+        .map_err(|e| format!("gateway event schema: {e}"))?;
         tx.commit()
             .map_err(|e| format!("schema commit failed: {e}"))?;
         Ok(Self { conn })
+    }
+
+    /// Host observations include unsigned hardware rejections and transport errors.
+    /// The unique challenge ID also consumes an authorization before its side effect.
+    /// These observations are not hardware-signed receipts; verify_chain checks audit_log.
+    pub fn append_gateway_event(
+        &self,
+        req: &ChallengeRequest,
+        decision: &str,
+        verified: bool,
+        reason: &str,
+    ) -> Result<(), String> {
+        self.conn
+            .execute(
+                "INSERT INTO gateway_events (challenge_id, action_hash, decision, verified, reason)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    req.challenge_id,
+                    hex::encode(req.action_hash),
+                    decision,
+                    verified,
+                    reason
+                ],
+            )
+            .map_err(|e| {
+                format!("cannot record/consume gateway challenge (possible replay): {e}")
+            })?;
+        Ok(())
     }
 
     pub fn append(

@@ -30,6 +30,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    #[command(flatten)]
+    Gateways(host_proxy::gateway_cli::GatewayCommands),
     /// Claude Code PreToolUse hook (reads hook JSON from stdin, outputs permissionDecision JSON).
     HookClaude {
         #[arg(long, default_value = "signet_audit.db")]
@@ -117,6 +119,7 @@ fn default_policy_config() -> PolicyConfig {
 fn main() {
     let cli = Cli::parse();
     let res = match cli.command {
+        Commands::Gateways(command) => host_proxy::gateway_cli::run(command),
         Commands::HookClaude {
             db,
             usb,

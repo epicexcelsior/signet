@@ -1,5 +1,12 @@
 pub mod audit;
 pub mod claude_hook;
 pub mod crypto;
+pub mod gateway;
+pub mod gateway_cli;
+pub mod git_gate;
+pub mod mcp_proxy;
+pub mod playground;
+pub mod sandbox;
+pub mod solana_gate;
 pub mod transport;
 pub mod x402;

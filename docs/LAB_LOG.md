@@ -236,3 +236,23 @@ The six-agent Codex (`gpt-6.2-sol`) audit led to a hardened v1 receipt contract,
 ### `LIVE ON SILICON`
 
 - **Not run.** No USB devices, removable media, embedded sources, pinouts or reference sources were changed. The STOP-latch proof and quota-boundary run used the host simulator; physical cockpit behavior remains unverified. No Solana transaction was broadcast, and no physical OWC ticks were consumed or reset.
+
+## 2026-12-10 — Milestone 3 standalone ESP32-C6 BLE bridge (`esp32c6-bridge/`) & hostile audit fixes
+
+### `COMPILED / SIMULATED`
+
+- Added isolated bare-metal Rust crate `esp32c6-bridge/` (excluded in root `Cargo.toml`, own `[workspace]` + `Cargo.lock` + `rust-toolchain.toml` `1.100.1`, `[profile.dev.package.esp-radio] opt-level = 3`) using `esp-hal 1.1.1`, `esp-radio 0.18.0`, `esp-rtos 0.3.0`, and `trouble-host 0.6.0` (`riscv32imac-unknown-none-elf`).
+- Implemented allocation-free `4,096`-byte NDJSON `LineFramer` (`esp32c6-bridge/src/framing.rs`) with `6` host unit tests (`rustc --test esp32c6-bridge/src/framing.rs`: **6/6 passed**, exit **0**).
+- Hostile audit against `trouble-host-0.6.0` primary source caught and fixed:
+  - **P1-1:** Negotiated `ATT_MTU = 251` permits `248`-byte legal writes while initial `rx`/`incoming` buffers were `244` bytes, and early error exit could race `peripheral.advertise` before HCI `DisconnectionComplete`. Fixed by sizing `MAX_RX_WRITE_BYTES = 252`, rejecting oversized writes cleanly with `AttErrorCode::INVALID_ATTRIBUTE_VALUE_LENGTH`, explicitly rejecting ATT Long Writes (`PrepareWrite`/`ExecuteWrite`) with `REQUEST_NOT_SUPPORTED`, and draining `DisconnectionComplete` before re-advertising.
+  - **P1-2:** Redacted local filesystem paths and unrelated laptop USB entries from `docs/esp32c6_ble_proof.txt`, normalized LF line endings, and acquired negotiated MTU cleanly in `scripts/verify_esp32c6_ble.py`.
+  - **P2-1/P2-2/P2-4/P2-5/P3-1:** Added `esp32c6-bridge/README.md`, cleared TX characteristic value on disconnect, aborted pending notification chunks if disconnected, and strengthened `scripts/verify_esp32c6_ble.py` with exact banner match, scan-response UUID check, pre-CCCD RX write test, 248-byte max-MTU single-chunk write test, and TX-clear verification.
+- Root offline verification remained completely isolated and clean: `./scripts/check_all.sh` exited **0** (**98/98** host/protocol tests), and `git diff --exit-code -- dabao-app/ crates/signet-proto/ docs/HARDWARE_PINOUT.md _refs/ Cargo.lock` exited **0**.
+
+### `LIVE ON SILICON`
+
+- **Verified live on physical ESP32-C6 (`esp32c6 rev v0.2`, `4MB` flash, `WiFi 6, BT 5`, MAC `10:bd:a3:ac:96:a0`)** on `/dev/ttyACM0` after verifying sysfs USB identity `303a:1001` (zero Dabao `1d50:*` attached; zero Dabao touches):
+  - `ESPFLASH_SKIP_UPDATE_CHECK=true espflash flash --non-interactive --chip esp32c6 --port /dev/ttyACM0 esp32c6-bridge/target/riscv32imac-unknown-none-elf/release/esp32c6-bridge`: exit **0** (`471,760` bytes / `11.43%`).
+  - `timeout -k 2 10 env ESPFLASH_SKIP_UPDATE_CHECK=true espflash monitor --non-interactive --port /dev/ttyACM0`: clean single boot, zero panics/watchdog resets, logged `SIGNET ESP32-C6 BLE BRIDGE | UNTRUSTED RADIO BRIDGE — ZERO KEYS ON ESP32-C6` and `SIGNET-BLE advertising; waiting for client`.
+  - `uv run --with bleak python3 scripts/verify_esp32c6_ble.py`: exit **0** against live `SIGNET-BLE` (`D0:BD:A3:AC:96:A0`, `-50 dBm`, `mtu=251`). Verified custom service `8e7f1a10-b2c3-4d5e-9f60-7369676e0001`, exact status banner, pre-CCCD RX write without disconnect, `ping` (`45` B), multi-chunk `challenge` (`438` B), max-MTU single-chunk `248` B write, exact `4,096` B wire boundary, `4,097` B & `5,011` B `frame_exceeds_4096_bytes` rejections + recovery, invalid non-object/UTF-8 rejections, CRLF + write-without-response, TX clear across disconnect, and 3 consecutive connect/disconnect/re-advertise cycles. Full transcript: [esp32c6_ble_proof.txt](esp32c6_ble_proof.txt).
+- **`PENDING ON SILICON`:** Physical 3.3V UART wiring from ESP32-C6 to Dabao reserved pins `PC11`/`PB3` (deferred post-Berlin); Dabao `signet-proxy serve --usb /dev/ttyACM0` live session; Dabao perfboard transfer and mid-prompt `PC8` override.

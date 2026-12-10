@@ -17,18 +17,20 @@
   2. **PASSED:** `signet --hw-all` over USB-C (Step 5: live `signet-proxy ping --usb /dev/ttyACM0`, `hook-claude --usb` T3 `git push --force` DENY, `demo-x402 --usb` `$0.05` T0 EIP-3009 ALLOW + `$45.00` T3 trap DENY, hardware RRAM OWC increment `$0.00 -> $0.05`, and `verify-log` including 1-byte tamper rejection).
 - **Next physical milestone (Berlin travel-proofing):** Transfer the verified breadboard circuit onto perfboard using [PERFBOARD_GUIDE.md](PERFBOARD_GUIDE.md) and re-verify `signet-proxy ping --usb /dev/ttyACM0` (0 OWC ticks).
 - **Resilience & hardening backlog:** See [RESILIENCE_TODO.md](RESILIENCE_TODO.md) for the permanent fixes tracked from real-silicon bring-up (upstream `usb-bao1x` RX ring buffer, `udev` `/dev/signet-dabao` + `1d50:6196` auto-recovery, HAL CI lint, OLED USB status footer, and `signet-proxy doctor`).
-- **Sprint 2 / Parked Scope (kept separate until after Berlin / CrossBar submission):** `ESP32-C6 BLE/Wi-Fi`, `Seeker phone`, `Solana badge`, `OpenSK FIDO2`, `CAD/enclosure`, and `Path B GPIO-HIL`. See [Owned Hardware Inventory & Pin Reserve](HARDWARE_PINOUT.md#owned-hardware-inventory--pin-reserve-sprint-2-parked).
+- **Sprint 2 / Parked Scope (kept separate until after Berlin / CrossBar submission):** `Dabao↔ESP32-C6 PC11/PB3 UART integration`, `Seeker phone`, `Solana badge`, `OpenSK FIDO2`, `CAD/enclosure`, and `Path B GPIO-HIL`. (Standalone ESP32-C6 bare-metal Rust BLE GATT bridge firmware in `esp32c6-bridge/` passed standalone live-silicon radio bring-up on 2026-12-10 with zero keys and loopback stub only; Dabao remains untouched.) See [Owned Hardware Inventory & Pin Reserve](HARDWARE_PINOUT.md#owned-hardware-inventory--pin-reserve-sprint-2-parked).
 
-## Live Status (2026-12-09 — Sprint 1 Full Silicon Gate PASSED)
+## Live Status (2026-12-10 — Sprint 1 Dabao Gate + Berlin Cockpit + Standalone ESP32-C6 BLE Verified)
 
-- **`LIVE ON SILICON` (verified on physical Dabao `HMV91R`):**
+- **`LIVE ON SILICON` (verified on physical Dabao `HMV91R` & standalone ESP32-C6 `303a:1001`):**
   - **Step 1 PASS (2026-12-07):** CrossBar Dabao (`HMV91R`, Stepping `A0`, `boot1 v0.10.0-61-g5397e1b48`) verified live over USB-C.
   - **Step 2 PASSED (2026-12-07 isolated & 2026-12-08 unified breadboard):** 2.42" yellow **JOY-IT `COM-OLED2.42`** (SSD1309, 4-wire SPI2 on `PC0`/`PC1`/`PC2`/`PC3` + `PC12` RST + `3.3V`/`GND`) verified live.
   - **Steps 3 & 4 PASSED (2026-12-09):** `bench-all-smoke` cleared all 5 physical controls on the unified 830-point breadboard (`BTN_OK` `PC7`, `BTN_DENY` `PB1`, `PIEZO` `PB2`, `ENC_A` `PC10`/`BIO26`, `ENC_B` `PC9`/`BIO25`, `KILL_SWITCH` `PC8`). [Canonical wiring tables](HARDWARE_PINOUT.md#5-locked-step-3-wiring-table-btn_ok-btn_deny-piezo)
   - **Step 5 PASSED (2026-12-09):** `signet --hw-all` (`signet-comms` + MMU-isolated `signet-vault`) verified live over `/dev/ttyACM0` (`1d50:6197`). Hardware-provisioned secp256k1 pubkey: `02a96c9621e9b07e640141563e477997edb8d25f6f65a4e968c92b2fb5fcf94a3b`. `./scripts/berlin_demo.sh --usb /dev/ttyACM0` passed end-to-end (Row 1 `tool_call T3 DENY`, Row 2 `x402_payment T0 ALLOW` with 65-byte EIP-3009 sig + hardware OWC slot `128` incremented `0 -> 5` ticks / `$0.05`, Row 3 `x402_payment T3 DENY`, `verify-log` + 1-byte tamper negative check).
+  - **Track 2 / Milestone 3 PASSED (2026-12-10, standalone ESP32-C6 silicon — zero Dabao touches):** Isolated `esp32c6-bridge/` (`esp-hal 1.1.1` + `esp-radio 0.18.0` + `esp-rtos 0.3.0` + `trouble-host 0.6.0`) flashed to physical `esp32c6 (rev v0.2, 4MB, MAC 10:bd:a3:ac:96:a0)` over `/dev/ttyACM0` (`303a:1001`). Booted with zero panics and passed full live Linux `bleak` BLE 5 GATT round-trip (`SIGNET-BLE`, `D0:BD:A3:AC:96:A0`, `mtu=251`, exact banner, pre-CCCD write, 248 B max-MTU single write, 4,096 B limit, 4,097 B & 5,011 B overflow rejection + recovery, TX clear on disconnect, and 3 consecutive reconnect cycles). Physical Dabao `PC11`/`PB3` UART wiring remains deferred post-Berlin. [BLE Proof](esp32c6_ble_proof.txt), [Bridge README](../esp32c6-bridge/README.md)
 - **`PENDING ON SILICON`:**
-  - Perfboard transfer & post-solder `ping --usb /dev/ttyACM0` check ([PERFBOARD_GUIDE.md](PERFBOARD_GUIDE.md)).
+  - Perfboard transfer & post-solder `ping --usb /dev/ttyACM0` / `doctor --usb /dev/ttyACM0` / `serve --usb /dev/ttyACM0` check ([PERFBOARD_GUIDE.md](PERFBOARD_GUIDE.md)).
   - Physical `PC8` red-toggle mid-prompt `KILL_SWITCH` override check on `signet --hw-all`.
+  - Post-Berlin Sprint 2 physical 3.3V UART wiring between ESP32-C6 and Dabao reserved pins `PC11`/`PB3`.
 - **`COMPILED / SIMULATED` (host, RTL, and `--build-only` firmware):**
   - **References (`_refs/`, gitignored):** Cloned `xous-core` (with tags), `bio-sim`, `dabao`, and `devcon8`.
   - **Protocol (`crates/signet-proto`):** `#![no_std]` + `alloc`; passes all 12 golden-vector tests + `riscv32imac-unknown-none-elf` check. [Protocol](PROTOCOL.md)

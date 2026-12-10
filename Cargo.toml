@@ -7,6 +7,7 @@ members = [
 exclude = [
     "_refs",
     "dabao-app",
+    "esp32c6-bridge",
 ]
 
 [workspace.package]

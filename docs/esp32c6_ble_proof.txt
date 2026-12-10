@@ -1,0 +1,132 @@
+Signet Milestone 3 LIVE ON SILICON proof (post-audit hardened build)
+UTC: 2026-12-10T01:33:17.875156+00:00
+Branch: feat/berlin-cockpit-and-c6
+USB sysfs identity verified before flash: 303a:1001 (Espressif USB-Serial-JTAG; zero 1d50:* Dabao attached)
+
+$ lsusb -d 303a:1001
+Bus 007 Device 100: ID 303a:1001 Espressif USB JTAG/serial debug unit
+exit_code=0
+
+$ rustc --test esp32c6-bridge/src/framing.rs -o /tmp/test_c6_framing && /tmp/test_c6_framing && rm -f /tmp/test_c6_framing
+
+running 6 tests
+test tests::disconnect_clears_partial_and_overflow_state ... ok
+test tests::notification_chunks_reassemble_exactly_with_lf_only_at_end ... ok
+test tests::every_chunk_boundary_preserves_utf8_crlf_and_length ... ok
+test tests::rejects_blank_non_object_and_invalid_utf8_then_recovers ... ok
+test tests::overflow_discards_until_lf_once_and_recovers_in_same_write ... ok
+test tests::exact_limit_includes_lf_and_one_more_byte_overflows ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+exit_code=0
+
+$ (cd esp32c6-bridge && cargo fmt --check && cargo build --release --locked)
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.06s
+exit_code=0
+
+$ ESPFLASH_SKIP_UPDATE_CHECK=true espflash flash --non-interactive --chip esp32c6 --port /dev/ttyACM0 esp32c6-bridge/target/riscv32imac-unknown-none-elf/release/esp32c6-bridge
+[2026-12-10T01:33:18Z WARN ] Monitor options were provided, but `--monitor/-M` flag isn't set. These options will be ignored.
+[2026-12-10T01:33:18Z INFO ] Serial port: '/dev/ttyACM0'
+[2026-12-10T01:33:18Z INFO ] Connecting...
+[2026-12-10T01:33:18Z INFO ] Using flash stub
+Chip type:         esp32c6 (revision v0.2)
+Crystal frequency: 40 MHz
+Flash size:        4MB
+Features:          WiFi 6, BT 5
+MAC address:       10:bd:a3:ac:96:a0
+App/part. size:    471,760/4,128,768 bytes, 11.43%
+[2026-12-10T01:33:19Z INFO ] Flashing has completed!
+exit_code=0
+
+$ timeout -k 2 10 env ESPFLASH_SKIP_UPDATE_CHECK=true espflash monitor --non-interactive --port /dev/ttyACM0
+[2026-12-10T01:33:19Z INFO ] Serial port: '/dev/ttyACM0'
+[2026-12-10T01:33:19Z INFO ] Connecting...
+ESP-ROM:esp32c6-20220919
+Build:Sep 19 2022
+rst:0x15 (USB_UART_HPSYS),boot:0x5b (SPI_FAST_FLASH_BOOT)
+Saved PC:0x4002f454
+SPIWP:0xee
+mode:DIO, clock div:2
+load:0x40875730,len:0x14f0
+load:0x4086b910,len:0xd48
+load:0x4086e610,len:0x3170
+entry 0x4086b91a
+I (23) boot: ESP-IDF v6.1-829-g9a97f6c54ec 2nd stage bootloader
+I (23) boot: chip revision: v0.2
+I (24) boot.esp32c6: SPI Speed      : 80MHz
+I (24) boot.esp32c6: SPI Mode       : DIO
+I (28) boot.esp32c6: SPI Flash Size : 4MB
+I (31) boot: Partition Table:
+I (34) boot: ## Label            Usage          Type ST Offset   Length
+I (40) boot:  0 nvs              WiFi data        01 02 00009000 00006000
+I (47) boot:  1 phy_init         RF data          01 01 0000f000 00001000
+I (53) boot:  2 factory          factory app      00 00 00010000 003f0000
+I (60) esp_image: segment 0: paddr=00010020 vaddr=42000020 size=0ae58h ( 44632) map
+I (76) esp_image: segment 1: paddr=0001ae80 vaddr=40800000 size=05198h ( 20888) load
+I (81) esp_image: segment 2: paddr=00020020 vaddr=42010020 size=5ee38h (388664) map
+I (156) esp_image: segment 3: paddr=0007ee60 vaddr=40805198 size=02a84h ( 10884) load
+I (160) esp_image: segment 4: paddr=000818ec vaddr=40807c20 size=019b8h (  6584) load
+I (164) boot: Loaded app from partition at offset 0x10000
+SIGNET ESP32-C6 BLE BRIDGE | UNTRUSTED RADIO BRIDGE — ZERO KEYS ON ESP32-C6
+SIGNET-BLE GATT server ready | UNTRUSTED RADIO BRIDGE — ZERO KEYS ON ESP32-C6
+SIGNET-BLE advertising; waiting for client
+exit_code=124
+
+PASS boot verification: one clean boot, zero panics/watchdog resets (timeout exit 124 ends monitor window).
+
+$ bluetoothctl power on
+Changing power on succeeded
+exit_code=0
+
+$ uv run --with bleak python3 scripts/verify_esp32c6_ble.py
+LIVE ESP32-C6 BLE proof 2026-12-10T01:33:30.213187+00:00
+SCAN name=SIGNET-BLE address=D0:BD:A3:AC:96:A0 rssi=-50 dBm service_uuids=['8e7f1a10-b2c3-4d5e-9f60-7369676e0001']
+CONNECTED D0:BD:A3:AC:96:A0
+GATT 8e7f1a10-b2c3-4d5e-9f60-7369676e0002 properties=['write-without-response', 'write']
+GATT 8e7f1a10-b2c3-4d5e-9f60-7369676e0003 properties=['read', 'notify']
+GATT 8e7f1a10-b2c3-4d5e-9f60-7369676e0004 properties=['read']
+STATUS UNTRUSTED RADIO BRIDGE — ZERO KEYS ON ESP32-C6 mtu=251
+PASS pre-CCCD RX write accepted without disconnect
+NOTIFY {"bridge": "esp32c6-live", "checksum": 3143, "note": "UNTRUSTED RADIO BRIDGE — ZERO KEYS ON ESP32-C6", "rx_bytes": 45, "seq": 2, "status": "uart_pending_dabao_pc11_pb3", "zero_keys": true}
+PASS object rx_bytes=45 seq=2 chunk_size=20 notify_chunks=9 write_response=True
+NOTIFY {"bridge": "esp32c6-live", "checksum": 31692, "note": "UNTRUSTED RADIO BRIDGE — ZERO KEYS ON ESP32-C6", "rx_bytes": 438, "seq": 3, "status": "uart_pending_dabao_pc11_pb3", "zero_keys": true}
+PASS object rx_bytes=438 seq=3 chunk_size=20 notify_chunks=9 write_response=True
+NOTIFY {"bridge": "esp32c6-live", "checksum": 26584, "note": "UNTRUSTED RADIO BRIDGE — ZERO KEYS ON ESP32-C6", "rx_bytes": 248, "seq": 4, "status": "uart_pending_dabao_pc11_pb3", "zero_keys": true}
+PASS object rx_bytes=248 seq=4 chunk_size=248 notify_chunks=9 write_response=True
+NOTIFY {"bridge": "esp32c6-live", "checksum": 490951, "note": "UNTRUSTED RADIO BRIDGE — ZERO KEYS ON ESP32-C6", "rx_bytes": 4096, "seq": 5, "status": "uart_pending_dabao_pc11_pb3", "zero_keys": true}
+PASS object rx_bytes=4096 seq=5 chunk_size=248 notify_chunks=10 write_response=True
+NOTIFY {"bridge": "esp32c6-live", "error": "frame_exceeds_4096_bytes", "status": "error", "zero_keys": true}
+PASS rejected rx_bytes=4097 error=frame_exceeds_4096_bytes
+NOTIFY {"bridge": "esp32c6-live", "error": "frame_exceeds_4096_bytes", "status": "error", "zero_keys": true}
+PASS rejected rx_bytes=5011 error=frame_exceeds_4096_bytes
+NOTIFY {"bridge": "esp32c6-live", "checksum": 3143, "note": "UNTRUSTED RADIO BRIDGE — ZERO KEYS ON ESP32-C6", "rx_bytes": 45, "seq": 6, "status": "uart_pending_dabao_pc11_pb3", "zero_keys": true}
+PASS object rx_bytes=45 seq=6 chunk_size=20 notify_chunks=9 write_response=True
+NOTIFY {"bridge": "esp32c6-live", "error": "invalid_utf8_object_framing", "status": "error", "zero_keys": true}
+PASS rejected rx_bytes=3 error=invalid_utf8_object_framing
+NOTIFY {"bridge": "esp32c6-live", "error": "invalid_utf8_object_framing", "status": "error", "zero_keys": true}
+PASS rejected rx_bytes=4 error=invalid_utf8_object_framing
+NOTIFY {"bridge": "esp32c6-live", "checksum": 3156, "note": "UNTRUSTED RADIO BRIDGE — ZERO KEYS ON ESP32-C6", "rx_bytes": 46, "seq": 7, "status": "uart_pending_dabao_pc11_pb3", "zero_keys": true}
+PASS object rx_bytes=46 seq=7 chunk_size=20 notify_chunks=9 write_response=False
+PASS partial frame left unterminated for disconnect-reset proof
+DISCONNECTED first client
+SCAN name=SIGNET-BLE address=D0:BD:A3:AC:96:A0 rssi=-51 dBm service_uuids=['00001800-0000-1000-8000-00805f9b34fb', '00001801-0000-1000-8000-00805f9b34fb', '8e7f1a10-b2c3-4d5e-9f60-7369676e0001']
+PASS advertising resumed after disconnect
+PASS TX characteristic cleared across disconnect
+GATT 8e7f1a10-b2c3-4d5e-9f60-7369676e0002 properties=['write-without-response', 'write']
+GATT 8e7f1a10-b2c3-4d5e-9f60-7369676e0003 properties=['read', 'notify']
+GATT 8e7f1a10-b2c3-4d5e-9f60-7369676e0004 properties=['read']
+STATUS UNTRUSTED RADIO BRIDGE — ZERO KEYS ON ESP32-C6 mtu=251
+NOTIFY {"bridge": "esp32c6-live", "checksum": 3143, "note": "UNTRUSTED RADIO BRIDGE — ZERO KEYS ON ESP32-C6", "rx_bytes": 45, "seq": 8, "status": "uart_pending_dabao_pc11_pb3", "zero_keys": true}
+PASS object rx_bytes=45 seq=8 chunk_size=20 notify_chunks=9 write_response=True
+PASS unterminated overflow left for disconnect-reset proof
+SCAN name=SIGNET-BLE address=D0:BD:A3:AC:96:A0 rssi=-51 dBm service_uuids=['00001800-0000-1000-8000-00805f9b34fb', '00001801-0000-1000-8000-00805f9b34fb', '8e7f1a10-b2c3-4d5e-9f60-7369676e0001']
+GATT 8e7f1a10-b2c3-4d5e-9f60-7369676e0002 properties=['write-without-response', 'write']
+GATT 8e7f1a10-b2c3-4d5e-9f60-7369676e0003 properties=['read', 'notify']
+GATT 8e7f1a10-b2c3-4d5e-9f60-7369676e0004 properties=['read']
+STATUS UNTRUSTED RADIO BRIDGE — ZERO KEYS ON ESP32-C6 mtu=251
+NOTIFY {"bridge": "esp32c6-live", "checksum": 3143, "note": "UNTRUSTED RADIO BRIDGE — ZERO KEYS ON ESP32-C6", "rx_bytes": 45, "seq": 9, "status": "uart_pending_dabao_pc11_pb3", "zero_keys": true}
+PASS object rx_bytes=45 seq=9 chunk_size=20 notify_chunks=9 write_response=True
+SCAN name=SIGNET-BLE address=D0:BD:A3:AC:96:A0 rssi=-51 dBm service_uuids=['00001800-0000-1000-8000-00805f9b34fb', '00001801-0000-1000-8000-00805f9b34fb', '8e7f1a10-b2c3-4d5e-9f60-7369676e0001']
+PASS live scan, GATT discovery, banner, pre-CCCD write, max-MTU write, ping/challenge, exact boundary, overflow/recovery, invalid input, both write modes, TX clear, and three consecutive connections
+exit_code=0
+

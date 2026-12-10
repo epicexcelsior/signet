@@ -12,7 +12,12 @@ use std::time::Duration;
 use crate::{
     audit::AuditLog,
     crypto::verify_receipt,
+    gh_issue_gate, git_gate,
+    live_env::{redact_secrets, LiveConfig},
+    playground::PlaygroundLock,
+    solana_gate,
     transport::{now_ms, SignetTransport},
+    webhook_gate,
 };
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -26,6 +31,15 @@ pub fn challenge(
     tier: RiskTier,
     lines: Vec<String>,
 ) -> ChallengeRequest {
+    challenge_with_review_lines(domain, canonical, tier, display_lines(lines))
+}
+
+pub(crate) fn challenge_with_review_lines(
+    domain: &str,
+    canonical: &[u8],
+    tier: RiskTier,
+    summary_lines: Vec<String>,
+) -> ChallengeRequest {
     let mut nonce = [0; 32];
     rand::thread_rng().fill_bytes(&mut nonce);
     let ts_ms = now_ms();
@@ -38,7 +52,7 @@ pub fn challenge(
         ttl_ms: 120_000,
         kind: ActionKind::ToolCall,
         host_claimed_tier: tier,
-        summary_lines: display_lines(lines),
+        summary_lines,
         action_hash: keccak256(canonical),
         confirm_code: None,
         eip3009: None,
@@ -59,12 +73,16 @@ fn display_lines(lines: Vec<String>) -> Vec<String> {
                     }
                 })
                 .collect();
-            safe.chars()
-                .collect::<Vec<_>>()
-                .chunks(32)
-                .map(|chunk| chunk.iter().collect())
-                .collect::<Vec<String>>()
+            wrap_review_line(&safe)
         })
+        .collect()
+}
+
+pub(crate) fn wrap_review_line(line: &str) -> Vec<String> {
+    line.chars()
+        .collect::<Vec<_>>()
+        .chunks(32)
+        .map(|chunk| chunk.iter().collect())
         .collect()
 }
 
@@ -161,9 +179,22 @@ pub enum GatewayCall {
         branch: String,
         force: bool,
     },
+    GhIssueRead {
+        number: u64,
+    },
+    GhIssueComment {
+        number: u64,
+        body: String,
+        close: bool,
+    },
+    WebhookSend {
+        channel: String,
+        message: String,
+    },
     SolanaTransfer {
         asset: String,
         amount: String,
+        #[serde(default)]
         to: String,
         cluster: String,
         blockhash: Option<String>,
@@ -174,6 +205,7 @@ pub enum GatewayCall {
 pub struct GatewayConfig {
     pub playground: PathBuf,
     pub socket: PathBuf,
+    pub live: Option<LiveConfig>,
 }
 
 pub struct GatewayHandle {
@@ -193,10 +225,18 @@ impl Drop for GatewayHandle {
 
 pub fn spawn_gateway(
     config: GatewayConfig,
+    transport: Box<dyn SignetTransport + Send>,
+) -> Result<GatewayHandle, String> {
+    let lock = crate::playground::lock_playground(&config.playground)?;
+    spawn_gateway_locked(config, transport, lock)
+}
+
+pub(crate) fn spawn_gateway_locked(
+    config: GatewayConfig,
     mut transport: Box<dyn SignetTransport + Send>,
+    lock: PlaygroundLock,
 ) -> Result<GatewayHandle, String> {
     use std::os::unix::fs::PermissionsExt;
-    let lock = crate::playground::lock_playground(&config.playground)?;
     let audit = AuditLog::open(config.playground.join("audit.db"))?;
     let listener = UnixListener::bind(&config.socket).map_err(|e| format!("gateway bind: {e}"))?;
     std::fs::set_permissions(&config.socket, std::fs::Permissions::from_mode(0o600))
@@ -221,11 +261,17 @@ pub fn spawn_gateway(
                             .ok_or("empty gateway request")?;
                         let call = serde_json::from_str(&line)
                             .map_err(|e| format!("invalid gateway request: {e}"))?;
-                        dispatch(call, &config.playground, transport.as_mut(), &audit)
+                        dispatch(call, &config, transport.as_mut(), &audit)
                     })();
                     let response = match result {
                         Ok(value) => serde_json::json!({"ok":true,"result":value}),
-                        Err(error) => serde_json::json!({"ok":false,"error":error}),
+                        Err(error) => {
+                            let error = match &config.live {
+                                Some(live) => redact_secrets(&error, live),
+                                None => error,
+                            };
+                            serde_json::json!({"ok":false,"error":error})
+                        }
                     };
                     let _ = writeln!(stream, "{response}");
                 }
@@ -245,20 +291,90 @@ pub fn spawn_gateway(
 
 fn dispatch(
     call: GatewayCall,
-    dir: &Path,
+    config: &GatewayConfig,
     transport: &mut dyn SignetTransport,
     audit: &AuditLog,
 ) -> Result<serde_json::Value, String> {
+    let dir = &config.playground;
+    let live = config.live.as_ref();
     match call {
         GatewayCall::GitPush { branch, force } => {
-            let action = crate::git_gate::GitPush::prepare(
+            if let Some((repo, pat)) =
+                live.and_then(|live| live.gh_repo.as_deref().zip(live.gh_pat.as_deref()))
+            {
+                let remote = format!("https://github.com/{repo}.git");
+                let action =
+                    git_gate::GitPush::prepare(&dir.join("work"), &remote, &branch, force)?;
+                let head = git_gate::request_and_execute_git_push_with_pat(
+                    &action,
+                    Some(pat),
+                    transport,
+                    audit,
+                )?;
+                return Ok(
+                    serde_json::json!({"head":head,"commit_url":git_gate::github_commit_url(&remote, &head),"live":true}),
+                );
+            }
+            let action = git_gate::GitPush::prepare(
                 &dir.join("work"),
                 dir.join("remote.git").to_str().ok_or("non UTF-8 remote")?,
                 &branch,
                 force,
             )?;
-            crate::git_gate::request_and_execute_git_push(&action, transport, audit)
+            git_gate::request_and_execute_git_push(&action, transport, audit)
                 .map(|sha| serde_json::json!({"head":sha}))
+        }
+        GatewayCall::GhIssueRead { number } => {
+            let live = live.ok_or("GitHub issue reads require live configuration")?;
+            let repo = live
+                .gh_repo
+                .as_deref()
+                .ok_or("configure SIGNET_GH_REPO for GitHub issue reads")?;
+            let view = observe_github_issue(repo, number, live.gh_pat.as_deref(), audit)?;
+            serde_json::to_value(view).map_err(|e| e.to_string())
+        }
+        GatewayCall::GhIssueComment {
+            number,
+            body,
+            close,
+        } => {
+            let live = live.ok_or("GitHub issue writes require live configuration")?;
+            let repo = live
+                .gh_repo
+                .as_deref()
+                .ok_or("configure SIGNET_GH_REPO for GitHub issue writes")?;
+            let pat = live
+                .gh_pat
+                .as_deref()
+                .ok_or("configure SIGNET_GH_PAT for GitHub issue writes")?;
+            let comment = if close && body.is_empty() {
+                None
+            } else {
+                Some(body.as_str())
+            };
+            let action = gh_issue_gate::GhIssueAction::new(repo, number, comment, close)?;
+            let result = gh_issue_gate::request_and_execute_gh_issue_with(
+                &action,
+                transport,
+                audit,
+                |action| gh_issue_gate::execute_github_issue_api(action, pat),
+            )?;
+            serde_json::to_value(result).map_err(|e| e.to_string())
+        }
+        GatewayCall::WebhookSend { channel, message } => {
+            let live = live.ok_or("webhooks require live configuration")?;
+            let url = live
+                .webhook_url
+                .as_deref()
+                .ok_or("configure SIGNET_WEBHOOK_URL for webhook delivery")?;
+            let action = webhook_gate::WebhookMessage::new(&channel, &message)?;
+            let result = webhook_gate::request_and_execute_webhook_with(
+                &action,
+                transport,
+                audit,
+                |action| webhook_gate::post_webhook(url, action),
+            )?;
+            serde_json::to_value(result).map_err(|e| e.to_string())
         }
         GatewayCall::SolanaTransfer {
             asset,
@@ -267,8 +383,41 @@ fn dispatch(
             cluster,
             blockhash,
         } => {
-            let sender = crate::solana_gate::read_sender(&dir.join("secrets/solana-devnet.pub"))?;
-            let action = crate::solana_gate::SolanaTransfer::new(
+            if let Some((live, keypair)) =
+                live.and_then(|live| live.solana_keypair.as_deref().map(|path| (live, path)))
+            {
+                let to = if to.is_empty() {
+                    live.solana_recipient
+                        .as_deref()
+                        .ok_or("pass a recipient or configure SIGNET_SOLANA_RECIPIENT")?
+                } else {
+                    &to
+                };
+                let sender = solana_gate::read_keypair_sender(keypair)?;
+                let blockhash = solana_gate::prepare_live_blockhash(
+                    &live.solana_rpc,
+                    &cluster,
+                    blockhash.as_deref(),
+                )?;
+                let action = solana_gate::SolanaTransfer::new(
+                    &asset,
+                    &amount,
+                    to,
+                    &cluster,
+                    sender,
+                    Some(&blockhash),
+                )?;
+                let result = solana_gate::request_and_execute_live_solana(
+                    &action,
+                    keypair,
+                    &live.solana_rpc,
+                    transport,
+                    audit,
+                )?;
+                return serde_json::to_value(result).map_err(|e| e.to_string());
+            }
+            let sender = solana_gate::read_sender(&dir.join("secrets/solana-devnet.pub"))?;
+            let action = solana_gate::SolanaTransfer::new(
                 &asset,
                 &amount,
                 &to,
@@ -276,7 +425,7 @@ fn dispatch(
                 sender,
                 blockhash.as_deref(),
             )?;
-            let result = crate::solana_gate::request_and_execute_solana_transfer(
+            let result = solana_gate::request_and_execute_solana_transfer(
                 &action,
                 &dir.join("secrets/solana-devnet.json"),
                 transport,
@@ -287,10 +436,47 @@ fn dispatch(
     }
 }
 
+pub(crate) fn observe_github_issue(
+    repo: &str,
+    number: u64,
+    pat: Option<&str>,
+    audit: &AuditLog,
+) -> Result<gh_issue_gate::GhIssueView, String> {
+    crate::live_env::validate_github_repo(repo)?;
+    let canonical = serde_json::json!(["SIGNET_GH_ISSUE_READ_V1", repo, number]).to_string();
+    let req = challenge(
+        "gh-issue-read",
+        canonical.as_bytes(),
+        RiskTier::T0,
+        vec![format!("GH ISSUE #{number} READ"), format!("repo: {repo}")],
+    );
+    let result = gh_issue_gate::read_github_issue(repo, number, pat);
+    audit.append_gateway_event(
+        &req,
+        if result.is_ok() {
+            "READ_ONLY"
+        } else {
+            "READ_ERROR"
+        },
+        false,
+        result
+            .as_ref()
+            .err()
+            .map_or("observed GitHub issue", String::as_str),
+    )?;
+    result
+}
+
 pub fn gateway_call(socket: &Path, call: &GatewayCall) -> Result<serde_json::Value, String> {
     let mut stream = UnixStream::connect(socket).map_err(|e| format!("gateway connect: {e}"))?;
     stream
-        .set_read_timeout(Some(Duration::from_secs(130)))
+        .set_read_timeout(Some(Duration::from_secs(match call {
+            GatewayCall::GhIssueRead { .. } => 30,
+            GatewayCall::GitPush { .. }
+            | GatewayCall::GhIssueComment { .. }
+            | GatewayCall::WebhookSend { .. }
+            | GatewayCall::SolanaTransfer { .. } => 250,
+        })))
         .map_err(|e| e.to_string())?;
     writeln!(
         stream,
@@ -298,7 +484,8 @@ pub fn gateway_call(socket: &Path, call: &GatewayCall) -> Result<serde_json::Val
         serde_json::to_string(call).map_err(|e| e.to_string())?
     )
     .map_err(|e| e.to_string())?;
-    let line = read_line(&mut BufReader::new(stream), MAX_GATEWAY_LINE_BYTES)?
+    // GitHub issue bodies can exceed the intent reader's 64 KiB cap.
+    let line = read_line(&mut BufReader::new(stream), 2 * 1024 * 1024)?
         .ok_or("gateway closed without response")?;
     let response: serde_json::Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
     if response["ok"] != true {

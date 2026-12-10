@@ -282,6 +282,7 @@ fn real_kernel_socket_approved_denied_and_kill_pushes() {
             GatewayConfig {
                 playground: f.0.clone(),
                 socket: f.0.join("sock/gateway.sock"),
+                live: None,
             },
             Box::new(Device::new(decision)),
         )
@@ -998,6 +999,7 @@ fn real_kernel_socket_solana_uses_only_server_owned_keypair_and_returns_verified
         GatewayConfig {
             playground: f.0.clone(),
             socket: f.0.join("sock/gateway.sock"),
+            live: None,
         },
         Box::new(Device::new(Decision::Allow)),
     )

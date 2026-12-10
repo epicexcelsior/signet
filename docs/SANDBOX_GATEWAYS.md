@@ -1,6 +1,6 @@
 # Run the isolated host playground
 
-Use this runbook to rehearse Git and Solana approval gates or check physical STOP on Dabao. The examples use disposable Git remotes and local state below `/tmp`. The [threat model](THREAT_MODEL.md#host-sandbox-and-privileged-gateways-milestone-1) defines the security limits.
+Use this runbook to rehearse approvals with disposable state below `/tmp`, or to connect the sandbox to GitHub, an HTTPS webhook, and Solana devnet. The [threat model](THREAT_MODEL.md#host-sandbox-and-privileged-gateways-milestone-1) defines the security limits.
 
 ## Prerequisites
 
@@ -12,7 +12,7 @@ Build the CLI using the locked, cached dependencies:
 CARGO_NET_OFFLINE=true cargo build -p host-proxy --bin signet-proxy --locked
 ```
 
-The three new direct dependencies are `ed25519-dalek` for Ed25519 signing, verification, and public-key decompression; `bs58` for Solana addresses/signatures; and `base64` for transaction encoding. Existing `sha2`, `k256`, `rand`, `rusqlite`, and `libc` cover the remaining work; no Solana SDK or HTTP/TLS dependency tree was added. Explicit devnet broadcast uses installed `curl` with its personal config disabled.
+Live HTTPS requests use installed `curl` with its personal config disabled. Live Git uses installed Git. The locked build uses the same workspace dependencies for both offline and live modes.
 
 ## Berlin demo sequence
 
@@ -20,7 +20,7 @@ Use one release task to connect the agent, sandbox, device, and verifier. Show t
 
 1. **Agent prepares a Git change.** Today the sandbox can execute Git and submit a push intent through the host socket. The existing dashboard can reproduce the review on Dabao against a real scratch bare Git repository. The next live run should give a model-backed agent a small release task and show its working tree. [Sandbox and Git commands](#command-line-sandbox)
 2. **Operator controls the publish.** Present the action on the OLED. A physical STOP keeps the remote at its baseline. For the approved path, use a fresh scratch run and compare the remote head with the exact commit the gateway bound to the review. Show the signed approval and the separately recorded unsigned STOP. Success requires the actual remote ref to match the reviewed commit. [Git gate](#rehearse-git-denial-and-approval), [Physical STOP](#check-physical-stop-over-usb)
-3. **Agent uses one real connector.** For the same release task, read its issue or change request and try updating a disposable issue through a provider-backed MCP/API. Keep the provider credential with the trusted upstream, outside the agent filesystem. After approval, read the resource independently to verify the update. After denial, verify the upstream handled no write. The MCP proxy is implemented and tested with controlled upstreams. A provider-backed session and the model connection across the sandbox boundary still need proof. [MCP gateway](#firewall-an-mcp-server)
+3. **Agent uses one real connector.** Read the release issue through the host gateway and request a comment on a disposable issue. After approval, open the returned comment URL. After denial, check the issue independently. [Live GitHub and webhook gateways](#use-live-host-gateways)
 4. **Show one additional action when its result is verifiable.** Use a confirmed devnet SOL transfer to demonstrate that the same physical approval guards another kind of action. Until confirmation is recorded, the browser can show the verified offline signature and the x402 policy fixture as supporting examples. [Devnet proof](#first-confirmed-devnet-transfer)
 
 ## Reset and inspect the sandbox
@@ -74,6 +74,38 @@ Use `--dir /tmp/my-signet-demo` for reset and `--playground /tmp/my-signet-demo`
 The runner starts an ephemeral host gateway if no socket is listening, then shuts it down and removes its socket when the sandbox command exits. `--socket /tmp/other-private-sock/gateway.sock` connects to an existing listener; its directory must be private to the current user and contain only that socket. A process already handling an approval can finish or time out before gateway shutdown completes.
 
 The OS is bound read-only. Because `/workspace` may not exist on the host, the runner creates an isolated root skeleton, rebinds the OS root entries read-only, and remounts the skeleton read-only after supplying mountpoints. It creates no host root directories and needs no overlayfs support. PID isolation prevents using a host process's `/proc` root to bypass the filesystem views. Home, `/tmp`, `/run`, and `/dev` are private. Network access is unshared. The writable host mounts are `work/` and `sock/`; temporary files within private tmpfs mounts are also writable.
+
+## Use live host gateways
+
+Create `~/.config/signet-live.env` with a private editor and run `chmod 600 ~/.config/signet-live.env`. Use `--live-env PATH` for an alternate file. Keep the file and Solana keypair outside the playground. The file accepts `KEY=VALUE` entries, matching quotes around values, blank lines, and lines starting with `#`. Set the entries needed for your run.
+
+| Key | Value |
+|---|---|
+| `SIGNET_GH_REPO` | GitHub repository in `owner/repo` form. |
+| `SIGNET_GH_PAT` | GitHub personal access token scoped to the demo repository. Git pushes need Contents write access. Issue writes need Issues write access. Public issue reads can omit the token. |
+| `SIGNET_WEBHOOK_URL` | HTTPS Discord, Slack, ntfy, or generic webhook endpoint. |
+| `SIGNET_SOLANA_KEYPAIR` | Absolute devnet signer path, or a path starting with `~/`. Use a regular file with mode `0600` and no symlink components. |
+| `SIGNET_SOLANA_RPC` | Trusted HTTPS devnet RPC. Defaults to `https://api.devnet.solana.com`. Keep credential-bearing URLs in this file. |
+| `SIGNET_SOLANA_RECIPIENT` | Optional default base58 recipient public key. |
+
+Use a nonempty disposable GitHub repository for a live Git reset. Start with `--live --reset` to replace the playground worktree with a clean clone of the configured repository.
+
+```bash
+scripts/signet-run.sh --live --reset --usb "$usb" --expected-pubkey "$pin" -- /bin/sh
+```
+
+In the sandbox shell, call the host gateway. Before pushing, commit the intended change on the named branch.
+
+```bash
+signet-proxy gateway-call git-push --branch main
+signet-proxy gateway-call gh-issue-read --issue 7
+signet-proxy gateway-call gh-issue-comment --issue 7 --body 'Verified the release commit'
+signet-proxy gateway-call webhook-send --channel releases --message 'Release checks passed'
+```
+
+An approved Git push returns `head` and `commit_url`. Issue reads create host audit observations and skip device review. Comments and webhook sends require T2 approval. Add `--close` to request T3 closure, either alone or with a comment. A successful comment returns `comment_url`. If GitHub accepts the comment and closure fails, the error includes the posted comment URL. A webhook result reports delivery status and the target host.
+
+On the host, the same gates are available as `git-gate --live`, `gh-issue-gate`, `webhook-gate`, and `solana-gate --live`. For an anonymous public issue read, pass `gh-issue-gate --repo OWNER/REPO --issue NUMBER --read-only`. Direct commands use the default playground audit DB unless you pass `--db`. Run `reset-playground` before using its default audit path for the first time.
 
 ## Rehearse Git denial and approval
 
@@ -137,19 +169,18 @@ Default cluster is `devnet`. Omitting `--blockhash` uses an offline placeholder.
 
 Use a funded devnet signer and a separate recipient you control. Keep the signer on the trusted host side of the sandbox. Start with SOL to avoid the token-account setup for USDC. The configured devnet USDC mint requires existing source and recipient associated token accounts.
 
-1. Stop other processes polling Dabao. Prepare a fresh audit path, choose the exact amount and recipient, and fetch a recent devnet blockhash just before requesting approval. [Solana getLatestBlockhash](https://solana.com/developers/docs/rpc/http/getlatestblockhash)
-2. Set `amount`, `recipient`, `host_keypair`, and `audit_db` for the agreed transfer. Verify the amount, recipient, and cluster on the trusted host before pressing OK on Dabao. Dabao approves a generic tool intent and the host signs with the devnet keypair.
+1. Stop other processes polling Dabao. Prepare a fresh audit path and set the approved amount and recipient. Put the sender public key in the sibling `.pub` file, for example `devnet.pub` alongside `devnet.json`. The direct CLI also accepts `--sender PUBKEY` for signers without a sidecar.
+2. Set `amount`, `recipient`, and `audit_db` for the agreed transfer. The host checks the devnet genesis hash and fetches a confirmed blockhash before prompting. Review the amount, recipient, and cluster on Dabao. After approval, the host loads the keypair, signs, and submits the transaction. [Solana getLatestBlockhash](https://solana.com/developers/docs/rpc/http/getlatestblockhash)
 
    ```bash
-   target/debug/signet-proxy solana-gate --asset SOL --amount "$amount" --to "$recipient" \
-     --cluster devnet --blockhash "$blockhash" --broadcast-devnet \
-     --keypair "$host_keypair" --db "$audit_db" --usb "$usb" --expected-pubkey "$pin"
+   target/debug/signet-proxy solana-gate --live --asset SOL --amount "$amount" --to "$recipient" \
+     --db "$audit_db" --usb "$usb" --expected-pubkey "$pin"
    ```
 
-3. Retain the output and query the returned signature using `getSignatureStatuses`. Pass evidence is `confirmed` or `finalized` with `err: null`, the expected sender, recipient and amount in the confirmed transaction, and the pinned Dabao receipt in the audit. `broadcast_status: submitted` records RPC acceptance. [Solana submission](https://solana.com/developers/docs/rpc/http/sendtransaction), [Solana confirmation](https://solana.com/developers/docs/rpc/http/getsignaturestatuses)
+3. Retain the result and open `explorer_url` to verify the amount and participants independently. Pass evidence includes `confirmation_status: confirmed` or `finalized` and the pinned Dabao receipt in the audit. `broadcast_status: submitted` records RPC acceptance. [Solana submission](https://solana.com/developers/docs/rpc/http/sendtransaction), [Solana confirmation](https://solana.com/developers/docs/rpc/http/getsignaturestatuses)
 4. Use a fresh request and physically deny it. Verify the signed denial and that the host emitted no signed Solana transaction or submission result. Keep both approval and denial evidence.
 
-On an RPC error, the CLI exits nonzero and preserves the signed transaction, signature, and `broadcast_error` in JSON. Look up that signature before requesting another approval. Recovery is tested with an injected RPC error. A live confirmed transfer is still pending.
+Use `--live-devnet --keypair PATH` to use the direct devnet path without a live configuration file. Use `--rpc-url` only for public endpoints. When the transaction has already been signed and an RPC step fails, the direct CLI preserves the signed transaction, signature, explorer link, and `broadcast_error` in JSON before exiting nonzero. The sandbox client returns the same recovery fields. Look up the signature before requesting another approval. Real devnet confirmation with Dabao remains pending.
 
 ## Firewall an MCP server
 

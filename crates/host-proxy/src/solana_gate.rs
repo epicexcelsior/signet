@@ -2,24 +2,31 @@
 use crate::{
     audit::AuditLog,
     gateway::{authorize_receipt, challenge, request_receipt},
+    live_env::{
+        host_file_metadata, https_request_with_timeout, open_host_file, DEFAULT_SOLANA_RPC,
+    },
     transport::SignetTransport,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use serde::Serialize;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use signet_proto::{ChallengeRequest, RiskTier, SignedReceipt};
 use std::{
     fs,
     io::Read,
-    os::unix::fs::OpenOptionsExt,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::Path,
-    process::{Command, Stdio},
+    time::{Duration, Instant},
 };
 
 pub const DEVNET_USDC: &str = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
 const TOKEN: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const ASSOCIATED: &str = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+const DEVNET_GENESIS_HASH: &str = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
+const DEFAULT_RPC_TIMEOUT: Duration = Duration::from_secs(25);
+const CONFIRMATION_WAIT_SECS: u64 = 45;
 
 pub fn decode32(value: &str) -> Result<[u8; 32], String> {
     if value.len() > 44 || value.is_empty() {
@@ -45,6 +52,65 @@ pub fn read_sender(path: &Path) -> Result<[u8; 32], String> {
     let value = fs::read_to_string(path)
         .map_err(|e| format!("read public sender sidecar '{}': {e}", path.display()))?;
     public_key(value.trim())
+}
+
+pub fn validate_host_keypair_file(path: &Path) -> Result<(), String> {
+    let metadata = host_file_metadata(path).map_err(|e| format!("validate Solana keypair: {e}"))?;
+    validate_keypair_mode(&metadata)
+}
+
+fn validate_keypair_mode(metadata: &fs::Metadata) -> Result<(), String> {
+    if metadata.permissions().mode() & 0o7777 != 0o600 {
+        return Err("Solana keypair must be a private regular file (mode 0600)".into());
+    }
+    Ok(())
+}
+
+fn read_public_sender(file: fs::File) -> Result<[u8; 32], String> {
+    let mut value = String::new();
+    file.take(129)
+        .read_to_string(&mut value)
+        .map_err(|e| format!("read public Solana sender: {e}"))?;
+    if value.len() > 128 {
+        return Err("public Solana sender sidecar exceeds 128 bytes".into());
+    }
+    public_key(value.trim())
+}
+
+pub fn read_sender_any(path: &Path) -> Result<[u8; 32], String> {
+    read_public_sender(
+        open_host_file(path).map_err(|e| format!("open public Solana sender sidecar: {e}"))?,
+    )
+}
+
+/// Read only the public sidecar. Reject aliases of the secret before reading.
+pub fn read_keypair_sender(keypair: &Path) -> Result<[u8; 32], String> {
+    let key = host_file_metadata(keypair).map_err(|e| format!("validate Solana keypair: {e}"))?;
+    validate_keypair_mode(&key)?;
+    let sidecar = keypair.with_extension("pub");
+    let hint = || {
+        format!(
+            "provide a public sender in {} or pass --sender on the host",
+            sidecar.display()
+        )
+    };
+    let same_file =
+        |metadata: &fs::Metadata| key.dev() == metadata.dev() && key.ino() == metadata.ino();
+    let public = host_file_metadata(&sidecar).map_err(|e| format!("{}: {e}", hint()))?;
+    if same_file(&public) {
+        return Err(format!(
+            "Solana sidecar aliases the private key; {}",
+            hint()
+        ));
+    }
+    let file = open_host_file(&sidecar).map_err(|e| format!("{}: {e}", hint()))?;
+    if same_file(&file.metadata().map_err(|e| e.to_string())?) {
+        return Err(format!(
+            "Solana sidecar aliases the private key; {}",
+            hint()
+        ));
+    }
+    read_public_sender(file)
 }
 
 /// Exact unsigned decimal conversion. Reject signs, exponent syntax, whitespace and dust.
@@ -265,18 +331,9 @@ pub fn execute_verified_solana_transfer(
     audit: &AuditLog,
 ) -> Result<SignedSolanaTransfer, String> {
     authorize_receipt(&action.challenge, receipt, pin, audit)?;
-    crate::playground::validate_state_file(keypair)?;
     // No keypair file access occurs until receipt verification and durable audit succeed.
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(keypair)
-        .map_err(|e| format!("open Solana keypair: {e}"))?;
-    use std::os::unix::fs::PermissionsExt;
-    let metadata = file.metadata().map_err(|e| e.to_string())?;
-    if !metadata.is_file() || metadata.permissions().mode() & 0o077 != 0 {
-        return Err("Solana keypair must be a private regular file (mode 0600)".into());
-    }
+    let file = open_host_file(keypair).map_err(|e| format!("open Solana keypair: {e}"))?;
+    validate_keypair_mode(&file.metadata().map_err(|e| e.to_string())?)?;
     let mut raw = Vec::new();
     file.take(1025)
         .read_to_end(&mut raw)
@@ -351,6 +408,10 @@ pub struct SolanaSubmission {
     pub broadcast_response: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub broadcast_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirmation_status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub explorer_url: Option<String>,
 }
 
 impl SolanaSubmission {
@@ -387,6 +448,8 @@ pub fn request_and_execute_solana_with_submission(
         broadcast_status: "not_requested",
         broadcast_response: None,
         broadcast_error: None,
+        confirmation_status: None,
+        explorer_url: None,
     };
     if broadcast {
         match submit(action, &outcome.signed) {
@@ -408,50 +471,175 @@ pub fn broadcast_devnet(
     action: &SolanaTransfer,
     signed: &SignedSolanaTransfer,
 ) -> Result<serde_json::Value, String> {
+    broadcast_devnet_rpc(DEFAULT_SOLANA_RPC, action, signed)
+}
+
+pub fn broadcast_devnet_rpc(
+    rpc_url: &str,
+    action: &SolanaTransfer,
+    signed: &SignedSolanaTransfer,
+) -> Result<Value, String> {
     validate_broadcast_fields(&action.cluster, Some(&action.blockhash))?;
-    let payload = serde_json::json!({"jsonrpc":"2.0","id":1,"method":"sendTransaction","params":[signed.transaction_base64,{"encoding":"base64","skipPreflight":false}]}).to_string();
-    // Reuse installed curl for TLS instead of adding a network/TLS dependency tree.
-    let mut child = Command::new("curl")
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .args([
-            "--disable",
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--max-time",
-            "20",
-            "--proto",
-            "=https",
-            "-H",
-            "Content-Type: application/json",
-            "--data-binary",
-            "@-",
-            "https://api.devnet.solana.com",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    use std::io::Write;
-    child
-        .stdin
-        .take()
-        .ok_or("curl stdin unavailable")?
-        .write_all(payload.as_bytes())
-        .map_err(|e| e.to_string())?;
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(format!(
-            "devnet broadcast failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        ));
+    let result = rpc_result(
+        rpc_url,
+        "sendTransaction",
+        json!([signed.transaction_base64, {"encoding":"base64","skipPreflight":false,"preflightCommitment":"confirmed"}]),
+        DEFAULT_RPC_TIMEOUT,
+    )?;
+    if result.as_str() != Some(&signed.signature) {
+        return Err("Solana RPC returned a signature different from the signed transaction".into());
     }
-    let response: serde_json::Value =
-        serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
-    if response.get("error").is_some() {
-        return Err(format!("devnet RPC: {}", response["error"]));
+    Ok(json!({"jsonrpc":"2.0","id":1,"result":result}))
+}
+
+pub fn fetch_latest_blockhash(rpc_url: &str) -> Result<String, String> {
+    let result = rpc_result(
+        rpc_url,
+        "getLatestBlockhash",
+        json!([{"commitment":"confirmed"}]),
+        DEFAULT_RPC_TIMEOUT,
+    )?;
+    let blockhash = result["value"]["blockhash"]
+        .as_str()
+        .ok_or("missing Solana RPC blockhash")?;
+    validate_devnet_broadcast("devnet", Some(blockhash))?;
+    Ok(blockhash.into())
+}
+
+pub(crate) fn prepare_live_blockhash(
+    rpc_url: &str,
+    cluster: &str,
+    blockhash: Option<&str>,
+) -> Result<String, String> {
+    if cluster != "devnet" {
+        return Err("live Solana transfers require devnet".into());
     }
-    Ok(response)
+    if let Some(value) = blockhash {
+        validate_devnet_broadcast(cluster, Some(value))?;
+    }
+    // The Legacy message itself carries no cluster ID.
+    let genesis = rpc_result(rpc_url, "getGenesisHash", json!([]), DEFAULT_RPC_TIMEOUT)?;
+    if genesis.as_str() != Some(DEVNET_GENESIS_HASH) {
+        return Err("configured Solana RPC is not devnet".into());
+    }
+    match blockhash {
+        Some(value) => Ok(value.into()),
+        None => fetch_latest_blockhash(rpc_url),
+    }
+}
+
+fn rpc_result(
+    rpc_url: &str,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+) -> Result<Value, String> {
+    let body = json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}).to_string();
+    let response = https_request_with_timeout(
+        "POST",
+        rpc_url,
+        &[("Content-Type", "application/json")],
+        Some(body.as_bytes()),
+        timeout,
+    )
+    .map_err(|e| format!("Solana {method}: {e}"))?;
+    if response.status != 200 {
+        return Err(format!("Solana {method} failed (HTTP {})", response.status));
+    }
+    let mut value: Value = serde_json::from_slice(&response.body)
+        .map_err(|_| format!("invalid Solana {method} response"))?;
+    if let Some(error) = value.get("error").filter(|error| !error.is_null()) {
+        // The provider can echo credentials in message/data. Only surface the numeric code.
+        return Err(match error["code"].as_i64() {
+            Some(code) => format!("Solana {method} RPC error {code}"),
+            None => format!("Solana {method} RPC error"),
+        });
+    }
+    if value["jsonrpc"] != "2.0" || value["id"] != 1 {
+        return Err(format!("unexpected Solana {method} response"));
+    }
+    value
+        .as_object_mut()
+        .and_then(|value| value.remove("result"))
+        .ok_or_else(|| format!("missing Solana {method} result"))
+}
+
+pub fn poll_signature_confirmation(
+    rpc_url: &str,
+    signature: &str,
+    max_wait_secs: u64,
+) -> Result<String, String> {
+    if signature.len() > 88
+        || !bs58::decode(signature)
+            .into_vec()
+            .is_ok_and(|bytes| bytes.len() == 64)
+    {
+        return Err("invalid Solana transaction signature".into());
+    }
+    let started = Instant::now();
+    let max_wait = Duration::from_secs(max_wait_secs);
+    loop {
+        let remaining = max_wait.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            return Err("timed out waiting for Solana confirmation".into());
+        }
+        let result = rpc_result(
+            rpc_url,
+            "getSignatureStatuses",
+            json!([[signature], {"searchTransactionHistory":true}]),
+            DEFAULT_RPC_TIMEOUT.min(remaining),
+        )?;
+        let status = result["value"]
+            .get(0)
+            .ok_or("missing Solana signature status")?;
+        if !status.is_null() {
+            if !status
+                .get("err")
+                .ok_or("missing Solana transaction execution status")?
+                .is_null()
+            {
+                return Err("Solana transaction execution failed".into());
+            }
+            if let Some(confirmation @ ("confirmed" | "finalized")) =
+                status["confirmationStatus"].as_str()
+            {
+                return Ok(confirmation.into());
+            }
+        }
+        std::thread::sleep(
+            Duration::from_millis(1500).min(max_wait.saturating_sub(started.elapsed())),
+        );
+    }
+}
+
+pub(crate) fn request_and_execute_live_solana(
+    action: &SolanaTransfer,
+    keypair: &Path,
+    rpc_url: &str,
+    transport: &mut dyn SignetTransport,
+    audit: &AuditLog,
+) -> Result<SolanaSubmission, String> {
+    let mut outcome = request_and_execute_solana_with_submission(
+        action,
+        keypair,
+        transport,
+        audit,
+        true,
+        |action, signed| broadcast_devnet_rpc(rpc_url, action, signed),
+    )?;
+    outcome.explorer_url = Some(format!(
+        "https://explorer.solana.com/tx/{}?cluster=devnet",
+        outcome.signed.signature
+    ));
+    if outcome.broadcast_status == "submitted" {
+        match poll_signature_confirmation(
+            rpc_url,
+            &outcome.signed.signature,
+            CONFIRMATION_WAIT_SECS,
+        ) {
+            Ok(status) => outcome.confirmation_status = Some(status),
+            Err(error) => outcome.broadcast_error = Some(error),
+        }
+    }
+    Ok(outcome)
 }

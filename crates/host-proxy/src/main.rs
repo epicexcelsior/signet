@@ -21,7 +21,7 @@ use host_proxy::x402::{
 #[derive(Parser)]
 #[command(
     name = "signet-proxy",
-    about = "Signet Host Proxy, Claude Hook, x402 Firewall & Dabao TUI Simulator"
+    about = "Signet host proxy for Dabao approvals, sandbox gateways, and x402 payments"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -44,7 +44,7 @@ enum Commands {
         playground: PathBuf,
     },
     #[command(flatten)]
-    Gateways(host_proxy::gateway_cli::GatewayCommands),
+    Gateways(Box<host_proxy::gateway_cli::GatewayCommands>),
     /// Claude Code PreToolUse hook (reads hook JSON from stdin, outputs permissionDecision JSON).
     HookClaude {
         #[arg(long, default_value = "signet_audit.db")]
@@ -149,7 +149,7 @@ fn main() {
             println!("Signet Mission Control: http://{}", server.addr);
             server.run()
         }),
-        Commands::Gateways(command) => host_proxy::gateway_cli::run(command),
+        Commands::Gateways(command) => host_proxy::gateway_cli::run(*command),
         Commands::HookClaude {
             db,
             usb,

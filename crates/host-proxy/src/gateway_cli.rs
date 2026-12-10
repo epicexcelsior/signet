@@ -1,13 +1,39 @@
 use crate::{
     audit::AuditLog,
     crypto::LocalSigner,
-    gateway::{GatewayCall, GatewayConfig},
+    gateway::{self, GatewayCall, GatewayConfig},
+    gh_issue_gate, git_gate,
+    live_env::{self, LiveConfig},
     playground::DEFAULT_PLAYGROUND,
+    sandbox, solana_gate,
     transport::{MockTuiTransport, SignetTransport, TuiDriver, UsbSerialTransport},
+    webhook_gate,
 };
 use clap::{Args, Subcommand};
 use signet_proto::{FrictionInput, PolicyConfig};
 use std::{ffi::OsString, path::PathBuf};
+
+#[derive(Args)]
+pub struct LiveArgs {
+    /// Load host configuration from ~/.config/signet-live.env.
+    #[arg(long)]
+    live: bool,
+    /// Use a private host configuration file at this path.
+    #[arg(long)]
+    live_env: Option<PathBuf>,
+}
+
+impl LiveArgs {
+    fn load(&self) -> Result<Option<(PathBuf, LiveConfig)>, String> {
+        if self.live || self.live_env.is_some() {
+            let path = live_env::config_path(self.live_env.as_deref())?;
+            let config = LiveConfig::load(&path)?;
+            Ok(Some((path, config)))
+        } else {
+            Ok(None)
+        }
+    }
+}
 
 #[derive(Args)]
 pub struct ApprovalArgs {
@@ -65,7 +91,7 @@ pub struct SolanaArgs {
     #[arg(long)]
     amount: String,
     #[arg(long)]
-    to: String,
+    to: Option<String>,
     #[arg(long, default_value = "devnet")]
     cluster: String,
     #[arg(long)]
@@ -76,7 +102,7 @@ impl SolanaArgs {
         GatewayCall::SolanaTransfer {
             asset: self.asset,
             amount: self.amount,
-            to: self.to,
+            to: self.to.unwrap_or_default(),
             cluster: self.cluster,
             blockhash: self.blockhash,
         }
@@ -92,6 +118,24 @@ pub enum GatewayClientCommand {
         force: bool,
     },
     SolanaTransfer(SolanaArgs),
+    GhIssueRead {
+        #[arg(long)]
+        issue: u64,
+    },
+    GhIssueComment {
+        #[arg(long)]
+        issue: u64,
+        #[arg(long, required_unless_present = "close")]
+        body: Option<String>,
+        #[arg(long)]
+        close: bool,
+    },
+    WebhookSend {
+        #[arg(long)]
+        channel: String,
+        #[arg(long)]
+        message: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -111,6 +155,8 @@ pub enum GatewayCommands {
         sim: bool,
         #[command(flatten)]
         approval: ApprovalArgs,
+        #[command(flatten)]
+        live: LiveArgs,
         #[arg(long)]
         reset: bool,
         #[arg(last = true, required = true)]
@@ -127,8 +173,8 @@ pub enum GatewayCommands {
     GitGate {
         #[arg(long)]
         repo: PathBuf,
-        #[arg(long)]
-        remote: String,
+        #[arg(long, required_unless_present_any = ["live", "live_env"])]
+        remote: Option<String>,
         #[arg(long, default_value = "main")]
         branch: String,
         #[arg(long)]
@@ -137,21 +183,60 @@ pub enum GatewayCommands {
         db: PathBuf,
         #[command(flatten)]
         approval: ApprovalArgs,
+        #[command(flatten)]
+        live: LiveArgs,
     },
     /// Construct and verify a signed Solana transaction offline by default.
     SolanaGate {
         #[command(flatten)]
         transfer: SolanaArgs,
-        #[arg(
-            long,
-            default_value = "/tmp/signet-playground/secrets/solana-devnet.json"
-        )]
-        keypair: PathBuf,
+        #[arg(long)]
+        keypair: Option<PathBuf>,
         /// Public sender pin; otherwise read sibling .pub without opening the secret.
         #[arg(long)]
         sender: Option<String>,
         #[arg(long)]
         broadcast_devnet: bool,
+        /// Fetch a live devnet blockhash when needed, then submit and confirm.
+        #[arg(long, conflicts_with = "broadcast_devnet")]
+        live_devnet: bool,
+        /// Public HTTPS RPC override. Put credential-bearing URLs in --live-env.
+        #[arg(long)]
+        rpc_url: Option<String>,
+        #[arg(long, default_value = "/tmp/signet-playground/audit.db")]
+        db: PathBuf,
+        #[command(flatten)]
+        approval: ApprovalArgs,
+        #[command(flatten)]
+        live: LiveArgs,
+    },
+    /// Read a GitHub issue or gate a comment or closure on a signed receipt.
+    GhIssueGate {
+        #[arg(long)]
+        repo: Option<String>,
+        #[arg(long)]
+        issue: u64,
+        #[arg(long, conflicts_with_all = ["comment", "close"])]
+        read_only: bool,
+        #[arg(long)]
+        comment: Option<String>,
+        #[arg(long)]
+        close: bool,
+        #[arg(long)]
+        live_env: Option<PathBuf>,
+        #[arg(long, default_value = "/tmp/signet-playground/audit.db")]
+        db: PathBuf,
+        #[command(flatten)]
+        approval: ApprovalArgs,
+    },
+    /// Deliver an approved message to the host-configured HTTPS webhook.
+    WebhookGate {
+        #[arg(long)]
+        channel: String,
+        #[arg(long)]
+        message: String,
+        #[arg(long)]
+        live_env: Option<PathBuf>,
         #[arg(long, default_value = "/tmp/signet-playground/audit.db")]
         db: PathBuf,
         #[command(flatten)]
@@ -182,15 +267,38 @@ pub fn run(command: GatewayCommands) -> Result<(), String> {
             socket,
             sim,
             mut approval,
+            live,
             reset,
             command,
         } => {
-            crate::sandbox::find_bwrap(std::env::var_os("PATH").as_deref())?;
-            if reset {
-                crate::playground::reset_playground(&playground)?;
-            }
+            sandbox::find_bwrap(std::env::var_os("PATH").as_deref())?;
             let socket = socket.unwrap_or_else(|| playground.join("sock/gateway.sock"));
+            let live = live.load()?;
+            let mut secrets = Vec::new();
+            if let Some((path, config)) = &live {
+                secrets.push(path.as_path());
+                secrets.extend(config.solana_keypair.as_deref());
+            }
+            sandbox::validate_live_secret_locations(&playground, &socket, &secrets, reset)?;
+            let lock = if reset {
+                let lock = crate::playground::lock_playground(&playground)?;
+                lock.reset()?;
+                if let Some((repo, pat)) = live
+                    .as_ref()
+                    .and_then(|(_, config)| config.gh_repo.as_deref().zip(config.gh_pat.as_deref()))
+                {
+                    lock.sync_live_github_worktree(repo, pat)?;
+                }
+                Some(lock)
+            } else {
+                None
+            };
             let gateway = if std::os::unix::net::UnixStream::connect(&socket).is_ok() {
+                if live.is_some() {
+                    return Err(
+                        "stop the existing gateway before loading a live configuration".into(),
+                    );
+                }
                 None
             } else {
                 if !sim && approval.usb.is_none() {
@@ -201,15 +309,19 @@ pub fn run(command: GatewayCommands) -> Result<(), String> {
                 if sim && approval.sim_key_file.is_none() {
                     approval.sim_key_file = Some(playground.join("secrets/sim.key"));
                 }
-                Some(crate::gateway::spawn_gateway(
-                    GatewayConfig {
-                        playground: playground.clone(),
-                        socket: socket.clone(),
-                    },
-                    approval.transport()?,
-                )?)
+                let config = GatewayConfig {
+                    playground: playground.clone(),
+                    socket: socket.clone(),
+                    live: live.as_ref().map(|(_, config)| config.clone()),
+                };
+                let transport = approval.transport()?;
+                Some(match lock {
+                    Some(lock) => gateway::spawn_gateway_locked(config, transport, lock)?,
+                    None => gateway::spawn_gateway(config, transport)?,
+                })
             };
-            let status = crate::sandbox::run_sandbox(&playground, &socket, &command)?;
+            let status =
+                sandbox::run_sandbox_with_secrets(&playground, &socket, &command, &secrets)?;
             drop(gateway);
             if !status.success() {
                 return Err(format!("sandbox command exited with {status}"));
@@ -224,6 +336,19 @@ pub fn run(command: GatewayCommands) -> Result<(), String> {
                     GatewayCall::GitPush { branch, force }
                 }
                 GatewayClientCommand::SolanaTransfer(args) => args.call(),
+                GatewayClientCommand::GhIssueRead { issue } => {
+                    GatewayCall::GhIssueRead { number: issue }
+                }
+                GatewayClientCommand::GhIssueComment { issue, body, close } => {
+                    GatewayCall::GhIssueComment {
+                        number: issue,
+                        body: body.unwrap_or_default(),
+                        close,
+                    }
+                }
+                GatewayClientCommand::WebhookSend { channel, message } => {
+                    GatewayCall::WebhookSend { channel, message }
+                }
             };
             println!("{}", crate::gateway::gateway_call(&socket, &call)?);
         }
@@ -234,52 +359,190 @@ pub fn run(command: GatewayCommands) -> Result<(), String> {
             force,
             db,
             approval,
+            live,
         } => {
-            let action = crate::git_gate::GitPush::prepare(&repo, &remote, &branch, force)?;
+            let live = live.load()?.map(|(_, config)| config);
+            let remote = remote
+                .or_else(|| {
+                    live.as_ref()?
+                        .gh_repo
+                        .as_ref()
+                        .map(|repo| format!("https://github.com/{repo}.git"))
+                })
+                .ok_or("pass --remote or configure SIGNET_GH_REPO")?;
+            let pat = live.as_ref().and_then(|config| config.gh_pat.as_deref());
+            let action = git_gate::GitPush::prepare(&repo, &remote, &branch, force)?;
             let mut transport = approval.transport()?;
-            let head = crate::git_gate::request_and_execute_git_push(
+            let head = git_gate::request_and_execute_git_push_with_pat(
                 &action,
+                pat,
                 transport.as_mut(),
                 &open_audit(db)?,
             )?;
-            println!("{}", serde_json::json!({"head":head}));
+            if let Some(url) = pat.and_then(|_| git_gate::github_commit_url(&remote, &head)) {
+                println!(
+                    "{}",
+                    serde_json::json!({"head":head,"commit_url":url,"live":true})
+                );
+            } else {
+                println!("{}", serde_json::json!({"head":head}));
+            }
         }
         GatewayCommands::SolanaGate {
             transfer,
             keypair,
             sender,
             broadcast_devnet,
+            live_devnet,
+            rpc_url,
             db,
             approval,
+            live,
         } => {
+            let live = live.load()?.map(|(_, config)| config);
+            let live_keypair = live
+                .as_ref()
+                .and_then(|config| config.solana_keypair.as_ref());
+            let confirm = live_devnet || live_keypair.is_some();
+            if let Some(url) = &rpc_url {
+                live_env::https_host(url)?;
+                if !confirm || url.contains(['?', '#']) {
+                    return Err("--rpc-url requires live devnet and a public HTTPS URL; use SIGNET_SOLANA_RPC for credentials".into());
+                }
+            }
             if broadcast_devnet {
-                crate::solana_gate::validate_devnet_broadcast(
+                solana_gate::validate_devnet_broadcast(
                     &transfer.cluster,
                     transfer.blockhash.as_deref(),
                 )?;
             }
+            let keypair = keypair
+                .or_else(|| live_keypair.cloned())
+                .unwrap_or_else(|| {
+                    PathBuf::from(DEFAULT_PLAYGROUND).join("secrets/solana-devnet.json")
+                });
+            let to = transfer
+                .to
+                .as_deref()
+                .or_else(|| live.as_ref()?.solana_recipient.as_deref())
+                .ok_or("pass --to or configure SIGNET_SOLANA_RECIPIENT")?;
             let sender = match sender {
-                Some(value) => crate::solana_gate::public_key(&value)?,
-                None => crate::solana_gate::read_sender(&keypair.with_extension("pub"))?,
+                Some(value) => solana_gate::public_key(&value)?,
+                None if confirm => solana_gate::read_keypair_sender(&keypair)?,
+                None => solana_gate::read_sender(&keypair.with_extension("pub"))?,
             };
-            let action = crate::solana_gate::SolanaTransfer::new(
+            let rpc_url = rpc_url
+                .as_deref()
+                .or_else(|| live.as_ref().map(|config| config.solana_rpc.as_str()))
+                .unwrap_or(live_env::DEFAULT_SOLANA_RPC);
+            let blockhash = if confirm {
+                solana_gate::validate_host_keypair_file(&keypair)?;
+                Some(solana_gate::prepare_live_blockhash(
+                    rpc_url,
+                    &transfer.cluster,
+                    transfer.blockhash.as_deref(),
+                )?)
+            } else {
+                transfer.blockhash
+            };
+            let action = solana_gate::SolanaTransfer::new(
                 &transfer.asset,
                 &transfer.amount,
-                &transfer.to,
+                to,
                 &transfer.cluster,
                 sender,
-                transfer.blockhash.as_deref(),
+                blockhash.as_deref(),
             )?;
             let mut transport = approval.transport()?;
-            let result = crate::solana_gate::request_and_execute_solana_with_submission(
+            let audit = open_audit(db)?;
+            let result = if confirm {
+                solana_gate::request_and_execute_live_solana(
+                    &action,
+                    &keypair,
+                    rpc_url,
+                    transport.as_mut(),
+                    &audit,
+                )?
+            } else {
+                solana_gate::request_and_execute_solana_with_submission(
+                    &action,
+                    &keypair,
+                    transport.as_mut(),
+                    &audit,
+                    broadcast_devnet,
+                    solana_gate::broadcast_devnet,
+                )?
+            };
+            result.write_json(&mut std::io::stdout().lock())?;
+        }
+        GatewayCommands::GhIssueGate {
+            repo,
+            issue,
+            read_only,
+            comment,
+            close,
+            live_env: path,
+            db,
+            approval,
+        } => {
+            let live = if path.is_some() || !read_only || repo.is_none() {
+                Some(LiveConfig::load(&live_env::config_path(path.as_deref())?)?)
+            } else {
+                None
+            };
+            let repo = repo
+                .as_deref()
+                .or_else(|| live.as_ref()?.gh_repo.as_deref())
+                .ok_or("pass --repo or configure SIGNET_GH_REPO")?;
+            let pat = live.as_ref().and_then(|config| config.gh_pat.as_deref());
+            let audit = open_audit(db)?;
+            if read_only {
+                let result = gateway::observe_github_issue(repo, issue, pat, &audit)?;
+                println!(
+                    "{}",
+                    serde_json::to_string(&result).map_err(|e| e.to_string())?
+                );
+            } else {
+                let pat = pat.ok_or("configure SIGNET_GH_PAT for GitHub issue writes")?;
+                let action =
+                    gh_issue_gate::GhIssueAction::new(repo, issue, comment.as_deref(), close)?;
+                let mut transport = approval.transport()?;
+                let result = gh_issue_gate::request_and_execute_gh_issue_with(
+                    &action,
+                    transport.as_mut(),
+                    &audit,
+                    |action| gh_issue_gate::execute_github_issue_api(action, pat),
+                )?;
+                println!(
+                    "{}",
+                    serde_json::to_string(&result).map_err(|e| e.to_string())?
+                );
+            }
+        }
+        GatewayCommands::WebhookGate {
+            channel,
+            message,
+            live_env: path,
+            db,
+            approval,
+        } => {
+            let live = LiveConfig::load(&live_env::config_path(path.as_deref())?)?;
+            let url = live
+                .webhook_url
+                .as_deref()
+                .ok_or("configure SIGNET_WEBHOOK_URL for webhook delivery")?;
+            let action = webhook_gate::WebhookMessage::new(&channel, &message)?;
+            let mut transport = approval.transport()?;
+            let result = webhook_gate::request_and_execute_webhook_with(
                 &action,
-                &keypair,
                 transport.as_mut(),
                 &open_audit(db)?,
-                broadcast_devnet,
-                crate::solana_gate::broadcast_devnet,
+                |action| webhook_gate::post_webhook(url, action),
             )?;
-            result.write_json(&mut std::io::stdout().lock())?;
+            println!(
+                "{}",
+                serde_json::to_string(&result).map_err(|e| e.to_string())?
+            );
         }
         GatewayCommands::McpProxy {
             db,

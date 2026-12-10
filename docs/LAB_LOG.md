@@ -325,3 +325,20 @@ The USB cockpit approval flow and perfboard transfer remain pending. [Current sc
 ### PENDING ON SILICON
 
 - A single model-backed sandbox session still needs to demonstrate a live MCP/API action and the Git publish path with physical decisions. A confirmed Solana devnet transfer from the direct USB gateway remains unverified. [Demo sequence](SANDBOX_GATEWAYS.md#berlin-demo-sequence)
+
+## 2026-12-10 — Host-side live gateways
+
+### COMPILED / SIMULATED
+
+- `CARGO_NET_OFFLINE=true cargo test --workspace --locked` exited `0` with 110 tests. The original 99 tests passed. The added coverage exercised live config validation, Git PAT handling, kernel Bubblewrap isolation, curl argument confidentiality, issue and webhook approval gating, and Solana recovery fields.
+- `CARGO_NET_OFFLINE=true cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo fmt --all -- --check`, `CARGO_NET_OFFLINE=true cargo build --release --locked -p host-proxy --bin signet-proxy`, and `bash -n scripts/signet-run.sh` each exited `0`.
+- `git diff --exit-code cf0bca2 -- dabao-app/ crates/signet-proto/ docs/HARDWARE_PINOUT.md _refs/ Cargo.toml Cargo.lock crates/host-proxy/Cargo.toml` exited `0`.
+- The release binary read public issue `rust-lang/rust#31844` with `gh-issue-gate --read-only` using a fresh temporary audit DB. It exited `0` and returned the expected issue URL. The live Solana CLI reached a deliberate simulator `DENY` after devnet genesis and blockhash queries. The Solana command exited `1` with no signed transaction in stdout.
+
+### LIVE ON SILICON
+
+The host gateway verification used simulator receipts and Linux kernel namespaces.
+
+### PENDING ON SILICON
+
+Run the credentialed GitHub push, issue write, webhook delivery, and funded devnet confirmation with physical Dabao decisions. [Live gateway setup](SANDBOX_GATEWAYS.md#use-live-host-gateways)

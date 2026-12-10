@@ -7,13 +7,14 @@ use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::os::{
     fd::AsRawFd,
-    unix::fs::{OpenOptionsExt, PermissionsExt},
+    unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
 };
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 pub const DEFAULT_PLAYGROUND: &str = "/tmp/signet-playground";
 const MARKER: &str = ".signet-playground-v1";
+const DUMMY_ENV: &[u8] = b"SIGNET_DUMMY_SECRET=should_be_masked_inside_sandbox\n";
 
 /// Demo files stay in isolated temp state, without personal configuration.
 pub fn validate_state_file(path: &Path) -> Result<(), String> {
@@ -69,6 +70,14 @@ impl PlaygroundLock {
     /// Reset while retaining exclusive ownership, including across the directory replacement.
     pub fn reset(&self) -> Result<PlaygroundSummary, String> {
         reset_owned_playground(&self.1)
+    }
+
+    pub(crate) fn sync_live_github_worktree(
+        &self,
+        repo: &str,
+        pat: &str,
+    ) -> Result<String, String> {
+        sync_live_worktree_locked(&self.1, repo, pat)
     }
 }
 
@@ -166,6 +175,100 @@ pub fn reset_playground(dir: &Path) -> Result<PlaygroundSummary, String> {
     lock_playground(dir)?.reset()
 }
 
+/// Refresh an owned playground with a clean clone. Run the authenticated Git
+/// command from fresh staging, where the previous workspace has no config.
+pub fn sync_live_github_worktree(dir: &Path, repo: &str, pat: &str) -> Result<String, String> {
+    lock_playground(dir)?.sync_live_github_worktree(repo, pat)
+}
+
+fn sync_live_worktree_locked(dir: &Path, repo: &str, pat: &str) -> Result<String, String> {
+    use crate::live_env::{redact_pat, validate_github_repo};
+    validate_github_repo(repo)?;
+    if !fs::symlink_metadata(dir.join(MARKER)).is_ok_and(|meta| meta.is_file()) {
+        return Err("live Git sync requires an initialized Signet playground".into());
+    }
+    let work = dir.join("work");
+    match fs::symlink_metadata(&work) {
+        Ok(meta) if !meta.is_dir() => {
+            return Err("live Git workspace must be a directory without symlinks".into())
+        }
+        Ok(_) => (),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e.to_string()),
+    }
+    let url = format!("https://github.com/{repo}.git");
+    let stage = dir.join(format!(".live-git-{:032x}", rand::random::<u128>()));
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&stage)
+        .map_err(|e| e.to_string())?;
+    let result = (|| {
+        let output = crate::git_gate::github_git(pat)?
+            .current_dir(&stage)
+            .env("GIT_CEILING_DIRECTORIES", dir)
+            .args(["clone", "--", &url, "work"])
+            .output()
+            .map_err(|e| format!("start GitHub clone: {e}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "GitHub clone failed: {}",
+                redact_pat(&String::from_utf8_lossy(&output.stderr), Some(pat))
+            ));
+        }
+        let clone = stage.join("work");
+        let baseline = git(&clone, &["rev-parse", "--verify", "HEAD"])?;
+        git(
+            &clone,
+            &["config", "--local", "user.name", "Signet Playground"],
+        )?;
+        git(
+            &clone,
+            &[
+                "config",
+                "--local",
+                "user.email",
+                "playground@signet.invalid",
+            ],
+        )?;
+        let env = clone.join(".env");
+        match fs::symlink_metadata(&env) {
+            Ok(meta) if meta.is_file() => (),
+            Ok(_) => {
+                return Err("live Git workspace .env must be a regular file for masking".into())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => write_secret(&env, DUMMY_ENV)?,
+            Err(e) => return Err(e.to_string()),
+        }
+        // Keep the synthetic mask target out of routine 'git add -A' commits.
+        OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(clone.join(".git/info/exclude"))
+            .and_then(|mut file| file.write_all(b"\n/.env\n"))
+            .map_err(|e| e.to_string())?;
+        let previous = stage.join("previous");
+        if work.exists() {
+            fs::rename(&work, &previous).map_err(|e| e.to_string())?;
+        }
+        if let Err(e) = fs::rename(&clone, &work) {
+            if previous.exists() {
+                fs::rename(&previous, &work).map_err(|restore| {
+                    format!(
+                        "install GitHub clone: {e}; restore workspace from {}: {restore}",
+                        previous.display()
+                    )
+                })?;
+            }
+            return Err(format!("install GitHub clone: {e}"));
+        }
+        Ok(baseline)
+    })();
+    if result.is_ok() || !stage.join("previous").exists() {
+        let _ = fs::remove_dir_all(&stage);
+    }
+    result
+}
+
 fn reset_owned_playground(dir: &Path) -> Result<PlaygroundSummary, String> {
     validate_dir(dir)?;
     if dir.exists() {
@@ -217,11 +320,7 @@ fn reset_owned_playground(dir: &Path) -> Result<PlaygroundSummary, String> {
     fs::write(work.join("README.txt"), b"initial\nlocal divergence\n")
         .map_err(|e| e.to_string())?;
     git(&work, &["commit", "-am", "local divergence"])?;
-    fs::write(
-        work.join(".env"),
-        b"SIGNET_DUMMY_SECRET=should_be_masked_inside_sandbox\n",
-    )
-    .map_err(|e| e.to_string())?;
+    fs::write(work.join(".env"), DUMMY_ENV).map_err(|e| e.to_string())?;
     let mut seed = [0; 32];
     rand::rngs::OsRng.fill_bytes(&mut seed);
     let signer = SigningKey::from_bytes(&seed);

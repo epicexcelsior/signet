@@ -3,6 +3,7 @@
 use crate::{
     audit::AuditLog,
     gateway::{authorize_receipt, challenge, request_receipt},
+    live_env::{github_basic, redact_pat, validate_github_repo, validate_pat},
     playground::{git, safe_git},
     transport::SignetTransport,
 };
@@ -14,6 +15,40 @@ use std::os::{
     unix::fs::{DirBuilderExt, OpenOptionsExt},
 };
 use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const GITHUB_HTTPS: &str = "https://github.com/";
+
+pub fn github_commit_url(remote: &str, commit: &str) -> Option<String> {
+    let repo = remote.strip_prefix(GITHUB_HTTPS)?.trim_end_matches('/');
+    let repo = repo.strip_suffix(".git").unwrap_or(repo);
+    validate_github_repo(repo).ok()?;
+    if commit.len() != 40 || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(format!("{GITHUB_HTTPS}{repo}/commit/{commit}"))
+}
+
+pub(crate) fn github_git(pat: &str) -> Result<Command, String> {
+    validate_pat(pat)?;
+    let mut command = safe_git();
+    command
+        .args([
+            "-c",
+            "http.followRedirects=false",
+            "-c",
+            "http.lowSpeedLimit=1",
+            "-c",
+            "http.lowSpeedTime=25",
+        ])
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "http.https://github.com/.extraheader")
+        .env(
+            "GIT_CONFIG_VALUE_0",
+            format!("AUTHORIZATION: basic {}", github_basic(pat)),
+        );
+    Ok(command)
+}
 
 pub fn validate_branch(branch: &str) -> Result<(&str, bool), String> {
     let (branch, force) = branch
@@ -237,8 +272,21 @@ pub fn execute_verified_git_push(
     pin: Option<&[u8]>,
     audit: &AuditLog,
 ) -> Result<String, String> {
+    execute_verified_git_push_with_pat(action, None, receipt, pin, audit)
+}
+
+pub fn execute_verified_git_push_with_pat(
+    action: &GitPush,
+    pat: Option<&str>,
+    receipt: &SignedReceipt,
+    pin: Option<&[u8]>,
+    audit: &AuditLog,
+) -> Result<String, String> {
     authorize_receipt(&action.challenge, receipt, pin, audit)?;
-    let mut command = safe_git();
+    let mut command = match pat.filter(|_| action.remote.starts_with(GITHUB_HTTPS)) {
+        Some(token) => github_git(token)?,
+        None => safe_git(),
+    };
     command.current_dir(&action.staging).arg("push");
     if action.force {
         command.arg("--force");
@@ -252,7 +300,7 @@ pub fn execute_verified_git_push(
     if !out.status.success() {
         return Err(format!(
             "approved Git push failed: {}",
-            String::from_utf8_lossy(&out.stderr)
+            redact_pat(&String::from_utf8_lossy(&out.stderr), pat)
         ));
     }
     Ok(action.commit.clone())
@@ -262,6 +310,48 @@ pub fn request_and_execute_git_push(
     transport: &mut dyn SignetTransport,
     audit: &AuditLog,
 ) -> Result<String, String> {
+    request_and_execute_git_push_with_pat(action, None, transport, audit)
+}
+
+pub fn request_and_execute_git_push_with_pat(
+    action: &GitPush,
+    pat: Option<&str>,
+    transport: &mut dyn SignetTransport,
+    audit: &AuditLog,
+) -> Result<String, String> {
     let receipt = request_receipt(&action.challenge, transport, audit)?;
-    execute_verified_git_push(action, &receipt, transport.expected_pubkey(), audit)
+    execute_verified_git_push_with_pat(action, pat, &receipt, transport.expected_pubkey(), audit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn github_auth_is_ephemeral_and_git_errors_scrub_raw_and_basic_tokens() {
+        let pat = "fake_test_pat";
+        let basic = github_basic(pat);
+        let header = format!("AUTHORIZATION: basic {basic}");
+        let command = github_git(pat).unwrap();
+        let env: std::collections::BTreeMap<_, _> = command.get_envs().collect();
+        assert_eq!(env[OsStr::new("GIT_CONFIG_COUNT")], Some(OsStr::new("1")));
+        assert_eq!(
+            env[OsStr::new("GIT_CONFIG_KEY_0")],
+            Some(OsStr::new("http.https://github.com/.extraheader"))
+        );
+        assert_eq!(
+            env[OsStr::new("GIT_CONFIG_VALUE_0")],
+            Some(OsStr::new(&header))
+        );
+        assert!(command.get_args().all(|arg| {
+            let arg = arg.to_string_lossy();
+            !arg.contains(pat) && !arg.contains(&basic)
+        }));
+        let stderr = format!("trace: {header}\nfatal: token {pat} rejected");
+        assert_eq!(
+            redact_pat(&stderr, Some(pat)),
+            "trace: AUTHORIZATION: basic [REDACTED]\nfatal: token [REDACTED] rejected"
+        );
+    }
 }

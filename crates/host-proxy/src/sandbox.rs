@@ -26,6 +26,17 @@ pub fn sandbox_command(
     home: &Path,
     command: &[OsString],
 ) -> Result<Command, String> {
+    sandbox_command_with_secrets(playground, socket, exe, home, command, &[])
+}
+
+fn sandbox_command_with_secrets(
+    playground: &Path,
+    socket: &Path,
+    exe: &Path,
+    home: &Path,
+    command: &[OsString],
+    secrets: &[&Path],
+) -> Result<Command, String> {
     if command.is_empty() {
         return Err("sandbox requires a command after --".into());
     }
@@ -105,6 +116,16 @@ pub fn sandbox_command(
     for suffix in [".ssh", ".aws", ".config/solana"] {
         cmd.arg("--tmpfs").arg(home.join(suffix));
     }
+    validate_live_secret_locations(playground, socket, secrets, false)?;
+    for path in secrets {
+        let hidden = path.starts_with(home)
+            || ["/dev", "/proc", "/tmp", "/run", "/workspace"]
+                .iter()
+                .any(|root| path.starts_with(root));
+        if !hidden {
+            cmd.args(["--ro-bind", "/dev/null"]).arg(path);
+        }
+    }
     cmd.arg("--bind")
         .arg(work)
         .arg("/workspace")
@@ -165,13 +186,51 @@ pub fn run_sandbox(
     socket: &Path,
     command: &[OsString],
 ) -> Result<ExitStatus, String> {
+    run_sandbox_with_secrets(playground, socket, command, &[])
+}
+
+pub(crate) fn validate_live_secret_locations(
+    playground: &Path,
+    socket: &Path,
+    secrets: &[&Path],
+    reset: bool,
+) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    for path in secrets {
+        if path.starts_with(playground.join("work"))
+            || socket
+                .parent()
+                .is_some_and(|parent| path.starts_with(parent))
+            || (reset && path.starts_with(playground))
+        {
+            return Err(
+                "keep live credential files outside the mounted workspace and any reset directory"
+                    .into(),
+            );
+        }
+        if crate::live_env::host_file_metadata(path)?.nlink() != 1 {
+            return Err(
+                "live credential files must have no hard links before starting the sandbox".into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn run_sandbox_with_secrets(
+    playground: &Path,
+    socket: &Path,
+    command: &[OsString],
+    secrets: &[&Path],
+) -> Result<ExitStatus, String> {
     let home = std::env::var_os("HOME").ok_or("HOME is missing")?;
-    sandbox_command(
+    sandbox_command_with_secrets(
         playground,
         socket,
         &std::env::current_exe().map_err(|e| e.to_string())?,
         Path::new(&home),
         command,
+        secrets,
     )?
     .status()
     .map_err(|e| format!("sandbox launch failed: {e}"))

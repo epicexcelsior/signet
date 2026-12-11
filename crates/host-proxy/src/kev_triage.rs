@@ -210,6 +210,9 @@ impl KevClient {
         }
         Ok(Self { config })
     }
+    pub fn is_live(&self) -> bool {
+        self.config.url.is_some()
+    }
     pub fn assess(
         &self,
         action: &str,

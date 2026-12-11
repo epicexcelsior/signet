@@ -396,3 +396,33 @@ The operator scrolled through each request and held OK on Dabao.
 - Transfer Dabao from the breadboard to perfboard. [Perfboard procedure](PERFBOARD_GUIDE.md)
 - Wire and test Dabao-to-ESP32-C6 UART on `PC11`/`PB3` after Berlin. [Wiring and bring-up](HARDWARE_PINOUT.md)
 - Run the browser-driven Mission Control walkthrough in live mode with physical Dabao decisions and verify the external effects. [Mission Control walkthrough](SANDBOX_GATEWAYS.md#mission-control-dashboard)
+
+## 2026-12-11 — Bit Playdate Mission Control, OpenCode bwrap, Kev Radar, and Hostile Audit
+
+### COMPILED / SIMULATED
+
+- **Branch isolation:** Branched `feat/bit-playdate-opencode` from verified `master` (`8766336` untouched as instant Berlin fallback) via 4 strictly file-isolated parallel Codex (`gpt-6.1-sol`) workers merged cleanly with zero conflicts, followed by cross-module glue integration and a read-only `xhigh` Hostile Auditor gate.
+- **Animated 1-bit Bit OLED + `UiTick` + OWC slot 129 (`crates/signet-proto/`, `dabao-app/`):**
+  - Added canonical `no_std` 32×32 Bit sprites (`crates/signet-proto/src/bit_sprites.rs`) and 128×64 scene layout (`crates/signet-proto/src/oled_scene.rs`), exported 10 scaled 4× amber-on-black PNG previews under [docs/oled_previews/](oled_previews/README.md).
+  - Added additive `WireFrame::UiTick(UiTick)` + non-blocking Xous scalar telemetry (`SERVER_NAME_SIGNET_UI_TELEMETRY`) with off-thread CID resolution (`dabao-app/signet-vault/src/hardware.rs`) and whole-line atomic USB TX (`dabao-app/signet-comms/src/ndjson_tx.rs`).
+  - Rotated `SIGNET_SPEND_OWC_OFFSET` to slot `129` (`policy_epoch = 2`, `$5.00` = `500` ticks autonomous T0 ceiling) in `dabao-app/signet-vault/src/main.rs`.
+- **3D Tactile Playdate Light LCD Mission Control (`crates/host-proxy/src/cockpit.rs`, `cockpit_ui.html`):**
+  - Replaced local sprite tables with `signet_proto::bit_sprites` served via `GET /api/sprites` and asserted byte-for-byte identical to `cockpit_ui.html` (`served_sprites_match_every_offline_u32_row_and_animation_frame`).
+  - Wired live USB `UiTick` forwarding + idle draining (`crates/host-proxy/src/transport.rs`), `POST /api/usb/reconnect`, `POST /api/mode`, `GET /api/connectors`, and `XOUS MMU · 700MHZ BIO · RRAM OWC` popover.
+  - Verified 4 headless Chrome `1440×900` screenshots (`docs/cockpit_previews/cockpit_{idle,review,approved,stopped}.png`) with zero horizontal overflow (`scrollWidth == clientWidth`).
+- **OpenCode in `bwrap` + Kev One-Way Radar + Standardized Connectors (`crates/host-proxy/src/{llm_egress,kev_triage,connectors,mcp_proxy,sandbox,gateway,gateway_cli,main}.rs`):**
+  - Added allowlisted HTTPS CONNECT egress over a separate private Unix socket (`/run/signet/llm/egress.sock`) with DNS-resolution SSRF defense, `llm-bridge` in-sandbox loopback forwarder (`NO_PROXY=localhost,127.0.0.1,::1`), and `signet-proxy run-opencode-demo`.
+  - Added `POST /v1/systemone` Kev client + offline fallback with strict one-way fail-closed escalation (`escalate_tier`) and redacted metadata for live MCP calls.
+  - Added pure-stdlib `connectors.toml` parser/validator, receipt-gated `ConnectorCall` over `gateway.sock`, and `signet-proxy init-mcp` for OpenCode, Claude Code, Cursor, and Codex.
+- **Secret audit & opt-in window tiler (`docs/SECRET_AUDIT.md`, `scripts/signet-demo.sh`):**
+  - Audited full git history in [SECRET_AUDIT.md](SECRET_AUDIT.md) (zero PAT/Helius/OpenRouter/private-key leaks; conservative FAIL flagging existing live `ntfy.sh` topic URL in `docs/LAB_LOG.md:374` to confirm/rotate before making the repo public).
+  - Added opt-in `--arrange-windows` guarded by explicit interactive TTY `[y/N]` confirmation.
+- **Hostile Audit & Verification Commands (all exit `0` after fixing all 6 medium/low findings):**
+  - `rustc --edition 2021 --test dabao-app/signet-comms/src/ndjson_tx.rs -o /tmp/test_ndjson_tx && /tmp/test_ndjson_tx` — exit `0` (5/5 passed).
+  - `CARGO_NET_OFFLINE=true ./scripts/check_all.sh` — exit `0` (all 8/8 gates: workspace tests including 29 `cockpit_server`, 14 `opencode_kev_connectors`, 13 `host-proxy` unit, 12 `audit_fixes`, 19 `gateways_and_sandbox`, 10 `live_integrations`, 12 `golden_vectors`, 4 `oled_previews`; clippy `-D warnings`; `cargo fmt --check`; bash syntax; 9-case independent crypto proof; Berlin sim demo; 7-entrypoint HAL barrier check; clean `_refs/xous-core`).
+  - `CARGO_NET_OFFLINE=true cargo build --release --locked -p host-proxy --bin signet-proxy` — exit `0`.
+  - `CARGO_NET_OFFLINE=true ./scripts/flash_dabao.sh signet --hw-all --build-only` — exit `0` (`apps.uf2` 1.4M, `loader.uf2` 237K, `xous.uf2` 2.3M; `_refs/xous-core` clean; board NOT flashed).
+
+### PENDING ON SILICON
+
+- Flash `apps.uf2` from `feat/bit-playdate-opencode` (`./scripts/flash_dabao.sh signet --hw-all`) and verify animated Bit on the 128×64 OLED, live ALPS knob `ui_tick` mirroring in Mission Control, OWC slot `129` (`$5.00` cap, `policy_epoch = 2`), rising/descending piezo chimes, and live sandboxed OpenCode against GitHub Issue #1.

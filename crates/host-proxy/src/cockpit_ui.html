@@ -1417,24 +1417,26 @@ function drawLcdText(context, value, x, y) {
 }
 function drawDisplay() {
   const s = state;
-  const tick = s?.mode === 'usb' ? s.ui_tick : null;
-  const kind = tick && Object.hasOwn(BIT_SPRITES, tick.state) ? tick.state : bitState(s);
+  const connected = s?.device_connected !== false;
+  const stopped = !s?.armed || s?.receipt?.decision === 'KILL_SWITCH' || !connected;
+  const tick = s?.mode === 'usb' && connected && !stopped ? s.ui_tick : null;
+  const kind = stopped ? 'stopped' : tick && Object.hasOwn(BIT_SPRITES, tick.state) ? tick.state : bitState(s);
   const frames = sprites[kind];
-  const phase = Number.isSafeInteger(tick?.anim_frame) && tick.anim_frame >= 0 ? tick.anim_frame : 0;
-  const frame = frames[(phase + animationFrame) % frames.length];
+  const hasDeviceFrame = tick && Number.isSafeInteger(tick.anim_frame) && tick.anim_frame >= 0;
+  const frame = frames[(hasDeviceFrame ? tick.anim_frame : animationFrame) % frames.length];
   const screen = $('bit-screen').getContext('2d');
   screen.fillStyle = '#080b08'; screen.fillRect(0, 0, 128, 64);
   screen.fillStyle = '#FFBE57';
   drawSprite(screen, frame, 3, 16);
   const lines = [];
   if (s?.mode === 'usb') {
-    lines.push('DABAO / USB', tick ? String(tick.state).toUpperCase() : 'OLED ON DEVICE');
+    lines.push('DABAO / USB', !connected ? 'LINK UNAVAILABLE' : !s?.armed ? 'STOP ACTIVE' : tick ? String(tick.state).toUpperCase() : 'OLED ON DEVICE');
     if (tick) {
       const provided = Array.isArray(tick.lines) ? tick.lines : [];
       lines.push(...provided.slice(0, 3));
-      lines.push('LINE ' + ((tick.scroll_idx || 0) + 1) + '/' + (tick.scroll_total || 0));
+      if (tick.scroll_total > 0) lines.push('LINE ' + (tick.scroll_idx || 0) + '/' + tick.scroll_total);
     } else {
-      lines.push(s.device_connected === false ? 'LINK UNAVAILABLE' : s.pending ? 'PHYSICAL REVIEW' : s.armed ? 'ARMED' : 'STOP ACTIVE');
+      lines.push(!connected ? 'RECONNECT USB' : s.pending ? 'PHYSICAL REVIEW' : s.armed ? 'ARMED' : 'FAIL CLOSED');
       lines.push('UI TICK PENDING');
     }
   } else {

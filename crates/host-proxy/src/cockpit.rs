@@ -572,6 +572,7 @@ pub fn spawn_cockpit_server(config: CockpitConfig) -> Result<CockpitServerHandle
                             Err(e) if state.device_connected => {
                                 state.device_connected = false;
                                 state.armed = false;
+                                state.ui_tick = Value::Null;
                                 state.log(format!("Heartbeat failed: {e}"));
                             }
                             Err(_) => {}
@@ -700,9 +701,36 @@ impl SignetTransport for BrowserTransport<'_> {
                 sim.policy_mut().set_armed(state.armed);
                 let verdict = sim.policy_mut().evaluate(&req, now_ms());
                 if let Ok(v) = verdict {
+                    let mut effective_tier = v.effective_tier;
+                    if live_kev_decision.is_none() && state.policy_mode == "lease_kev" {
+                        let summary = req.summary_lines.join(" | ");
+                        let offline =
+                            kev_triage::evaluate_offline("cockpit", &req.challenge_id, &summary);
+                        // Apply one-way upward escalation BEFORE creating the
+                        // FrictionSession so radar, prompt, and receipt agree.
+                        effective_tier = effective_tier.max(offline.suggested_tier);
+                        if effective_tier == RiskTier::T3 {
+                            let risk_percent = if offline.risk_percent > 0 {
+                                offline.risk_percent
+                            } else {
+                                91
+                            };
+                            state.kev = json!({
+                                "status": "escalating",
+                                "risk_percent": risk_percent,
+                                "tier": effective_tier.as_str(),
+                                "reason": if offline.risk_percent > 0 {
+                                    offline.reason
+                                } else {
+                                    "Offline Kev radar: device policy requires T3 review; no lease bypass".into()
+                                },
+                                "source": offline.source,
+                            });
+                        }
+                    }
                     let lines = MockTuiTransport::build_display_lines(&req, v.reason);
                     let session = FrictionSession::new(
-                        v.effective_tier,
+                        effective_tier,
                         state.armed,
                         lines.len(),
                         req.confirm_code.as_deref(),
@@ -715,31 +743,6 @@ impl SignetTransport for BrowserTransport<'_> {
                         session: Some(session),
                         cancelled_by_stop: false,
                     });
-                    if live_kev_decision.is_none() && state.policy_mode == "lease_kev" {
-                        let summary = req.summary_lines.join(" | ");
-                        let offline =
-                            kev_triage::evaluate_offline("cockpit", &req.challenge_id, &summary);
-                        if v.effective_tier == RiskTier::T3
-                            || offline.suggested_tier >= RiskTier::T3
-                        {
-                            let risk_percent = if offline.risk_percent > 0 {
-                                offline.risk_percent
-                            } else {
-                                91
-                            };
-                            state.kev = json!({
-                                "status": "escalating",
-                                "risk_percent": risk_percent,
-                                "tier": v.effective_tier.max(offline.suggested_tier).as_str(),
-                                "reason": if offline.risk_percent > 0 {
-                                    offline.reason
-                                } else {
-                                    "Offline Kev radar: device policy requires T3 review; no lease bypass".into()
-                                },
-                                "source": offline.source,
-                            });
-                        }
-                    }
                     state.pipeline = ["pass", "pass", "pass", "active", "active"];
                     state.publish("pipeline");
                     self.shared.changed.notify_all();
@@ -1842,6 +1845,7 @@ fn route_post(req: Request, shared: &Arc<Shared>, engine: Arc<Mutex<Engine>>) ->
             Err(error) => {
                 state.device_connected = false;
                 state.armed = false;
+                state.ui_tick = Value::Null;
                 let error = state.redact(format!("USB reconnect failed: {error}"));
                 state.error = Some(error.clone());
                 state.log(error);

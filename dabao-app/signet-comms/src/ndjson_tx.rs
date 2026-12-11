@@ -12,10 +12,10 @@ pub fn send_line(
     serial: &impl SerialTx,
     bytes: &[u8],
     tx: &Mutex<()>,
-    dirty: &Mutex<bool>,
+    pending: &Mutex<Vec<u8>>,
     telemetry: bool,
 ) -> bool {
-    // Telemetry never waits behind a receipt. The guard owns all short writes.
+    // Telemetry never waits behind a receipt. The guard owns all whole-line writes.
     let guard = if telemetry {
         tx.try_lock().ok()
     } else {
@@ -24,41 +24,79 @@ pub fn send_line(
     let Some(_guard) = guard else {
         return false;
     };
-    let Ok(mut dirty) = dirty.lock() else {
+    let Ok(mut pending) = pending.lock() else {
         return false;
     };
     if !serial.configured() {
+        pending.clear();
         return false;
     }
-    // Delimit an interrupted line before another frame, including a receipt.
-    if *dirty {
-        if serial.send(b"\n") != Ok(1) {
-            return false;
+    // Finish any previously started line before starting another frame so a
+    // truncated JSON prefix is never emitted before a receipt or pong.
+    if !pending.is_empty() {
+        let mut p_off = 0;
+        let mut p_stalls = 0;
+        let p_deadline = serial.elapsed_ms().saturating_add(250);
+        while p_off < pending.len() {
+            if serial.elapsed_ms() > p_deadline || !serial.configured() {
+                if !serial.configured() {
+                    pending.clear();
+                } else {
+                    pending.drain(..p_off);
+                }
+                return false;
+            }
+            match serial.send(&pending[p_off..]) {
+                Ok(0) if p_stalls < 64 && serial.configured() => {
+                    p_stalls += 1;
+                    if serial.sleep_ms(2).is_err() {
+                        pending.drain(..p_off);
+                        return false;
+                    }
+                }
+                Ok(n) if n > 0 && n <= pending.len() - p_off => p_off += n,
+                _ => {
+                    if !serial.configured() {
+                        pending.clear();
+                    } else {
+                        pending.drain(..p_off);
+                    }
+                    return false;
+                }
+            }
         }
-        *dirty = false;
+        pending.clear();
     }
     let mut offset = 0;
     let mut stalls = 0;
-    let max_stalls = if telemetry { 2 } else { 64 };
-    let deadline = serial
-        .elapsed_ms()
-        .saturating_add(if telemetry { 8 } else { 250 });
+    let start = serial.elapsed_ms();
     while offset < bytes.len() {
+        // Drop telemetry only BEFORE its first byte enters USB TX. Once byte 0
+        // is on the wire, finish the full NDJSON line so framing stays valid.
+        let started = offset > 0;
+        let max_stalls = if telemetry && !started { 2 } else { 64 };
+        let deadline = start.saturating_add(if telemetry && !started { 8 } else { 250 });
         if serial.elapsed_ms() > deadline {
-            *dirty = offset > 0;
+            if started && serial.configured() {
+                pending.extend_from_slice(&bytes[offset..]);
+            }
             return false;
         }
         match serial.send(&bytes[offset..]) {
             Ok(0) if stalls < max_stalls && serial.configured() => {
                 stalls += 1;
                 if serial.sleep_ms(2).is_err() {
-                    *dirty = offset > 0;
+                    if started && serial.configured() {
+                        pending.extend_from_slice(&bytes[offset..]);
+                    }
                     return false;
                 }
             }
             Ok(n) if n > 0 && n <= bytes.len() - offset => offset += n,
             _ => {
-                *dirty = offset > 0;
+                if started && serial.configured() {
+                    pending.extend_from_slice(&bytes[offset..]);
+                }
                 return false;
             }
         }
@@ -121,12 +159,12 @@ mod tests {
     fn concurrent_short_writes_never_interleave_lines() {
         let serial = Fake::new(&[]);
         let tx = Mutex::new(());
-        let dirty = Mutex::new(false);
+        let pending = Mutex::new(Vec::new());
         let a = b"{\"frame\":\"pong\"}\n";
         let b = b"{\"frame\":\"receipt\"}\n";
         std::thread::scope(|s| {
-            s.spawn(|| assert!(send_line(&serial, a, &tx, &dirty, false)));
-            s.spawn(|| assert!(send_line(&serial, b, &tx, &dirty, false)));
+            s.spawn(|| assert!(send_line(&serial, a, &tx, &pending, false)));
+            s.spawn(|| assert!(send_line(&serial, b, &tx, &pending, false)));
         });
         let bytes = serial.bytes.lock().unwrap();
         assert!(
@@ -144,22 +182,31 @@ mod tests {
             &serial,
             b"tick\n",
             &tx,
-            &Mutex::new(false),
+            &Mutex::new(Vec::new()),
             true
         ));
         assert!(serial.bytes.lock().unwrap().is_empty());
     }
 
     #[test]
-    fn partial_telemetry_is_delimited_before_next_receipt() {
+    fn started_telemetry_finishes_whole_line_before_next_receipt() {
         let serial = Fake::new(&[2, 0, 0, 0]);
         let tx = Mutex::new(());
-        let dirty = Mutex::new(false);
-        assert!(!send_line(&serial, b"tick\n", &tx, &dirty, true));
-        assert_eq!(serial.elapsed_ms(), 4);
-        assert!(send_line(&serial, b"receipt\n", &tx, &dirty, false));
-        assert_eq!(*serial.bytes.lock().unwrap(), b"ti\nreceipt\n");
-        assert!(!*dirty.lock().unwrap());
+        let pending = Mutex::new(Vec::new());
+        assert!(send_line(&serial, b"tick\n", &tx, &pending, true));
+        assert!(send_line(&serial, b"receipt\n", &tx, &pending, false));
+        assert_eq!(*serial.bytes.lock().unwrap(), b"tick\nreceipt\n");
+        assert!(pending.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn telemetry_drops_before_first_byte_on_backpressure() {
+        let serial = Fake::new(&[0, 0, 0, 0]);
+        let tx = Mutex::new(());
+        let pending = Mutex::new(Vec::new());
+        assert!(!send_line(&serial, b"tick\n", &tx, &pending, true));
+        assert!(serial.bytes.lock().unwrap().is_empty());
+        assert!(pending.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -170,7 +217,7 @@ mod tests {
             &serial,
             b"tick\n",
             &Mutex::new(()),
-            &Mutex::new(false),
+            &Mutex::new(Vec::new()),
             true
         ));
         assert!(serial.bytes.lock().unwrap().is_empty());

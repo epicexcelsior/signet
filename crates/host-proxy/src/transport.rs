@@ -818,17 +818,28 @@ fn exchange_serial_frame(
     }
     write_all_deadline(serial, &request, deadline).map_err(|e| format!("write failed: {e}"))?;
     let mut rx_buf = Vec::new();
+    let mut resync_used = false;
     loop {
         let line = read_line_deadline(serial, &mut rx_buf, deadline)
             .map_err(|e| format!("read failed: {e}"))?;
         let line = std::str::from_utf8(&line).map_err(|e| format!("invalid frame UTF-8: {e}"))?;
-        match UsbSerialTransport::decode_ndjson_frame(line)? {
-            WireFrame::UiTick(tick) => {
+        match UsbSerialTransport::decode_ndjson_frame(line) {
+            Ok(WireFrame::UiTick(tick)) => {
                 if let Some(sink) = ui_tick_sink {
                     sink(tick);
                 }
             }
-            other => return Ok(other),
+            Ok(other) => return Ok(other),
+            Err(err) => {
+                // TCIFLUSH can slice the prefix of an in-flight unsolicited ui_tick,
+                // leaving a single non-object tail fragment before the real reply.
+                let trimmed = line.trim_start();
+                if !resync_used && !trimmed.starts_with('{') {
+                    resync_used = true;
+                    continue;
+                }
+                return Err(err);
+            }
         }
     }
 }
@@ -1131,5 +1142,76 @@ mod tests {
         assert_eq!(ticks[0].scroll_idx, 1);
         assert_eq!(ticks[1].state, "t3_escalation");
         assert_eq!(ticks[1].scroll_idx, 2);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn usb_serial_resyncs_single_flushed_tick_tail_and_still_rejects_malformed_json() {
+        use std::os::fd::FromRawFd;
+
+        let open_pty = || {
+            let fd = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+            assert!(fd >= 0);
+            let master = unsafe { File::from_raw_fd(fd) };
+            assert_eq!(unsafe { libc::grantpt(fd) }, 0);
+            assert_eq!(unsafe { libc::unlockpt(fd) }, 0);
+            let mut name = [0i8; 128];
+            assert_eq!(
+                unsafe { libc::ptsname_r(fd, name.as_mut_ptr(), name.len()) },
+                0
+            );
+            let slave_path = unsafe { std::ffi::CStr::from_ptr(name.as_ptr()) }
+                .to_str()
+                .unwrap()
+                .to_owned();
+            let keep_slave = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&slave_path)
+                .unwrap();
+            (master, keep_slave, slave_path)
+        };
+
+        // 1. Mid-line tail fragment left after TCIFLUSH before a valid Pong recovers cleanly.
+        let (master, _slave, slave_path) = open_pty();
+        let peer_master = master.try_clone().unwrap();
+        let peer = std::thread::spawn(move || {
+            let mut reader = BufReader::new(peer_master.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let mut writer = peer_master;
+            let payload = concat!(
+                r#""armed":true,"anim_frame":1}"#,
+                "\n",
+                r#"{"frame":"pong","v":1,"armed":true,"cumulative_spent_micro_usdc":10000,"device_ts_ms":7}"#,
+                "\n"
+            );
+            writer.write_all(payload.as_bytes()).unwrap();
+            writer.flush().unwrap();
+        });
+        let mut transport = UsbSerialTransport::new(slave_path).with_timeout_ms(2_000);
+        let pong = transport.ping().unwrap();
+        peer.join().unwrap();
+        drop(master);
+        assert!(pong.armed);
+        assert_eq!(pong.cumulative_spent_micro_usdc, 10_000);
+
+        // 2. A malformed JSON object starting with '{' still fails closed immediately.
+        let (master2, _slave2, slave_path2) = open_pty();
+        let peer_master2 = master2.try_clone().unwrap();
+        let peer2 = std::thread::spawn(move || {
+            let mut reader = BufReader::new(peer_master2.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let mut writer = peer_master2;
+            writer
+                .write_all(b"{\"frame\":\"pong\",\"bad\":}\n")
+                .unwrap();
+            writer.flush().unwrap();
+        });
+        let mut transport2 = UsbSerialTransport::new(slave_path2).with_timeout_ms(2_000);
+        assert!(transport2.ping().is_err());
+        peer2.join().unwrap();
+        drop(master2);
     }
 }

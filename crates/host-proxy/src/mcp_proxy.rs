@@ -232,15 +232,46 @@ fn handle_agent_line(
             }
         };
         let decision = kev.map(|client| {
-            crate::kev_triage::escalate_tier(
-                tier.unwrap_or(RiskTier::T0),
-                client.assess(
-                    "tools/call",
-                    value["params"]["name"].as_str().unwrap_or("?"),
+            let tool_name = value["params"]["name"].as_str().unwrap_or("?");
+            let base_floor = tier.unwrap_or(RiskTier::T0);
+            if client.is_live() {
+                // Never exfiltrate raw MCP argument values to an external Kev
+                // server before physical approval. Run local deterministic
+                // checks on the host and send only bounded metadata + digest.
+                let offline = crate::kev_triage::evaluate_offline(
+                    tool_name,
+                    &value["params"]["arguments"].to_string(),
                     "MCP tool request",
-                    &value["params"]["arguments"],
-                ),
-            )
+                );
+                let mut arg_keys: Vec<&str> = value["params"]["arguments"]
+                    .as_object()
+                    .map(|m| m.keys().take(16).map(String::as_str).collect())
+                    .unwrap_or_default();
+                arg_keys.sort_unstable();
+                let digest = hex::encode(signet_proto::keccak256(
+                    json!(["SIGNET_MCP_CALL_V1", &value]).to_string().as_bytes(),
+                ));
+                let meta = json!({
+                    "deterministic_tier": base_floor.as_str(),
+                    "arg_keys": arg_keys,
+                    "action_hash": digest,
+                });
+                let floor = base_floor.max(offline.suggested_tier);
+                crate::kev_triage::escalate_tier(
+                    floor,
+                    client.assess("tools/call", tool_name, "MCP tool metadata", &meta),
+                )
+            } else {
+                crate::kev_triage::escalate_tier(
+                    base_floor,
+                    client.assess(
+                        "tools/call",
+                        tool_name,
+                        "MCP tool request",
+                        &value["params"]["arguments"],
+                    ),
+                )
+            }
         });
         if let Some(decision) = &decision {
             let mut observation = tool_challenge(&value, decision.effective_tier);

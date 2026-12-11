@@ -41,7 +41,7 @@ fn send_ndjson_line(
     tt: &ticktimer::Ticktimer,
     frame: &WireFrame,
     tx: &Mutex<()>,
-    dirty: &Mutex<bool>,
+    pending: &Mutex<Vec<u8>>,
     telemetry: bool,
 ) -> bool {
     let Ok(mut bytes) = serde_json::to_vec(frame) else {
@@ -52,10 +52,10 @@ fn send_ndjson_line(
     }
     bytes.push(b'\n');
 
-    ndjson_tx::send_line(&UsbTx { usb, tt }, &bytes, tx, dirty, telemetry)
+    ndjson_tx::send_line(&UsbTx { usb, tt }, &bytes, tx, pending, telemetry)
 }
 
-fn telemetry_loop(sid: xous::SID, tx: Arc<Mutex<()>>, dirty: Arc<Mutex<bool>>) {
+fn telemetry_loop(sid: xous::SID, tx: Arc<Mutex<()>>, pending: Arc<Mutex<Vec<u8>>>) {
     let tt = ticktimer::Ticktimer::new().expect("telemetry ticktimer");
     let usb = UsbHid::new();
     loop {
@@ -94,9 +94,8 @@ fn telemetry_loop(sid: xous::SID, tx: Arc<Mutex<()>>, dirty: Arc<Mutex<bool>>) {
             },
             spent_micro_usdc: Some(u64::from(tick.spent_owc_ticks) * OWC_QUANTUM_MICRO_USDC),
         });
-        // At most two backpressure delays (4 ms). Queue-full or disconnected
-        // telemetry is dropped; it never enters the vault's receipt path.
-        let _ = send_ndjson_line(&usb, &tt, &frame, &tx, &dirty, true);
+        // Drops before byte 0 on backpressure; once started, finishes the line.
+        let _ = send_ndjson_line(&usb, &tt, &frame, &tx, &pending, true);
     }
 }
 
@@ -136,9 +135,9 @@ fn main() -> ! {
         .register_name(SERVER_NAME_SIGNET_UI_TELEMETRY, Some(1))
         .expect("signet-comms: telemetry registration failed");
     let tx = Arc::new(Mutex::new(()));
-    let dirty = Arc::new(Mutex::new(false));
-    let (telemetry_tx, telemetry_dirty) = (Arc::clone(&tx), Arc::clone(&dirty));
-    std::thread::spawn(move || telemetry_loop(telemetry_sid, telemetry_tx, telemetry_dirty));
+    let pending = Arc::new(Mutex::new(Vec::new()));
+    let (telemetry_tx, telemetry_pending) = (Arc::clone(&tx), Arc::clone(&pending));
+    std::thread::spawn(move || telemetry_loop(telemetry_sid, telemetry_tx, telemetry_pending));
     #[cfg(feature = "board-dabao")]
     {
         signet_oled::wait_for_hal();
@@ -203,7 +202,7 @@ fn main() -> ! {
                     let sent = forward_to_vault(vault_cid, VaultOpcode::Ping, &line_buf, 0)
                         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
                         .is_some_and(|pong| {
-                            send_ndjson_line(&usb, &tt, &WireFrame::Pong(pong), &tx, &dirty, false)
+                            send_ndjson_line(&usb, &tt, &WireFrame::Pong(pong), &tx, &pending, false)
                         });
                     last_host_activity_ms = sent.then_some(now_ms);
                 }
@@ -223,7 +222,7 @@ fn main() -> ! {
                                 &tt,
                                 &WireFrame::Receipt(receipt),
                                 &tx,
-                                &dirty,
+                                &pending,
                                 false,
                             )
                         });

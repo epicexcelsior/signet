@@ -12,18 +12,36 @@ use signet_proto::{
     bit_sprites::BitAnimState, oled_scene::Scene, ChallengeRequest, Decision, FrictionInput,
     FrictionSession, RiskTier, OWC_QUANTUM_MICRO_USDC,
 };
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
 use ticktimer::Ticktimer;
 
-#[derive(Default)]
+const UNCONNECTED_CID: usize = usize::MAX;
+
 pub struct UiState {
-    telemetry_cid: Option<xous::CID>,
-    last_lookup_ms: Option<u64>,
+    telemetry_cid: Arc<AtomicUsize>,
     next_frame_ms: u64,
     anim_frame: u8,
     last_armed: Option<bool>,
     spent: u64,
     cap: u64,
     result: Option<(Decision, RiskTier, u64)>,
+}
+
+impl Default for UiState {
+    fn default() -> Self {
+        Self {
+            telemetry_cid: Arc::new(AtomicUsize::new(UNCONNECTED_CID)),
+            next_frame_ms: 0,
+            anim_frame: 0,
+            last_armed: None,
+            spent: 0,
+            cap: 0,
+            result: None,
+        }
+    }
 }
 
 impl UiState {
@@ -86,8 +104,30 @@ impl Hardware {
             });
             tx
         };
+        let ui = UiState::default();
+        // Resolve/reconnect telemetry on a dedicated background thread so the
+        // input/signing thread never calls synchronous XousNames::request_connection.
+        let telemetry_slot = Arc::clone(&ui.telemetry_cid);
+        std::thread::spawn(move || {
+            let Ok(tt) = Ticktimer::new() else {
+                return;
+            };
+            let Ok(xns) = xous_names::XousNames::new() else {
+                return;
+            };
+            loop {
+                if telemetry_slot.load(Ordering::Acquire) == UNCONNECTED_CID {
+                    if let Ok(cid) = xns.request_connection(SERVER_NAME_SIGNET_UI_TELEMETRY) {
+                        telemetry_slot.store(cid as usize, Ordering::Release);
+                    }
+                }
+                if tt.sleep_ms(500).is_err() {
+                    break;
+                }
+            }
+        });
         Self {
-            ui: UiState::default(),
+            ui,
             #[cfg(feature = "hw-controls")]
             stop,
             #[cfg(feature = "hw-controls")]
@@ -115,24 +155,13 @@ impl Hardware {
         self.ui.cap = cap;
     }
 
-    // Names' nonblocking lookup fails immediately when the server is absent;
-    // retry only once per second. Once connected, each event is scalar-only.
-    fn emit(&mut self, scene: &Scene<'_>, delta: i8, now: u64) {
-        if self.ui.telemetry_cid.is_none()
-            && self
-                .ui
-                .last_lookup_ms
-                .is_none_or(|last| now.saturating_sub(last) >= 1_000)
-        {
-            self.ui.last_lookup_ms = Some(now);
-            if let Ok(xns) = xous_names::XousNames::new() {
-                self.ui.telemetry_cid =
-                    xns.request_connection(SERVER_NAME_SIGNET_UI_TELEMETRY).ok();
-            }
-        }
-        let Some(cid) = self.ui.telemetry_cid else {
+    // Pure scalar-only non-blocking emit; connection lookup runs off-thread.
+    fn emit(&mut self, scene: &Scene<'_>, delta: i8, _now: u64) {
+        let raw_cid = self.ui.telemetry_cid.load(Ordering::Acquire);
+        if raw_cid == UNCONNECTED_CID {
             return;
-        };
+        }
+        let cid = raw_cid as xous::CID;
         let [a, b, c, d] = pack_ui_tick(PackedUiTick {
             state_code: (if scene.armed {
                 scene.state
@@ -165,7 +194,9 @@ impl Hardware {
             xous::Message::new_scalar(TELEMETRY_OPCODE_UI_TICK, a, b, c, d),
         ) {
             if err != xous::Error::ServerQueueFull {
-                self.ui.telemetry_cid = None;
+                self.ui
+                    .telemetry_cid
+                    .store(UNCONNECTED_CID, Ordering::Release);
             }
         }
     }

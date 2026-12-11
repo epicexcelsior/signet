@@ -6,11 +6,11 @@
 #   ./scripts/flash_dabao.sh buttons-piezo-smoke [--full] [--build-only]
 #   ./scripts/flash_dabao.sh encoder-switch-smoke [--full] [--build-only]
 #   ./scripts/flash_dabao.sh bench-all-smoke [--full] [--build-only]
-#   ./scripts/flash_dabao.sh signet [--hw-all | --hw-oled | --bench-armed] [--full] [--build-only]
+#   ./scripts/flash_dabao.sh signet [--hw-all | --hw-oled | --bench-armed] (--full | --build-only)
 #
 # Safety guarantees:
 # - Always restores _refs/xous-core/Cargo.toml, Cargo.lock, and removes temporary
-#   apps-dabao/ copies on exit (even if build fails).
+#   apps-dabao/ copies and Xous patches on exit (even if build fails).
 # - Runs `sync` after every UF2 copy and cleanly unmounts BAOCHIP via `udisksctl`
 #   before prompting you to press PROG.
 
@@ -20,6 +20,7 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 XOUS_DIR="$REPO_ROOT/_refs/xous-core"
 REL_DIR="$XOUS_DIR/target/riscv32imac-unknown-xous-elf/release"
 USB_IRQ_PATCH="$REPO_ROOT/scripts/patches/dabao-usb-irq-mask.patch"
+KEYSTORE_ACL_PATCH="$REPO_ROOT/scripts/patches/dabao-keystore-acl.patch"
 
 TARGET="${1:-}"
 if [ -z "$TARGET" ] || [ "$TARGET" = "-h" ] || [ "$TARGET" = "--help" ]; then
@@ -46,29 +47,60 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+# Serialize the temporary source patches and shared artifact directory. Keep
+# this descriptor open until EXIT cleanup finishes, including on build errors.
+xous_git_dir="$(git -C "$XOUS_DIR" rev-parse --absolute-git-dir)"
+exec 9>"$xous_git_dir/signet-build.lock"
+if ! flock -n 9; then
+  echo 'ERROR: another Dabao build owns the Xous staging area.' >&2
+  exit 2
+fi
+
+if [ "$TARGET" = signet ] && [ "$BUILD_ONLY" = 0 ] && [ "$FULL_FLASH" = 0 ]; then
+  echo 'ERROR: Signet requires --full to keep the verified keystore ACL, kernel PID reservation, and app images together.' >&2
+  exit 2
+fi
+
+# Cleanup can restore only files that this invocation owns. Refuse concurrent
+# tracked work rather than overwriting it when the temporary build exits.
+tracked_changes="$(git -C "$XOUS_DIR" status --porcelain --untracked-files=no)"
+if [ -n "$tracked_changes" ]; then
+  echo 'ERROR: _refs/xous-core has tracked changes. Preserve them before running a detached build.' >&2
+  exit 2
+fi
+
 TEMP_PKGS=()
 USB_IRQ_PATCH_APPLIED=0
+KEYSTORE_ACL_PATCH_APPLIED=0
 cleanup() {
-  git -C "$XOUS_DIR" checkout -- Cargo.toml Cargo.lock >/dev/null 2>&1 || true
+  local result=$?
+  git -C "$XOUS_DIR" restore --worktree -- Cargo.toml Cargo.lock || result=1
   for pkg in "${TEMP_PKGS[@]}"; do
-    rm -rf "$XOUS_DIR/apps-dabao/$pkg"
+    rm -rf "$XOUS_DIR/apps-dabao/$pkg" || result=1
   done
-  if [ "$USB_IRQ_PATCH_APPLIED" = 1 ]; then
-    git -C "$XOUS_DIR" apply --reverse "$USB_IRQ_PATCH"
+  if [ "$KEYSTORE_ACL_PATCH_APPLIED" = 1 ]; then
+    git -C "$XOUS_DIR" apply --reverse "$KEYSTORE_ACL_PATCH" || result=1
   fi
+  if [ "$USB_IRQ_PATCH_APPLIED" = 1 ]; then
+    git -C "$XOUS_DIR" apply --reverse "$USB_IRQ_PATCH" || result=1
+  fi
+  exit "$result"
 }
 trap cleanup EXIT
 
 stage_pkg() {
   local pkg="$1"
+  if [ -e "$XOUS_DIR/apps-dabao/$pkg" ] || [ -L "$XOUS_DIR/apps-dabao/$pkg" ]; then
+    echo "ERROR: apps-dabao/$pkg already exists; refusing to overwrite it." >&2
+    exit 2
+  fi
   TEMP_PKGS+=("$pkg")
-  rm -rf "$XOUS_DIR/apps-dabao/$pkg"
   cp -R "$REPO_ROOT/dabao-app/$pkg" "$XOUS_DIR/apps-dabao/$pkg"
   sed -i \
     -e 's|../../_refs/xous-core/|../../|g' \
     -e 's|../../crates/signet-proto|../../../../crates/signet-proto|g' \
     -e 's|../../../bio/quad_encoder/quad_encoder.bin|../../../../../bio/quad_encoder/quad_encoder.bin|g' \
-    "$XOUS_DIR/apps-dabao/$pkg/Cargo.toml" 2>/dev/null || true
+    "$XOUS_DIR/apps-dabao/$pkg/Cargo.toml"
   if [ -d "$XOUS_DIR/apps-dabao/$pkg/src" ]; then
     find "$XOUS_DIR/apps-dabao/$pkg/src" -name '*.rs' -exec sed -i \
       -e 's|\.\./\.\./\.\./bio/quad_encoder/quad_encoder\.bin|../../../../../bio/quad_encoder/quad_encoder.bin|g' {} +
@@ -106,8 +138,11 @@ case "$TARGET" in
     XTASK_ARGS+=(bench-all-smoke)
     ;;
   signet)
+    git -C "$XOUS_DIR" apply --check "$USB_IRQ_PATCH" "$KEYSTORE_ACL_PATCH"
     git -C "$XOUS_DIR" apply "$USB_IRQ_PATCH"
     USB_IRQ_PATCH_APPLIED=1
+    git -C "$XOUS_DIR" apply "$KEYSTORE_ACL_PATCH"
+    KEYSTORE_ACL_PATCH_APPLIED=1
     XTASK_ARGS+=(signet-comms signet-vault)
     [ "$HW_OLED" = 1 ] && APP_FEATURES+=(--app-feature signet-vault/hw-oled)
     [ "$HW_CONTROLS" = 1 ] && APP_FEATURES+=(--app-feature signet-vault/hw-controls)
@@ -121,15 +156,14 @@ esac
 
 echo "=== Building Dabao target: $TARGET ==="
 (cd "$XOUS_DIR" && cargo +1.100.1 xtask "${XTASK_ARGS[@]}" --no-timestamp "${APP_FEATURES[@]}")
+if [ "$TARGET" = signet ]; then
+  python3 "$REPO_ROOT/scripts/verify_dabao_images.py" "$REL_DIR"
+fi
 ls -lh "$REL_DIR/loader.uf2" "$REL_DIR/xous.uf2" "$REL_DIR/apps.uf2"
 
 if [ "$BUILD_ONLY" = 1 ]; then
   echo "=== Build-only complete (skipping USB flash) ==="
   exit 0
-fi
-
-if [ "$USB_IRQ_PATCH_APPLIED" = 1 ] && [ "$FULL_FLASH" = 0 ]; then
-  echo 'App-only flash assumes the board already has the Xous USB IRQ fix. Use --full for the first update with this fix.'
 fi
 
 DEV="$(lsblk -rno PATH,LABEL | awk '$2=="BAOCHIP"{print $1; exit}')"

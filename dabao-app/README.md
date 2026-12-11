@@ -15,10 +15,10 @@ Use the [Dabao pinout and bring-up order](../docs/HARDWARE_PINOUT.md#monday-brin
 
 **Sprint 1 Step 5 PASSED LIVE ON SILICON (2026-12-09)** on Dabao `HMV91R` with `signet --hw-all` + `./scripts/berlin_demo.sh --usb /dev/ttyACM0`: `git push --force origin main` T3 DENY on OLED + `PB1` (bare remote SHA unchanged); `/api/quote` `$0.05` T0 ALLOW with a 65-byte EIP-3009 signature and hardware OWC slot `128` `0 → 5` ticks; `/api/trap` `$45.00` T3 DENY. `verify-log` verified all 3 signed rows and rejected a 1-byte tampered copy. The hardware-provisioned compressed secp256k1 public key is `02a96c9621e9b07e640141563e477997edb8d25f6f65a4e968c92b2fb5fcf94a3b` (app key `140`, absolute RRAM slot `524`). [Silicon evidence](../docs/LAB_LOG.md)
 
-**`PENDING ON SILICON`:** Perfboard transfer and post-solder USB checks. The physical mid-prompt `PC8` override passed on 2026-12-10. Use `./scripts/berlin_demo.sh --sim` to rehearse automatic signing with a fresh budget. [Bench evidence](../docs/LAB_LOG.md#2026-12-10--berlin-bench-physical-stop-during-git-review), [Perfboard guide](../docs/PERFBOARD_GUIDE.md), [Current hardware budget](../docs/CONTEXT.md#hardware-owc-demo-budget--rehearsal-rules)
+**`PENDING ON SILICON`:** Perfboard transfer and post-solder USB checks. The physical mid-prompt `PC8` override passed on 2026-12-10. Use `./scripts/berlin_demo.sh --sim` to rehearse automatic signing with a fresh budget. [Bench evidence](../docs/archive/LAB_LOG_BRINGUP_2026_12.md#2026-12-10--berlin-bench-physical-stop-during-git-review), [Perfboard guide](../docs/PERFBOARD_GUIDE.md), [Current hardware budget](../docs/CONTEXT.md#hardware-owc-demo-budget--rehearsal-rules)
 
 - `signet-comms` handles USB-CDC, bounds NDJSON frames, and requires a version-matched ping within the past three seconds to forward a challenge.
-- `signet-vault` evaluates policy, owns the signing key in application slot 140 and the spend counter at `APP_OWC_BEGIN`, and signs approved EIP-3009 authorizations. A counter read or commit fault disables signing until the next vault start.
+- `signet-vault` evaluates policy, owns the signing key in application slot 140 and the epoch-2 spend counter at `APP_OWC_BEGIN + 1` (offset `129`), and signs approved EIP-3009 authorizations. A counter read or commit fault disables signing until the next vault start.
 
 | Vault feature | Behavior |
 |---|---|
@@ -29,51 +29,19 @@ Use the [Dabao pinout and bring-up order](../docs/HARDWARE_PINOUT.md#monday-brin
 
 The integrated vault requires a fresh three-second host heartbeat when accepting any challenge, bounds autonomous T0 signing by that heartbeat, and allows interactive T1–T3 human review up to `req.ttl_ms` while continuously polling the stop switch. T1 accepts an OK tap or hold. T2 requires reviewing every page and then holding OK. T3 requires reviewing every page, selecting each confirmation digit with the encoder and OK, and pressing OK again to submit. DENY ends a pending review.
 
-The upstream Dabao `keystore` registers with unlimited connections and enables application key access. The Signet process split protects the vault's live memory. On this upstream build, any co-loaded process that can connect to `keystore` can also access the application slots, so load only trusted Xous processes. [Keystore registration](../_refs/xous-core/services/keystore/src/main.rs) · [Dabao features](../_refs/xous-core/services/keystore/Cargo.toml)
+The Signet build temporarily patches upstream Xous to restrict reads and writes of app key `140` (physical slot `524`) and reads/increments of OWC `129` to the kernel-authenticated sender PID `9`. The paired system and app images assign PID `9` to `signet-vault`; the build checks that exact process layout before accepting the artifacts. The kernel reserves PID `9` against reuse after a vault exit. No client registration or first request establishes ownership. Other application slots retain upstream behavior. [Patch scope and tests](../scripts/patches/README.md)
 
-Per-PID/per-slot keystore ACLs remain a Sprint 1b/2 hardening item, and developer-mode key extraction and side-channel limits still apply. [Threat model](../docs/THREAT_MODEL.md). Sprint 2 scope (`ESP32-C6 BLE/Wi-Fi`, `Seeker phone`, `Solana badge`, `OpenSK FIDO2`, `CAD/enclosure`, `Path B GPIO-HIL`) remains parked. [Current scope](../docs/CONTEXT.md#active-stage-gate)
+**COMPILED / SIMULATED; PENDING ON SILICON:** The ACL needs a full paired image update, a normal boot, and positive vault/negative caller bench checks. It does not authenticate arbitrary firmware: the trusted build, boot image authenticity, and deployment of the matched images remain prerequisites. Developer-mode key extraction and side-channel limits still apply. [Threat model](../docs/THREAT_MODEL.md). [Current scope](../docs/CONTEXT.md#active-stage-gate)
 
 ## Build in a clean `xous-core` checkout
 
-Install the Xous target standard library for Rust 1.100.1. From the Signet root, copy these packages and adjust relative paths in the copies.
+Install the Xous target standard library for Rust `1.100.1`. From the Signet root, use the helper so the USB IRQ and keystore ACL patches, copied app paths, and paired-image verification remain together:
 
 ```bash
-packages=(signet-ipc signet-comms signet-vault signet-oled oled-smoke buttons-piezo-smoke encoder-switch-smoke bench-all-smoke)
-for package in "${packages[@]}"; do
-  mkdir "_refs/xous-core/apps-dabao/$package"
-  cp -R "dabao-app/$package/Cargo.toml" "dabao-app/$package/src" "_refs/xous-core/apps-dabao/$package/"
-  sed -i 's|../../_refs/xous-core/|../../|g; s|../../crates/signet-proto|../../../../crates/signet-proto|g' \
-    "_refs/xous-core/apps-dabao/$package/Cargo.toml"
-done
-sed -i 's|../../../bio/quad_encoder|../../../../../bio/quad_encoder|' \
-  _refs/xous-core/apps-dabao/encoder-switch-smoke/src/controls.rs
-cd _refs/xous-core
+./scripts/flash_dabao.sh signet --hw-all --build-only
+python3 scripts/patches/check_dabao_patches.py
 ```
 
-Add the packages to the existing `[workspace].members` array in `Cargo.toml`.
+The helper refuses tracked changes in `_refs/xous-core` and existing staging directories, then restores its temporary patches, Cargo files, and app copies on exit. UF2 artifacts remain under `_refs/xous-core/target/riscv32imac-unknown-xous-elf/release/`. Never include `dabao-console` with `signet-comms`; they compete for the single USB serial receive hook.
 
-```toml
-  "apps-dabao/signet-ipc",
-  "apps-dabao/signet-comms",
-  "apps-dabao/signet-vault",
-  "apps-dabao/signet-oled",
-  "apps-dabao/oled-smoke",
-  "apps-dabao/buttons-piezo-smoke",
-  "apps-dabao/encoder-switch-smoke",
-  "apps-dabao/bench-all-smoke",
-```
-
-Run the command for the image you want. Copy the generated UF2 files to a named directory before building a different image, since each build writes to the same output paths.
-
-```bash
-cargo +1.100.1 xtask dabao oled-smoke --no-timestamp
-cargo +1.100.1 xtask dabao buttons-piezo-smoke --no-timestamp
-cargo +1.100.1 xtask dabao encoder-switch-smoke --no-timestamp
-cargo +1.100.1 xtask dabao bench-all-smoke --no-timestamp
-cargo +1.100.1 xtask dabao signet-comms signet-vault --no-timestamp \
-  --app-feature signet-vault/hw-oled --app-feature signet-vault/hw-controls
-```
-
-The UF2 files are in `target/riscv32imac-unknown-xous-elf/release/`. Keep `dabao-console` out of the integrated image because it competes with `signet-comms` for the upstream USB serial receive hook.
-
-For the first flash, copy `loader.uf2`, `xous.uf2`, and `apps.uf2` to the `BAOCHIP` USB mass-storage volume. Run `sync` and cleanly unmount the volume before pressing `PROG`. [Upstream Dabao build and flash instructions](../_refs/xous-core/README-baochip.md)
+Physical Signet updates require the helper's `--full` flag to copy `loader.uf2`, `xous.uf2`, and `apps.uf2` together. Obtain authorization before flashing. The helper runs `sync` and cleanly unmounts `BAOCHIP` before prompting for `PROG`. Do not deploy the ACL app image by itself against an older system image. [Dabao build and flash runbook](../.agents/skills/signet-dabao-bringup/SKILL.md)

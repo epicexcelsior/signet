@@ -4,14 +4,14 @@ Signet is a physical approval firewall for sandboxed AI agents. The agent has no
 
 ## Active Stage Gate
 
-Finish one judge-visible CrossBar proof: **OpenCode in bubblewrap → Kev advice → physical Dabao review → exact GitHub commit → verified audit**. Berlin’s component demonstrations passed; this complete agent-initiated live run is still **PENDING ON SILICON**. [Saturday silicon check](SANDBOX_GATEWAYS.md#saturday-silicon-check)
+**LIVE ON SILICON / EXTERNALLY VERIFIED · December 12.** OpenCode in bubblewrap → local Kev advice → physical Dabao T2 approval → exact GitHub commit → verified audit. The next bench gate is a distinct-caller keystore test on an identified image pair. [Live run](LAB_LOG.md#december-12-live-opencode-push) · [Demo](DEMO.md) · [Reproduce](SANDBOX_GATEWAYS.md#prove-one-agent-push)
 
 | State | Evidence |
 |---|---|
 | **LIVE ON SILICON / EXTERNALLY VERIFIED** | December 10 GitHub push, issue read/comment, public disposable ntfy delivery and finalized 0.001 SOL Devnet transfer; three DENY cases blocked writes. December 11 actual local Kev-0.8B advice plus physical T2 approval released a dashboard-triggered GitHub push, independently checked through GitHub’s API. [Verified baseline](LAB_LOG.md#verified-baseline-december-911-2026) |
-| **LIVE ON SILICON** | OLED, dial, buttons, piezo, STOP, pinned secp256k1 receipts, x402 fixture signing/accounting and audit tamper rejection. Full USB IRQ update ran; later fresh startup was intermittent (8/9 doctor calls). [Bench history](archive/LAB_LOG_BRINGUP_2026_12.md) |
+| **LIVE ON SILICON** | OLED, dial, buttons, piezo, STOP, pinned secp256k1 receipts, x402 fixture signing/accounting and audit tamper rejection. Fresh USB opens passed 20/20 with idle gaps and 20/20 back-to-back. [USB and STOP evidence](LAB_LOG.md#december-12-usb-and-stop) |
 | **COMPILED / SIMULATED** | Host firewall/sandbox checks, framebuffer rendering and reply priority; Linux duplex PTY regression verifies 25/25 fresh doctor cycles under OLED traffic. Paired-image ACL implementation protects app key 140 and counter 129 for PID 9. [Freeze checks](LAB_LOG.md#december-11-freeze-checks) · [Patch scope and commands](../scripts/patches/README.md) |
-| **PENDING ON SILICON** | Full paired ACL/USB flash and caller-denial test; 20/20 fresh ping/doctor startup acceptance; revised OLED input transitions; complete OpenCode/Kev live proof; perfboard transfer. [Saturday check](SANDBOX_GATEWAYS.md#saturday-silicon-check) |
+| **PENDING ON SILICON** | Full paired ACL/USB flash and caller-denial test; perfboard transfer and enclosure fit. [Saturday check](SANDBOX_GATEWAYS.md#saturday-silicon-check) |
 
 Use the wired `signet --hw-all` build over USB-C. ESP32-C6 standalone BLE loopback is proven separately; host BLE and relay features are opt-in. The PC11/PB3 header lacks native UART and has no existing BIO UART implementation, so `hw-ble-uart` remains deferred. [Bridge boundary](../esp32c6-bridge/README.md)
 

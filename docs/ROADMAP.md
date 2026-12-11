@@ -2,13 +2,15 @@
 
 Make one physical control useful for real agent actions, then study whether people understand and use it. [Current evidence](CONTEXT.md) and [lab results](LAB_LOG.md) distinguish working behavior from plans.
 
-## Now — CrossBar Hackathon
+## Now · CrossBar Hackathon
 
-Target engineering freeze on Saturday, December 12. Submit by **Tuesday, December 15, 2026, 21:00 ET / Wednesday, December 16, 03:00 CET**. Live judging runs December 15–18. These are working event dates; verify the organizer schedule before submission.
+Submit by **Tuesday, December 15, 2026 at 21:00 ET** (**Wednesday, December 16 at 03:00 CET**). The form asks for a public source repository, a board demo video and build/run instructions. CrossBar asks shortlisted teams about a ten-minute call and availability on December 16–17. Winners are announced December 18. [Event](https://crossbar-inc.com/pages/dabao-hackathon) · [Submission form](https://crossbar-inc.com/pages/dabao-submit)
 
-1. Verify the Baochip-1x firewall with matched keystore ACL and Corigine IRQ images, 20/20 fresh USB starts, physical rejection and STOP, and one OpenCode → Kev → Dabao → GitHub run with an independently checked commit and pinned audit. [Physical acceptance](SANDBOX_GATEWAYS.md#saturday-silicon-check)
-2. Transfer the verified circuit to perfboard and verify it again. Print a simple Bambu case only after the fit is established. [Perfboard](PERFBOARD_GUIDE.md) · [Enclosure](../cad/README.md)
-3. Prepare the public repository and a two-minute demonstration: agent action, physical decision, external result, receipt. Keep credentials private and rotate the public disposable notification destination before live use. [Secret audit](SECRET_AUDIT.md)
+**Completed — December 12, 2026:** one continuous sandboxed OpenCode → local Kev → physical Dabao T2 ALLOW → live GitHub push, with the exact commit independently verified. The [public signed receipt](evidence/opencode_github_receipt.json) can be checked offline; the [recorded demo](DEMO.md) replays the captured hardware telemetry. The later webhook request was blocked by missing configuration. [Exact GitHub commit](https://github.com/epicexcelsior/signet-demo/commit/5bc8aebf7274a38911f44124d1f818fb3616d2ae)
+
+1. Review the local submission cut and public source package, then publish only with explicit authorization. The 2:12 telemetry cut includes the approval and a separate local STOP test. [Demo and optional filming script](DEMO.md)
+2. Verify denial to a distinct Xous caller on the identified matched image pair. Repeat the [successful USB tests](LAB_LOG.md#december-12-usb-and-stop) after any firmware update. [Paired-image bench checks](../scripts/patches/README.md)
+3. Transfer the circuit to perfboard, rerun the bench checks and test enclosure fit. [Secret audit](SECRET_AUDIT.md) · [Perfboard](PERFBOARD_GUIDE.md) · [Enclosure](../cad/README.md)
 
 ## Next — LMU SWH, December 16, 2026 → January 17, 2027
 

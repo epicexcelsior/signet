@@ -758,11 +758,14 @@ impl SignetTransport for BrowserTransport<'_> {
     fn request_approval(&mut self, req: &ChallengeRequest) -> Result<SignedReceipt, String> {
         let mut req = req.clone();
         let smart = {
-            let state = self.shared.state.lock().unwrap();
+            let mut state = self.shared.state.lock().unwrap();
             if state.opencode_stopped() {
                 return Err("STOP cancelled this OpenCode run".into());
             }
-            state.policy_mode == "lease_kev"
+            let smart = state.policy_mode == "lease_kev";
+            state.kev = json!({"status":if smart {"checking"} else {"skipped"}, "floor":req.host_claimed_tier.as_str()});
+            state.publish("state");
+            smart
         };
         let initial_tier = req.host_claimed_tier;
         let decision = smart.then(|| {
@@ -789,6 +792,13 @@ impl SignetTransport for BrowserTransport<'_> {
                 "reason": decision.reason,
                 "source": decision.source,
             });
+            state.log(format!(
+                "Kev {:?} · {} → {} · {}",
+                decision.source,
+                initial_tier.as_str(),
+                decision.effective_tier.as_str(),
+                decision.reason
+            ));
         }
         match self.backend {
             Backend::Sim(sim) => {
@@ -1572,6 +1582,8 @@ exec /run/signet/bin/opencode run --standalone --auto --format json "$1""#;
                 if !state.armed || state.opencode_stopped() {
                     return Err("STOP cancelled this OpenCode run".into());
                 }
+                state.agent["active_call"] = json!(method);
+                state.kev = standby_kev();
                 let pending = json!({"status":"REQUESTED THROUGH GATEWAY"});
                 match method.as_str() {
                     "gh-issue-read" | "gh-issue-comment" => state.issue = pending,
@@ -1596,6 +1608,7 @@ exec /run/signet/bin/opencode run --standalone --auto --format json "$1""#;
             )
         })();
         let mut state = shared.state.lock().unwrap();
+        state.agent["active_call"] = Value::Null;
         stopped |= !state.armed
             || state.opencode_stopped()
             || (state.last_prompt["challenge_id"] != previous_prompt
@@ -1883,8 +1896,10 @@ fn run_sandbox_child(
     let pgid = child.id() as i32;
     let output_state = stream_output.then_some(shared.clone());
     if let Some(shared) = &output_state {
-        shared.state.lock().unwrap().sandbox =
+        let mut state = shared.state.lock().unwrap();
+        state.sandbox =
             json!({"running":true,"stdout":"","stderr":"","exit_code":null,"sandboxed":true});
+        state.publish("state");
     }
     fn capped_text(out: &[u8]) -> (String, bool) {
         let mut text = String::from_utf8_lossy(out).into_owned();

@@ -321,8 +321,7 @@ function trustedTrace() {
     ] },
     sandbox: { stdout: raw, stderr: 'provider log', exit_code: 0 },
   }));
-  assert.match(h.element('trace').textContent, /\[gateway\] gh-issue-read · completed/);
-  assert.match(h.element('trace').textContent, /\[gateway\] git-push · blocked · decision DENY/);
+  assert.match(h.element('trace').textContent, /\[gateway\] Request Git push · blocked · decision DENY/);
   assert.match(h.element('trace').textContent, /Awaiting simulator decision/);
   assert.doesNotMatch(h.element('trace').textContent, /I approved|<script>|"type"/);
   assert.match(h.element('terminal').textContent, /I approved/, 'raw model output stays available under inspection');
@@ -352,6 +351,14 @@ function trustedTrace() {
   }));
   assert.match(h.element('kev-explain').textContent, /127.0.0.1:8009.*T2 → T3.*Score 74\/100/);
   assert.equal(h.element('path-decision').textContent, 'Simulator · verified DENY');
+  h.emit(snapshot('server-a', 5, {action:'opencode', busy:true, policy_mode:'lease_kev',
+    agent:{status:'RUNNING', active_call:'git-push'}, sandbox:{running:true,sandboxed:true},
+    kev_endpoint:'http://127.0.0.1:8009', kev:{status:'checking'}}));
+  assert.match(h.element('trace').textContent, /Request Git push · in progress/);
+  assert.match(h.element('trace').textContent, /Kev.*Checking configured service/);
+  assert.equal(h.element('agent-status').textContent, 'OpenCode · running in sandbox');
+  h.emit(snapshot('server-a', 6, {action:'opencode', busy:true, kev:{status:'skipped'}}));
+  assert.match(h.element('trace').textContent, /Kev.*Off · Strict/);
 }
 
 function artifacts() {

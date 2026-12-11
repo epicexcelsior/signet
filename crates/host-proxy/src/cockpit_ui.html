@@ -674,16 +674,25 @@ function renderTrace(s) {
   const agentStatus = agentRun ? String(s.agent?.status || '').toLowerCase() : '';
   const status = !action ? '' : s.pending ? action + ' · awaiting review'
     : s.busy ? action + ' · running' : action + ' · ' + (agentStatus || (s.error ? 'blocked' : 'finished'));
-  set('agent-status', status + (agentRun && calls.length ? ' · ' + calls.length + ' gateway calls' : ''));
+  const activeCall = agentRun && s.agent?.active_call;
+  const callLabel = method => ({'gh-issue-read':'Read GitHub issue','git-push':'Request Git push',
+    'webhook-send':'Send alert','gh-issue-comment':'Comment on issue','solana-transfer':'Request transfer'})[method] || method;
+  const sandboxRunning = agentRun && s.sandbox?.running && s.sandbox?.sandboxed;
+  set('agent-status', sandboxRunning ? 'OpenCode · running in sandbox' : status);
   $('agent-status').title = agentRun ? s.agent?.message || '' : s.error || '';
   const lines = [];
   if (action) lines.push('[host] ' + action + (s.busy ? ' started' : ' run'));
   if (agentRun) {
-    for (const call of calls.slice(-2)) {
-      lines.push('[gateway] ' + concise(call.method, 28) + ' · ' + concise(call.status, 20).toLowerCase()
-        + (call.error ? ' · ' + concise(call.error, 65) : ''));
-    }
+    const last = calls.at(-1);
+    if (activeCall) lines.push('[gateway] ' + concise(callLabel(activeCall), 64) + ' · in progress');
+    else if (last) lines.push('[gateway] ' + concise(callLabel(last.method), 48) + ' · ' + concise(last.status, 20).toLowerCase()
+      + (last.error ? ' · ' + concise(last.error, 65) : ''));
+    else if (sandboxRunning) lines.push('[agent] Waiting for the first gateway request');
   }
+  if (s.kev?.status === 'checking') lines.push('[Kev] Checking ' + (s.kev_endpoint ? 'configured service' : 'local rules'));
+  else if (s.kev?.source) lines.push('[Kev] ' + kevOutcome(s.kev) + ' · ' + concise(s.kev.reason, 85));
+  else if (s.kev?.status === 'skipped') lines.push('[Kev] Off · Strict policy');
+  else if (agentRun && activeCall === 'gh-issue-read') lines.push('[Kev] GitHub read needs no review');
   if (s.pending) lines.push('[signet] ' + (s.mode === 'usb' ? 'Awaiting Dabao decision' : 'Awaiting simulator decision'));
   else if (action && s.receipt) lines.push('[signet] ' + (s.receipt.pin_verified ? 'Verified ' : 'Unverified ')
     + concise(s.receipt.decision, 16) + ' · ' + concise(s.receipt.effective_tier, 4));
@@ -697,6 +706,11 @@ function renderTrace(s) {
     'Credentials hidden: ' + sandbox.no_key, 'Network blocked: ' + sandbox.no_network,
     'Dotenv masked: ' + sandbox.dotenv_masked, 'Direct write rejected: ' + sandbox.rejected,
   ].join('\n') : 'No sandbox probe yet.');
+}
+function kevOutcome(kev) {
+  const source = kev.source === 'KevLive' ? 'Service' : kev.source === 'FailClosed' ? 'Service unavailable' : 'Local rules';
+  const tier = kev.floor === kev.tier ? kev.tier + ' kept' : kev.floor + ' → ' + kev.tier;
+  return source + ' · ' + tier;
 }
 function proofLink(id, value, prefix) {
   const link = $(id);
@@ -856,8 +870,9 @@ function renderHardware(s) {
     : kev.source === 'KevLive' ? 'Service response' : s.kev_endpoint ? 'Service configured' : 'Local rules';
   const tier = checked ? (kev.floor === kev.tier ? kev.tier + ' kept' : kev.floor + ' → ' + kev.tier) : 'waiting';
   $('kev-radar').dataset.active = String(kev.status === 'escalating');
-  $('kev-radar').hidden = !smart;
-  set('kev-radar', smart ? 'Kev · ' + source + ' · ' + tier : '');
+  $('kev-radar').hidden = false;
+  set('kev-radar', !smart ? 'Kev off · Strict' : kev.status === 'checking' ? 'Kev · Checking ' + source.toLowerCase()
+    : checked ? 'Kev · ' + kevOutcome(kev) : 'Kev · ' + source + ' · Waiting for a protected action');
   $('kev-radar').title = kev.reason || '';
   set('kev-explain', smart
     ? 'Kev runs ' + (s.kev_endpoint ? 'at ' + s.kev_endpoint : 'in the host proxy using local rules')

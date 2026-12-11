@@ -6,24 +6,41 @@ mod buttons;
 mod encoder;
 
 use signet_ipc::{
-    pack_ui_tick, PackedUiTick, SERVER_NAME_SIGNET_UI_TELEMETRY, TELEMETRY_OPCODE_UI_TICK,
+    pack_ui_tick, PackedUiTick, UiTelemetry, SERVER_NAME_SIGNET_UI_TELEMETRY,
+    TELEMETRY_OPCODE_UI_TICK,
 };
 use signet_proto::{
-    bit_sprites::BitAnimState, oled_scene::Scene, ChallengeRequest, Decision, FrictionInput,
-    FrictionSession, RiskTier, OWC_QUANTUM_MICRO_USDC,
+    bit_sprites::{AnimationClock, BitAnimState, RESULT_HOLD_MS},
+    oled_scene::Scene,
+    Decision, FrictionInput, FrictionSession, RiskTier, OWC_QUANTUM_MICRO_USDC,
 };
-use std::sync::{
-    atomic::{AtomicUsize, Ordering},
-    Arc,
-};
+use std::sync::{Arc, Mutex};
 use ticktimer::Ticktimer;
+use xous_ipc::Buffer;
 
-const UNCONNECTED_CID: usize = usize::MAX;
+pub use signet_proto::oled_scene::review_pages;
+
+/// A single latest observation, never a queue of obsolete animation frames.
+/// Neither publisher nor worker holds this lock while doing IPC or USB I/O.
+#[derive(Default)]
+struct LatestTelemetry(Mutex<Option<UiTelemetry>>);
+
+impl LatestTelemetry {
+    fn publish(&self, frame: UiTelemetry) {
+        if let Ok(mut slot) = self.0.try_lock() {
+            *slot = Some(frame);
+        }
+    }
+
+    fn take(&self) -> Option<UiTelemetry> {
+        self.0.lock().ok()?.take()
+    }
+}
 
 pub struct UiState {
-    telemetry_cid: Arc<AtomicUsize>,
-    next_frame_ms: u64,
-    anim_frame: u8,
+    telemetry: Arc<LatestTelemetry>,
+    animation: AnimationClock,
+    dial_position: i32,
     last_armed: Option<bool>,
     spent: u64,
     cap: u64,
@@ -33,25 +50,14 @@ pub struct UiState {
 impl Default for UiState {
     fn default() -> Self {
         Self {
-            telemetry_cid: Arc::new(AtomicUsize::new(UNCONNECTED_CID)),
-            next_frame_ms: 0,
-            anim_frame: 0,
+            telemetry: Arc::new(LatestTelemetry::default()),
+            animation: AnimationClock::new(BitAnimState::Idle, 0),
+            dial_position: 0,
             last_armed: None,
             spent: 0,
             cap: 0,
             result: None,
         }
-    }
-}
-
-impl UiState {
-    fn advance_animation(&mut self, now: u64) -> bool {
-        if now < self.next_frame_ms {
-            return false;
-        }
-        self.next_frame_ms = now.saturating_add(100);
-        self.anim_frame = self.anim_frame.wrapping_add(1);
-        true
     }
 }
 
@@ -105,9 +111,9 @@ impl Hardware {
             tx
         };
         let ui = UiState::default();
-        // Resolve/reconnect telemetry on a dedicated background thread so the
-        // input/signing thread never calls synchronous XousNames::request_connection.
-        let telemetry_slot = Arc::clone(&ui.telemetry_cid);
+        // All connection lookup, archive allocation and synchronous memory loans
+        // run off-thread. Slow/disconnected USB cannot delay physical STOP/DENY.
+        let telemetry_slot = Arc::clone(&ui.telemetry);
         std::thread::spawn(move || {
             let Ok(tt) = Ticktimer::new() else {
                 return;
@@ -115,13 +121,22 @@ impl Hardware {
             let Ok(xns) = xous_names::XousNames::new() else {
                 return;
             };
+            let mut cid = None;
             loop {
-                if telemetry_slot.load(Ordering::Acquire) == UNCONNECTED_CID {
-                    if let Ok(cid) = xns.request_connection(SERVER_NAME_SIGNET_UI_TELEMETRY) {
-                        telemetry_slot.store(cid as usize, Ordering::Release);
+                if cid.is_none() {
+                    cid = xns.request_connection(SERVER_NAME_SIGNET_UI_TELEMETRY).ok();
+                }
+                if let (Some(connection), Some(frame)) = (cid, telemetry_slot.take()) {
+                    if let Ok(buf) = Buffer::into_buf(frame) {
+                        if buf
+                            .lend(connection, TELEMETRY_OPCODE_UI_TICK as u32)
+                            .is_err()
+                        {
+                            cid = None;
+                        }
                     }
                 }
-                if tt.sleep_ms(500).is_err() {
+                if tt.sleep_ms(if cid.is_some() { 5 } else { 500 }).is_err() {
                     break;
                 }
             }
@@ -155,14 +170,8 @@ impl Hardware {
         self.ui.cap = cap;
     }
 
-    // Pure scalar-only non-blocking emit; connection lookup runs off-thread.
-    fn emit(&mut self, scene: &Scene<'_>, delta: i8, _now: u64) {
-        let raw_cid = self.ui.telemetry_cid.load(Ordering::Acquire);
-        if raw_cid == UNCONNECTED_CID {
-            return;
-        }
-        let cid = raw_cid as xous::CID;
-        let [a, b, c, d] = pack_ui_tick(PackedUiTick {
+    fn emit(&self, scene: &Scene<'_>, delta: i8, framebuffer: Option<[u8; 1024]>) {
+        let words = pack_ui_tick(PackedUiTick {
             state_code: (if scene.armed {
                 scene.state
             } else {
@@ -189,32 +198,42 @@ impl Hardware {
             spent_owc_ticks: (scene.spent_micro_usdc / OWC_QUANTUM_MICRO_USDC)
                 .min(u64::from(u32::MAX)) as u32,
         });
-        if let Err(err) = xous::try_send_message(
-            cid,
-            xous::Message::new_scalar(TELEMETRY_OPCODE_UI_TICK, a, b, c, d),
-        ) {
-            if err != xous::Error::ServerQueueFull {
-                self.ui
-                    .telemetry_cid
-                    .store(UNCONNECTED_CID, Ordering::Release);
-            }
-        }
+        self.ui.telemetry.publish(UiTelemetry {
+            words: words.map(|word| word as u32),
+            dial_position: self.ui.dial_position,
+            framebuffer: framebuffer.unwrap_or([0; 1024]),
+            has_frame: framebuffer.is_some(),
+            has_buttons: cfg!(feature = "hw-controls"),
+            #[cfg(feature = "hw-controls")]
+            ok_pressed: self.buttons.ok_pressed(),
+            #[cfg(not(feature = "hw-controls"))]
+            ok_pressed: false,
+            #[cfg(feature = "hw-controls")]
+            deny_pressed: self.buttons.deny_pressed(),
+            #[cfg(not(feature = "hw-controls"))]
+            deny_pressed: false,
+        });
     }
 
-    fn present(&mut self, scene: &Scene<'_>, delta: i8, now: u64) -> bool {
-        self.emit(scene, delta, now);
+    fn present(&mut self, scene: &Scene<'_>, delta: i8, _now: u64) -> bool {
+        self.ui.dial_position = self.ui.dial_position.wrapping_add(i32::from(delta));
+        #[cfg(not(feature = "hw-oled"))]
+        let framebuffer = None;
         #[cfg(feature = "hw-oled")]
-        {
-            let Some(display) = &mut self.display else {
-                return false;
-            };
-            if let Err(err) = display.render_scene(scene) {
-                log::error!("signet-vault: OLED transfer failed: {err:?}");
-                self.display = None;
-                return false;
-            }
-        }
-        true
+        let framebuffer = match &mut self.display {
+            Some(display) => match display.render_scene(scene) {
+                Ok(()) => Some(*display.framebuffer()),
+                Err(err) => {
+                    log::error!("signet-vault: OLED transfer failed: {err:?}");
+                    self.display = None;
+                    None
+                }
+            },
+            None => None,
+        };
+        // Publish only bytes that the display transfer actually accepted.
+        self.emit(scene, delta, framebuffer);
+        !cfg!(feature = "hw-oled") || framebuffer.is_some()
     }
 
     pub fn idle_tick(&mut self, tt: &Ticktimer) {
@@ -224,10 +243,9 @@ impl Hardware {
         self.ui.last_armed = Some(armed);
         if toggled {
             self.ui.result = None;
-            self.ui.anim_frame = 0;
-            self.ui.next_frame_ms = now.saturating_add(100);
         }
-        if self.ui.result.is_some_and(|(_, _, until)| now >= until) {
+        let result_expired = self.ui.result.is_some_and(|(_, _, until)| now >= until);
+        if result_expired {
             self.ui.result = None;
         }
         #[cfg(feature = "hw-controls")]
@@ -245,23 +263,21 @@ impl Hardware {
         };
         #[cfg(not(feature = "hw-controls"))]
         let (delta, button) = (0, false);
-        let timed = self.ui.advance_animation(now);
-        if !(timed || toggled || button || delta != 0) {
-            return;
-        }
-        if delta != 0 {
-            self.ui.anim_frame = self.ui.anim_frame.wrapping_add(1);
-        }
         let (state, tier) = self
             .ui
             .result
             .map_or((BitAnimState::Idle, ""), |(decision, tier, _)| {
                 (result_state(decision), tier.as_str())
             });
+        let state = if armed { state } else { BitAnimState::Stopped };
+        let timed = self.ui.animation.advance(state, now);
+        if !(timed || toggled || result_expired || button || delta != 0) {
+            return;
+        }
         let scene = Scene {
             state,
             armed,
-            anim_frame: self.ui.anim_frame,
+            anim_frame: self.ui.animation.frame(),
             tier,
             spent_micro_usdc: self.ui.spent,
             cap_micro_usdc: self.ui.cap,
@@ -276,9 +292,8 @@ impl Hardware {
         let now = tt.elapsed_ms();
         let armed = self.read_hardware_stop_switch_armed();
         self.ui.last_armed = Some(armed);
-        self.ui.anim_frame = 0;
-        self.ui.next_frame_ms = now.saturating_add(100);
-        self.ui.result = Some((decision, tier, now.saturating_add(1_000)));
+        self.ui.animation.reset(result_state(decision), now);
+        self.ui.result = Some((decision, tier, now.saturating_add(RESULT_HOLD_MS)));
         let scene = Scene {
             state: result_state(decision),
             tier: tier.as_str(),
@@ -314,34 +329,14 @@ impl Hardware {
         delta: i8,
         now: u64,
     ) -> bool {
-        let state = if session.tier() == RiskTier::T3 {
-            BitAnimState::T3Escalation
-        } else {
-            BitAnimState::Review
-        };
         self.present(
-            &Scene {
-                state,
-                armed: session.is_armed(),
-                tier: session.tier().as_str(),
-                anim_frame: self.ui.anim_frame,
-                review_text: pages.get(session.scroll_pos()).map_or("", String::as_str),
-                scroll_idx: if session.total_lines() == 0 {
-                    0
-                } else {
-                    session
-                        .scroll_pos()
-                        .saturating_add(1)
-                        .min(u16::MAX as usize) as u16
-                },
-                scroll_total: session.total_lines().min(u16::MAX as usize) as u16,
-                scrolled: session.scrolled_to_end(),
-                confirm_code: session.confirm_code(),
-                dialed: session.dialed_code(),
-                wheel_char: session.current_dial_char(),
-                spent_micro_usdc: self.ui.spent,
-                cap_micro_usdc: self.ui.cap,
-            },
+            &Scene::review(
+                session,
+                pages,
+                self.ui.animation.frame(),
+                self.ui.spent,
+                self.ui.cap,
+            ),
             delta,
             now,
         )
@@ -356,8 +351,12 @@ impl Hardware {
         deadline_ms: u64,
     ) {
         use buttons::ButtonEvent;
-        self.ui.anim_frame = 0;
-        self.ui.next_frame_ms = tt.elapsed_ms().saturating_add(100);
+        let state = if session.tier() == RiskTier::T3 {
+            BitAnimState::T3Escalation
+        } else {
+            BitAnimState::Review
+        };
+        self.ui.animation.reset(state, tt.elapsed_ms());
         // Idle input cannot count as review of a prompt that was not visible.
         // Bound the drain and fail closed if the FIFO never becomes empty.
         for remaining in (0..=32).rev() {
@@ -422,13 +421,12 @@ impl Hardware {
                     if matches!(word, -1 | 1) {
                         delta = word as i8;
                         session.handle_input(FrictionInput::RotaryDelta(delta));
-                        self.ui.anim_frame = self.ui.anim_frame.wrapping_add(1);
                     } else {
                         log::warn!("signet-vault: unexpected encoder word {word:#010x}");
                     }
                 }
             }
-            let timed = self.ui.advance_animation(now);
+            let timed = self.ui.animation.advance(state, now);
             if (timed || ok.is_some() || deny.is_some() || delta != 0)
                 && !self.show_prompt(session, pages, delta, now)
             {
@@ -454,101 +452,39 @@ fn result_state(decision: Decision) -> BitAnimState {
     }
 }
 
-pub fn review_pages(req: &ChallengeRequest) -> Vec<String> {
-    use signet_proto::ActionKind;
-    use std::fmt::Write;
-
-    let mut pages = Vec::new();
-    if let (ActionKind::X402Payment, Some(intent)) = (req.kind, &req.eip3009) {
-        let amount = intent.value_micro_usdc;
-        pages.extend([
-            format!(
-                "USDC ${}.{:06} CHAIN {}",
-                amount / 1_000_000,
-                amount % 1_000_000,
-                intent.chain_id
-            ),
-            format!(
-                "VALID AFTER {} BEFORE {}",
-                intent.valid_after, intent.valid_before
-            ),
-        ]);
-        for (label, address) in [
-            ("TO", intent.to),
-            ("CONTRACT", intent.verifying_contract),
-            ("FROM", intent.from),
-        ] {
-            let mut line = format!("{label} 0x");
-            for byte in address {
-                write!(line, "{byte:02x}").unwrap();
-            }
-            pages.push(line);
-        }
-        push_review_pages(
-            &mut pages,
-            &format!("TOKEN {} v{}", intent.token_name, intent.token_version),
-        );
-    }
-    for line in &req.summary_lines {
-        push_review_pages(&mut pages, line);
-    }
-    pages
-}
-
-fn push_review_pages(pages: &mut Vec<String>, line: &str) {
-    use signet_proto::oled_scene::REVIEW_PAGE_BYTES;
-
-    let mut page = String::new();
-    for ch in line.chars() {
-        let mut encoded = [0; 4];
-        let escaped;
-        let part: &str = if ch == ' ' || (ch.is_ascii_graphic() && ch != '\\') {
-            ch.encode_utf8(&mut encoded)
-        } else {
-            escaped = ch.escape_default().to_string();
-            &escaped
-        };
-        if page.len() + part.len() > REVIEW_PAGE_BYTES {
-            pages.push(std::mem::take(&mut page));
-        }
-        page.push_str(part);
-    }
-    pages.push(page);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn animation_uses_deadlines_without_catching_up_or_blocking() {
-        let mut ui = UiState {
-            next_frame_ms: 100,
-            ..UiState::default()
-        };
-        assert!(!ui.advance_animation(99));
-        assert_eq!(ui.anim_frame, 0);
-        assert!(ui.advance_animation(100));
-        assert_eq!(ui.anim_frame, 1);
-        assert!(!ui.advance_animation(100));
-        assert!(ui.advance_animation(900));
-        assert_eq!(ui.anim_frame, 2);
-        assert!(!ui.advance_animation(999));
-        assert!(ui.advance_animation(1_000));
+    fn observation(byte: u8) -> UiTelemetry {
+        UiTelemetry {
+            words: [0; 4],
+            dial_position: 0,
+            framebuffer: [byte; 1024],
+            has_frame: true,
+            has_buttons: true,
+            ok_pressed: false,
+            deny_pressed: false,
+        }
     }
 
     #[test]
-    fn smaller_review_zone_preserves_every_escaped_byte() {
-        let text = format!("{}é\n\\", "a".repeat(59));
-        let mut pages = Vec::new();
-        push_review_pages(&mut pages, &text);
-        assert!(pages
-            .iter()
-            .all(|page| page.len() <= signet_proto::oled_scene::REVIEW_PAGE_BYTES));
-        assert_eq!(
-            pages.concat(),
-            format!("{}\\u{{e9}}\\n\\\\", "a".repeat(59))
-        );
-        assert_eq!(pages.len(), 2);
+    fn telemetry_keeps_only_the_latest_committed_frame() {
+        let slot = LatestTelemetry::default();
+        slot.publish(observation(1));
+        slot.publish(observation(2));
+        assert_eq!(slot.take(), Some(observation(2)));
+        assert_eq!(slot.take(), None);
+    }
+
+    #[test]
+    fn publishing_never_waits_for_a_busy_worker() {
+        let slot = LatestTelemetry::default();
+        let guard = slot.0.lock().unwrap();
+        slot.publish(observation(1));
+        drop(guard);
+        assert_eq!(slot.take(), None);
+        slot.publish(observation(2));
+        assert_eq!(slot.take(), Some(observation(2)));
     }
 }

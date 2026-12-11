@@ -3,7 +3,7 @@
 
 use num_traits::ToPrimitive;
 use signet_ipc::{
-    unpack_ui_tick, VaultIpcExchange, VaultOpcode, MAX_IPC_PAYLOAD,
+    unpack_ui_tick, UiTelemetry, VaultIpcExchange, VaultOpcode, MAX_IPC_PAYLOAD,
     SERVER_NAME_SIGNET_UI_TELEMETRY, SERVER_NAME_SIGNET_VAULT, TELEMETRY_OPCODE_UI_TICK,
 };
 use signet_proto::{
@@ -47,7 +47,7 @@ fn send_ndjson_line(
     let Ok(mut bytes) = serde_json::to_vec(frame) else {
         return false;
     };
-    if bytes.len() > MAX_FRAME_BYTES {
+    if bytes.len() >= MAX_FRAME_BYTES {
         return false;
     }
     bytes.push(b'\n');
@@ -62,13 +62,23 @@ fn telemetry_loop(sid: xous::SID, tx: Arc<Mutex<()>>, pending: Arc<Mutex<Vec<u8>
         let Ok(msg) = xous::receive_message(sid) else {
             continue;
         };
-        let xous::Message::Scalar(scalar) = msg.body else {
+        let Some(memory) = msg.body.memory_message() else {
             continue;
         };
-        if scalar.id != TELEMETRY_OPCODE_UI_TICK {
+        if memory.id != TELEMETRY_OPCODE_UI_TICK || memory.buf.len() > 4096 {
             continue;
         }
-        let tick = unpack_ui_tick([scalar.arg1, scalar.arg2, scalar.arg3, scalar.arg4]);
+        let observation = {
+            let buf = unsafe { Buffer::from_memory_message(memory) };
+            buf.to_original::<UiTelemetry, _>()
+        };
+        // Return the immutable loan before USB can wait on backpressure. The
+        // vault worker may then take the newest snapshot while this line sends.
+        drop(msg);
+        let Ok(observation) = observation else {
+            continue;
+        };
+        let tick = unpack_ui_tick(observation.words.map(|word| word as usize));
         let Some(state) = BitAnimState::from_code(tick.state_code) else {
             continue;
         };
@@ -86,6 +96,7 @@ fn telemetry_loop(sid: xous::SID, tx: Arc<Mutex<()>>, pending: Arc<Mutex<Vec<u8>
             armed: tick.armed,
             anim_frame: tick.anim_frame,
             dial_delta: (tick.dial_delta != 0).then_some(tick.dial_delta),
+            dial_position: observation.has_buttons.then_some(observation.dial_position),
             wheel_char: (tick.wheel_char != 0).then(|| char::from(tick.wheel_char).to_string()),
             dialed_code: (tick.wheel_char != 0).then(|| dial.iter().collect()),
             tier: match tick.tier_code {
@@ -93,6 +104,16 @@ fn telemetry_loop(sid: xous::SID, tx: Arc<Mutex<()>>, pending: Arc<Mutex<Vec<u8>
                 _ => None,
             },
             spent_micro_usdc: Some(u64::from(tick.spent_owc_ticks) * OWC_QUANTUM_MICRO_USDC),
+            oled_frame: observation.has_frame.then(|| {
+                use std::fmt::Write;
+                let mut hex = String::with_capacity(observation.framebuffer.len() * 2);
+                for byte in observation.framebuffer {
+                    let _ = write!(hex, "{byte:02x}");
+                }
+                hex
+            }),
+            ok_pressed: observation.has_buttons.then_some(observation.ok_pressed),
+            deny_pressed: observation.has_buttons.then_some(observation.deny_pressed),
         });
         // Drops before byte 0 on backpressure; once started, finishes the line.
         let _ = send_ndjson_line(&usb, &tt, &frame, &tx, &pending, true);
@@ -202,7 +223,14 @@ fn main() -> ! {
                     let sent = forward_to_vault(vault_cid, VaultOpcode::Ping, &line_buf, 0)
                         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
                         .is_some_and(|pong| {
-                            send_ndjson_line(&usb, &tt, &WireFrame::Pong(pong), &tx, &pending, false)
+                            send_ndjson_line(
+                                &usb,
+                                &tt,
+                                &WireFrame::Pong(pong),
+                                &tx,
+                                &pending,
+                                false,
+                            )
                         });
                     last_host_activity_ms = sent.then_some(now_ms);
                 }

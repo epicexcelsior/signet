@@ -214,8 +214,8 @@ impl SolanaTransfer {
         ])
         .to_string();
         let mut lines = vec![
-            format!("SEND {asset} ({cluster})"),
-            format!("AMOUNT {amount}"),
+            format!("SEND {amount} {asset}"),
+            format!("NETWORK {cluster}"),
         ];
         // Keep every address character reviewable on the existing narrow OLED.
         for (label, value) in [

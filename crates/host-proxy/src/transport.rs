@@ -12,6 +12,7 @@ use std::{
     fs::OpenOptions,
     io::Read,
     os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
+    sync::Mutex,
     time::Instant,
 };
 
@@ -23,7 +24,7 @@ use signet_proto::{
     canonical_receipt_digest, signing_digest, ActionKind, ChallengeRequest, Decision,
     EscalationReason, FrictionInput, FrictionSession, FrictionStatus, HeartbeatPong, PolicyConfig,
     PolicyRejection, PolicyState, RiskTier, SignedReceipt, UiTick, WireFrame, HEARTBEAT_TIMEOUT_MS,
-    MAX_FRAME_BYTES, PROTOCOL_VERSION,
+    MAX_CHALLENGE_TTL_MS, MAX_FRAME_BYTES, PROTOCOL_VERSION,
 };
 
 use crate::crypto::LocalSigner;
@@ -529,6 +530,12 @@ fn truncate(s: &str, max_chars: usize) -> String {
 /// Callback invoked whenever an additive `ui_tick` telemetry frame arrives over USB-CDC.
 pub type UiTickSink = Arc<dyn Fn(UiTick) + Send + Sync>;
 
+#[cfg(unix)]
+struct SerialLink {
+    file: File,
+    pending: Vec<u8>,
+}
+
 /// NDJSON over a Unix USB-CDC device such as `/dev/ttyACM0`.
 #[derive(Clone)]
 pub struct UsbSerialTransport {
@@ -537,6 +544,8 @@ pub struct UsbSerialTransport {
     pub approval_timeout_ms: u64,
     pub expected_pubkey: Option<Vec<u8>>,
     pub ui_tick_sink: Option<UiTickSink>,
+    #[cfg(unix)]
+    ui_link: Arc<Mutex<Option<SerialLink>>>,
 }
 
 impl fmt::Debug for UsbSerialTransport {
@@ -588,9 +597,11 @@ impl UsbSerialTransport {
         Self {
             device_path: device_path.into(),
             timeout_ms: HEARTBEAT_TIMEOUT_MS,
-            approval_timeout_ms: 65_000,
+            approval_timeout_ms: MAX_CHALLENGE_TTL_MS,
             expected_pubkey: None,
             ui_tick_sink: None,
+            #[cfg(unix)]
+            ui_link: Arc::default(),
         }
     }
 
@@ -612,14 +623,13 @@ impl UsbSerialTransport {
     /// Observe any idle `ui_tick` frames arriving within `wait_ms` without flushing or transmitting.
     #[cfg(unix)]
     pub fn drain_ui_ticks(&self, wait_ms: u64) -> Result<usize, String> {
-        self.with_serial(|serial| {
+        self.with_serial(|serial, pending| {
             let deadline = Instant::now()
                 .checked_add(Duration::from_millis(wait_ms))
                 .ok_or("serial timeout is too large")?;
-            let mut rx_buf = Vec::new();
             let mut seen = 0usize;
             loop {
-                let line = match read_line_deadline(serial, &mut rx_buf, deadline) {
+                let line = match read_line_deadline(serial, pending, deadline) {
                     Ok(line) => line,
                     Err(e) if e.kind() == io::ErrorKind::TimedOut => break,
                     Err(e) => return Err(format!("read failed: {e}")),
@@ -640,6 +650,13 @@ impl UsbSerialTransport {
     #[cfg(not(unix))]
     pub fn drain_ui_ticks(&self, _wait_ms: u64) -> Result<usize, String> {
         Ok(0)
+    }
+
+    pub(crate) fn reopen_ui_link(&self) {
+        #[cfg(unix)]
+        if let Ok(mut link) = self.ui_link.lock() {
+            *link = None;
+        }
     }
 
     pub fn encode_ndjson_frame(frame: &WireFrame) -> Result<Vec<u8>, String> {
@@ -689,17 +706,38 @@ impl UsbSerialTransport {
     #[cfg(unix)]
     fn with_serial<T>(
         &self,
-        exchange: impl FnOnce(&mut File) -> Result<T, String>,
+        exchange: impl FnOnce(&mut File, &mut Vec<u8>) -> Result<T, String>,
     ) -> Result<T, String> {
-        let run = || {
-            let mut serial = OpenOptions::new()
+        let open = || {
+            let file = OpenOptions::new()
                 .read(true)
                 .write(true)
                 .custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK)
                 .open(&self.device_path)
                 .map_err(|e| format!("open failed: {e}"))?;
-            configure_serial(&serial).map_err(|e| format!("configure failed: {e}"))?;
-            exchange(&mut serial)
+            configure_serial(&file).map_err(|e| format!("configure failed: {e}"))?;
+            Ok::<_, String>(SerialLink {
+                file,
+                pending: Vec::new(),
+            })
+        };
+        let run = || {
+            if self.ui_tick_sink.is_none() {
+                let mut link = open()?;
+                return exchange(&mut link.file, &mut link.pending);
+            }
+            // Keep the tty and partial line between short observation windows.
+            // Explicit exchanges still flush both kernel and user-space buffers.
+            let mut shared = self.ui_link.lock().map_err(|_| "serial link poisoned")?;
+            if shared.is_none() {
+                *shared = Some(open()?);
+            }
+            let link = shared.as_mut().expect("serial link opened above");
+            let result = exchange(&mut link.file, &mut link.pending);
+            if result.is_err() {
+                *shared = None;
+            }
+            result
         };
         run().map_err(|e| {
             let error = format!("FAIL-CLOSED: Dabao USB-CDC '{}': {e}", self.device_path);
@@ -715,13 +753,22 @@ impl UsbSerialTransport {
     }
 
     #[cfg(unix)]
-    fn ping_serial(&self, serial: &mut File) -> Result<HeartbeatPong, String> {
+    fn ping_serial(
+        &self,
+        serial: &mut File,
+        pending: &mut Vec<u8>,
+    ) -> Result<HeartbeatPong, String> {
         let ping = WireFrame::Ping(HeartbeatPing {
             v: PROTOCOL_VERSION,
             ts_ms: now_ms(),
         });
-        let WireFrame::Pong(pong) =
-            exchange_serial_frame(serial, &ping, self.timeout_ms, self.ui_tick_sink.as_deref())?
+        let WireFrame::Pong(pong) = exchange_serial_frame(
+            serial,
+            pending,
+            &ping,
+            self.timeout_ms,
+            self.ui_tick_sink.as_deref(),
+        )?
         else {
             return Err("expected a Pong frame".into());
         };
@@ -736,7 +783,7 @@ impl SignetTransport for UsbSerialTransport {
 
     #[cfg(unix)]
     fn ping(&mut self) -> Result<HeartbeatPong, String> {
-        self.with_serial(|serial| self.ping_serial(serial))
+        self.with_serial(|serial, pending| self.ping_serial(serial, pending))
     }
 
     #[cfg(not(unix))]
@@ -746,17 +793,20 @@ impl SignetTransport for UsbSerialTransport {
 
     #[cfg(unix)]
     fn request_approval(&mut self, req: &ChallengeRequest) -> Result<SignedReceipt, String> {
-        self.with_serial(|serial| {
+        self.with_serial(|serial, pending| {
             // Keep the link open across both frames. The vault owns the stop-switch decision.
-            self.ping_serial(serial)
+            self.ping_serial(serial, pending)
                 .map_err(|e| format!("heartbeat failed: {e}"))?;
             let timeout_ms = req
                 .ttl_ms
                 .min(self.approval_timeout_ms)
-                .max(self.timeout_ms);
+                // The device starts its review clock after receiving the full
+                // challenge. Leave time to send it and receive the decision.
+                .saturating_add(self.timeout_ms);
             let challenge = WireFrame::Challenge(req.clone());
             let WireFrame::Receipt(receipt) = exchange_serial_frame(
                 serial,
+                pending,
                 &challenge,
                 timeout_ms,
                 self.ui_tick_sink.as_deref(),
@@ -804,6 +854,7 @@ fn configure_serial(serial: &File) -> io::Result<()> {
 #[cfg(unix)]
 fn exchange_serial_frame(
     serial: &mut File,
+    rx_buf: &mut Vec<u8>,
     frame: &WireFrame,
     timeout_ms: u64,
     ui_tick_sink: Option<&(dyn Fn(UiTick) + Send + Sync)>,
@@ -817,10 +868,10 @@ fn exchange_serial_frame(
         return Err(format!("drain failed: {}", io::Error::last_os_error()));
     }
     write_all_deadline(serial, &request, deadline).map_err(|e| format!("write failed: {e}"))?;
-    let mut rx_buf = Vec::new();
-    let mut resync_used = false;
+    rx_buf.clear();
+    let mut skipped_tail_bytes = 0;
     loop {
-        let line = read_line_deadline(serial, &mut rx_buf, deadline)
+        let line = read_line_deadline(serial, rx_buf, deadline)
             .map_err(|e| format!("read failed: {e}"))?;
         let line = std::str::from_utf8(&line).map_err(|e| format!("invalid frame UTF-8: {e}"))?;
         match UsbSerialTransport::decode_ndjson_frame(line) {
@@ -831,11 +882,12 @@ fn exchange_serial_frame(
             }
             Ok(other) => return Ok(other),
             Err(err) => {
-                // TCIFLUSH can slice the prefix of an in-flight unsolicited ui_tick,
-                // leaving a single non-object tail fragment before the real reply.
+                // TCIFLUSH can cut an unsolicited ui_tick mid-line. Dabao also
+                // emitted duplicate tail fragments when its CDC port reopened.
+                // Bound recovery without overlooking a malformed JSON object.
                 let trimmed = line.trim_start();
-                if !resync_used && !trimmed.starts_with('{') {
-                    resync_used = true;
+                if !trimmed.starts_with('{') && skipped_tail_bytes + line.len() <= MAX_FRAME_BYTES {
+                    skipped_tail_bytes += line.len();
                     continue;
                 }
                 return Err(err);
@@ -1086,7 +1138,7 @@ mod tests {
 
         let fd = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
         assert!(fd >= 0);
-        let master = unsafe { File::from_raw_fd(fd) };
+        let mut master = unsafe { File::from_raw_fd(fd) };
         assert_eq!(unsafe { libc::grantpt(fd) }, 0);
         assert_eq!(unsafe { libc::unlockpt(fd) }, 0);
         let mut name = [0i8; 128];
@@ -1132,21 +1184,31 @@ mod tests {
 
         let pong = transport.ping().unwrap();
         peer.join().unwrap();
-        drop(master);
+
+        let frame = "5a".repeat(signet_proto::oled_scene::FB_LEN);
+        let mut tick = seen.lock().unwrap()[0].clone();
+        tick.oled_frame = Some(frame.clone());
+        let wire = UsbSerialTransport::encode_ndjson_frame(&WireFrame::UiTick(tick)).unwrap();
+        let (prefix, suffix) = wire.split_at(1_100);
+        master.write_all(prefix).unwrap();
+        assert_eq!(transport.drain_ui_ticks(20).unwrap(), 0);
+        master.write_all(suffix).unwrap();
+        assert_eq!(transport.drain_ui_ticks(20).unwrap(), 1);
 
         assert!(pong.armed);
         assert_eq!(pong.cumulative_spent_micro_usdc, 50_000);
         let ticks = seen.lock().unwrap();
-        assert_eq!(ticks.len(), 2);
+        assert_eq!(ticks.len(), 3);
         assert_eq!(ticks[0].state, "review");
         assert_eq!(ticks[0].scroll_idx, 1);
         assert_eq!(ticks[1].state, "t3_escalation");
         assert_eq!(ticks[1].scroll_idx, 2);
+        assert_eq!(ticks[2].oled_frame.as_deref(), Some(frame.as_str()));
     }
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn usb_serial_resyncs_single_flushed_tick_tail_and_still_rejects_malformed_json() {
+    fn usb_serial_resyncs_flushed_tick_tails_and_still_rejects_malformed_json() {
         use std::os::fd::FromRawFd;
 
         let open_pty = || {
@@ -1172,7 +1234,7 @@ mod tests {
             (master, keep_slave, slave_path)
         };
 
-        // 1. Mid-line tail fragment left after TCIFLUSH before a valid Pong recovers cleanly.
+        // A duplicated mid-line tail left by the CDC endpoint must not hide a valid Pong.
         let (master, _slave, slave_path) = open_pty();
         let peer_master = master.try_clone().unwrap();
         let peer = std::thread::spawn(move || {
@@ -1182,6 +1244,8 @@ mod tests {
             let mut writer = peer_master;
             let payload = concat!(
                 r#""armed":true,"anim_frame":1}"#,
+                "\n",
+                r#"080808080808","ok_pressed":false,"deny_pressed":false}"#,
                 "\n",
                 r#"{"frame":"pong","v":1,"armed":true,"cumulative_spent_micro_usdc":10000,"device_ts_ms":7}"#,
                 "\n"

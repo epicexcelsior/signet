@@ -306,6 +306,12 @@ impl Ssd1309 {
         self.flush()
     }
 
+    /// Read only after a successful flush to mirror exactly the bytes sent to
+    /// the OLED, including text, progress, code dial, budget and all borders.
+    pub fn framebuffer(&self) -> &signet_proto::oled_scene::Framebuffer {
+        &self.fb
+    }
+
     pub fn render_boot(&mut self) -> Result<(), xous::Error> {
         self.render_scene(&Scene {
             state: BitAnimState::Review,

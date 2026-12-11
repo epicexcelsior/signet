@@ -327,7 +327,7 @@ pub(crate) fn spawn_gateway_with_connectors_locked(
     })
 }
 
-fn dispatch(
+pub(crate) fn dispatch(
     call: GatewayCall,
     config: &GatewayConfig,
     transport: &mut dyn SignetTransport,
@@ -359,7 +359,7 @@ fn dispatch(
                     audit,
                 )?;
                 return Ok(
-                    serde_json::json!({"head":head,"commit_url":git_gate::github_commit_url(&remote, &head),"live":true}),
+                    serde_json::json!({"head":head,"branch":branch,"challenge_id":action.challenge().challenge_id,"commit_url":git_gate::github_commit_url(&remote, &head),"live":true}),
                 );
             }
             let action = git_gate::GitPush::prepare(
@@ -369,15 +369,14 @@ fn dispatch(
                 force,
             )?;
             git_gate::request_and_execute_git_push(&action, transport, audit)
-                .map(|sha| serde_json::json!({"head":sha}))
+                .map(|sha| serde_json::json!({"head":sha,"branch":branch,"challenge_id":action.challenge().challenge_id,"live":false}))
         }
         GatewayCall::GhIssueRead { number } => {
-            let live = live.ok_or("GitHub issue reads require live configuration")?;
             let repo = live
-                .gh_repo
-                .as_deref()
-                .ok_or("configure SIGNET_GH_REPO for GitHub issue reads")?;
-            let view = observe_github_issue(repo, number, live.gh_pat.as_deref(), audit)?;
+                .and_then(|config| config.gh_repo.as_deref())
+                .unwrap_or("epicexcelsior/signet-demo");
+            let pat = live.and_then(|config| config.gh_pat.as_deref());
+            let view = observe_github_issue(repo, number, pat, audit)?;
             serde_json::to_value(view).map_err(|e| e.to_string())
         }
         GatewayCall::GhIssueComment {
@@ -462,6 +461,9 @@ fn dispatch(
                     audit,
                 )?;
                 return serde_json::to_value(result).map_err(|e| e.to_string());
+            }
+            if live.is_some() {
+                return Err("Configure SIGNET_SOLANA_KEYPAIR for a live Devnet transfer.".into());
             }
             let sender = solana_gate::read_sender(&dir.join("secrets/solana-devnet.pub"))?;
             let action = solana_gate::SolanaTransfer::new(

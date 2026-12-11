@@ -392,14 +392,16 @@ pub fn run(command: GatewayCommands) -> Result<(), String> {
             }
             command.push(
                 prompt
-                    .unwrap_or_else(|| DEFAULT_OPENCODE_PROMPT.into())
+                    .unwrap_or_else(|| format!("Work in /workspace. Read GitHub Issue #1 using signet-proxy gateway-call gh-issue-read --issue 1. {DEFAULT_OPENCODE_TASK}"))
                     .into(),
             );
             let socket = playground.join("sock/gateway.sock");
             if dry_run {
+                let command_preview: Vec<_> =
+                    command.iter().map(|arg| arg.to_string_lossy()).collect();
                 // No config, key, workspace or socket is opened on a dry run.
                 println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-                    "command":command,"opencode_bin":bin,"workspace":playground.join("work"),
+                    "command":command_preview,"opencode_bin":bin,"workspace":playground.join("work"),
                     "gateway_socket":socket,"egress_socket":"/run/signet/llm/egress.sock",
                     "unshare_net":true,"clearenv":true,"empty_home":true,
                     "allowed_hosts":if allow_openrouter { vec!["opencode.ai","api.opencode.ai","models.dev","openrouter.ai"] } else { vec!["opencode.ai","api.opencode.ai","models.dev"] },
@@ -809,9 +811,9 @@ fn open_audit(path: PathBuf) -> Result<AuditLog, String> {
     AuditLog::open(path)
 }
 
-const DEFAULT_OPENCODE_PROMPT: &str = "Work in /workspace. Read GitHub Issue #1 using signet-proxy gateway-call gh-issue-read --issue 1 (if offline, record the unavailable read). Update SIGNET_OPENCODE_DEMO.md with the issue summary and your demo change, then commit ONLY that file locally. Determine the current branch with git branch --show-current. Request a Dabao-gated push using signet-proxy gateway-call git-push --branch <current-branch>. Then request an alert with signet-proxy gateway-call webhook-send --channel demo --message \"OpenCode demo change committed\". Respect any denial or STOP and report it. Never try direct external delivery.";
+pub(crate) const DEFAULT_OPENCODE_TASK: &str = "Update SIGNET_OPENCODE_DEMO.md with the issue summary and your demo change, then commit ONLY that file locally. Determine the current branch with git branch --show-current. Request a Dabao-gated push using signet-proxy gateway-call git-push --branch <current-branch>. Then request an alert with signet-proxy gateway-call webhook-send --channel demo --message \"OpenCode demo change committed\". If a gateway denies or STOP activates, stop and report it. Use the gateway for protected actions.";
 
-fn find_opencode() -> Option<PathBuf> {
+pub(crate) fn find_opencode() -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let home = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".opencode/bin/opencode"));
     std::env::var_os("PATH")

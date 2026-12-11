@@ -173,9 +173,13 @@ fn html_is_offline_instrument_dashboard_and_cli_modes_conflict() {
     let html = body.as_str().unwrap();
     for label in [
         "Signet Mission Control",
-        "Request the $0.05 quote",
-        "Test the $45.00 request",
-        "Audit evidence",
+        "x402 $0.05",
+        "$45 Trap",
+        "Run OpenCode Agent",
+        "Push GitHub",
+        "Send Alert",
+        "Send 0.001 SOL",
+        "Raw receipt",
         "Host claimed T0",
         "Payment fixture response",
         "Request an offline Solana signature",
@@ -414,14 +418,14 @@ fn git_exact_review_approval_updates_remote_to_reviewed_commit() {
 }
 
 #[test]
-fn solana_denial_is_unsigned_and_exact_dial_produces_verified_ed25519_tx() {
+fn solana_denial_is_unsigned_and_exact_review_produces_verified_ed25519_tx() {
     let f = Fixture::new();
     f.trigger("solana-transfer");
     let pending = f.pending();
-    assert_eq!(pending["prompt"]["effective_tier"], "T3");
+    assert_eq!(pending["prompt"]["effective_tier"], "T2");
     let text = pending["prompt"]["lines"].to_string();
-    assert!(text.contains("AMOUNT 5.0"));
-    assert!(text.contains("SOL (devnet)"));
+    assert!(text.contains("SEND 0.001 SOL"));
+    assert!(text.contains("NETWORK devnet"));
     f.input("PressDeny");
     let denied = f.idle();
     assert!(denied["solana"]["signature"].is_null());
@@ -438,7 +442,7 @@ fn solana_denial_is_unsigned_and_exact_dial_produces_verified_ed25519_tx() {
     assert_eq!(state["receipt"]["decision"], "ALLOW");
     assert_eq!(state["solana"]["offline_verified"], true);
     assert_eq!(state["solana"]["cluster"], "devnet");
-    assert_eq!(state["solana"]["amount_base_units"], 5_000_000_000u64);
+    assert_eq!(state["solana"]["amount_base_units"], 1_000_000u64);
     let tx = STANDARD
         .decode(state["solana"]["transaction_base64"].as_str().unwrap())
         .unwrap();
@@ -564,7 +568,7 @@ fn sse_connect_trigger_input_and_completion_are_live_with_heartbeat() {
     for event in ["state", "pipeline", "log", "tamper"] {
         assert!(frame(&mut reader).starts_with(&format!("event: {event}\n")));
     }
-    assert_eq!(frame(&mut reader), ": ping\n\n");
+    assert!(frame(&mut reader).starts_with("event: ui_tick\n"));
     f.trigger("hostile-lie");
     let pending = f.pending();
     let id = pending["prompt"]["challenge_id"].as_str().unwrap();
@@ -788,13 +792,13 @@ fn sandbox_pipeline_uses_current_exit_status_and_preserves_receipt_inspector() {
 #[test]
 fn quota_boundary_telemetry_reports_actual_quote_amount_and_reason() {
     let f = Fixture::new();
-    for _ in 0..20 {
+    for _ in 0..100 {
         f.trigger("x402-quote");
         assert_eq!(f.idle()["receipt"]["decision"], "ALLOW");
     }
     f.trigger("x402-quote");
     let pending = f.pending();
-    assert_eq!(pending["cumulative_spent_micro_usdc"], 1_000_000);
+    assert_eq!(pending["cumulative_spent_micro_usdc"], 5_000_000);
     assert_eq!(pending["prompt"]["host_claimed_tier"], "T0");
     assert_eq!(pending["prompt"]["effective_tier"], "T3");
     assert_eq!(pending["prompt"]["amount_micro_usdc"], 50_000);
@@ -809,7 +813,7 @@ fn quota_boundary_telemetry_reports_actual_quote_amount_and_reason() {
         denied["receipt"]["escalation_reason"],
         "CumulativeQuotaExceeded"
     );
-    f.verify(&denied, 21);
+    f.verify(&denied, 101);
 }
 
 #[test]
@@ -895,6 +899,19 @@ fn dashboard_external_proof_uses_only_trusted_https_hosts() {
 }
 
 #[test]
+fn dashboard_blits_device_pixels_and_mirrors_physical_controls() {
+    run_ui_regression("framebuffer");
+    run_ui_regression("controls");
+}
+
+#[test]
+fn dashboard_shows_verified_results_and_preserves_simulator_interactions() {
+    run_ui_regression("trusted-trace");
+    run_ui_regression("artifacts");
+    run_ui_regression("wiring");
+}
+
+#[test]
 fn cockpit_metadata_modes_and_simulator_reconnect_are_strict_and_read_only() {
     let f = Fixture::new();
     let initial = f.get();
@@ -948,8 +965,9 @@ fn busy_review_rejects_reconnect_and_mode_changes_and_kev_never_bypasses_review(
     f.post("/api/mode", json!({"policy_mode":"lease_kev"}));
     f.trigger("hostile-lie");
     let pending = f.pending();
-    assert_eq!(pending["kev"]["status"], "escalating");
-    assert_eq!(pending["kev"]["risk_percent"], 91);
+    assert_eq!(pending["kev"]["status"], "assessed");
+    assert_eq!(pending["kev"]["source"], "OfflineDeterministic");
+    assert_eq!(pending["kev"]["tier"], "T0");
     assert_eq!(pending["prompt"]["effective_tier"], "T3");
     assert!(pending["receipt"].is_null());
     assert_eq!(f.request("POST", "/api/usb/reconnect", json!({})).0, 409);
@@ -963,44 +981,39 @@ fn busy_review_rejects_reconnect_and_mode_changes_and_kev_never_bypasses_review(
     assert_eq!(denied["receipt"]["decision"], "DENY");
     assert_eq!(denied["cumulative_spent_micro_usdc"], 0);
     f.trigger("git-push");
-    assert_eq!(f.pending()["kev"]["status"], "standby");
+    assert_eq!(f.pending()["kev"]["status"], "assessed");
     f.input("PressDeny");
     f.idle();
 }
 
 #[test]
-fn served_sprites_match_every_offline_u32_row_and_animation_frame() {
+fn simulator_serves_shared_oled_frames_for_idle_and_stop() {
+    use signet_proto::{
+        bit_sprites::BitAnimState,
+        oled_scene::{render, Scene, FB_LEN},
+    };
     let f = Fixture::new();
-    let (code, _, sprites) = f.request("GET", "/api/sprites", Value::Null);
-    assert_eq!(code, 200);
-    let fallback = host_proxy::cockpit::UI
-        .split("const BIT_SPRITES = ")
-        .nth(1)
-        .unwrap()
-        .split(';')
-        .next()
-        .unwrap();
-    assert_eq!(sprites, serde_json::from_str::<Value>(fallback).unwrap());
-    assert_eq!(sprites.as_object().unwrap().len(), 6);
-    for (name, count) in [
-        ("idle", 4),
-        ("review", 4),
-        ("t3_escalation", 2),
-        ("approved", 4),
-        ("denied", 3),
-        ("stopped", 2),
-    ] {
-        let frames = sprites[name].as_array().unwrap();
-        assert_eq!(frames.len(), count);
-        for rows in frames {
-            let rows = rows.as_array().unwrap();
-            assert_eq!(rows.len(), 32);
-            assert!(rows
-                .iter()
-                .all(|row| row.as_u64().is_some_and(|n| n <= u32::MAX as u64)));
-            assert!(rows.iter().any(|row| row != 0));
-        }
-    }
+    let idle = f.get();
+    assert_eq!(idle["spend_cap_micro_usdc"], 5_000_000);
+    let matches_scene = |state: &Value, bit_state: BitAnimState, armed: bool| {
+        let encoded = state["oled_frame"].as_str().unwrap();
+        assert_eq!(encoded.len(), FB_LEN * 2);
+        assert!((0..bit_state.frames().len()).any(|frame| {
+            let mut pixels = [0; FB_LEN];
+            render(
+                &mut pixels,
+                &Scene {
+                    state: bit_state,
+                    armed,
+                    anim_frame: frame as u8,
+                    ..Scene::default()
+                },
+            );
+            hex::encode(pixels) == encoded
+        }));
+    };
+    matches_scene(&idle, BitAnimState::Idle, true);
+    matches_scene(&f.armed(false), BitAnimState::Stopped, false);
 }
 
 #[test]
@@ -1169,6 +1182,10 @@ fn cockpit_loads_redacted_connectors_and_streams_usb_ui_ticks() {
                 "armed": true,
                 "anim_frame": 1,
                 "dial_delta": 1,
+                "dial_position": -15,
+                "ok_pressed": true,
+                "deny_pressed": false,
+                "oled_frame": "1980".repeat(512),
                 "spent_micro_usdc": 50_000
             });
             let pong = json!({
@@ -1201,6 +1218,10 @@ fn cockpit_loads_redacted_connectors_and_streams_usb_ui_ticks() {
     assert_eq!(refreshed["ui_tick"]["state"], "review");
     assert_eq!(refreshed["ui_tick"]["scroll_idx"], 2);
     assert_eq!(refreshed["ui_tick"]["scroll_total"], 3);
+    assert_eq!(refreshed["ui_tick"]["ok_pressed"], true);
+    assert_eq!(refreshed["ui_tick"]["deny_pressed"], false);
+    assert_eq!(refreshed["dial_position"], -15);
+    assert_eq!(refreshed["oled_frame"], "1980".repeat(512));
 
     running.store(false, Ordering::SeqCst);
     peer.join().unwrap();

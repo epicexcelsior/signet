@@ -903,3 +903,210 @@ fn installed_opencode_version_runs_inside_bwrap_when_available() {
     );
     assert!(!output.stdout.is_empty());
 }
+
+#[test]
+fn dashboard_opencode_uses_gateway_and_surfaces_zero_exit_provider_errors() {
+    use std::net::TcpStream;
+    use std::process::Stdio;
+    let fixture = Fixture::new();
+    let bin = fixture.0.with_extension("agent-bin");
+    fs::create_dir(&bin).unwrap();
+    struct AgentBin(PathBuf);
+    impl Drop for AgentBin {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let _agent_bin = AgentBin(bin.clone());
+    // The public issue read may succeed or fail offline. Model output and the
+    // protected write are deterministic and never contact a live write target.
+    fs::write(
+        bin.join("opencode"),
+        r##"#!/bin/sh
+set -eu
+test "$1" = run
+test "$2" = --standalone
+test "$3" = --auto
+test "$4" = --format
+test "$5" = json
+test -n "$HTTPS_PROXY"
+test ! -e "$HOME/.config/signet-live.env"
+test -e /tmp/signet-issue.json
+printf 'isolated model change\n' > SIGNET_OPENCODE_DEMO.md
+git add SIGNET_OPENCODE_DEMO.md
+git commit -m 'isolated dashboard test' >/dev/null
+if signet-proxy gateway-call git-push --branch main >/tmp/gateway.out 2>&1; then
+  exit 88
+fi
+grep 'DENY' /tmp/gateway.out >/dev/null
+printf '%s\n' '{"type":"error","error":{"status":429,"message":"provider rate limit"}}'
+"##,
+    )
+    .unwrap();
+    fs::set_permissions(bin.join("opencode"), fs::Permissions::from_mode(0o700)).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_signet-proxy"))
+        .args(["serve", "--sim", "--port", "0", "--playground"])
+        .arg(&fixture.0)
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    struct Server(std::process::Child);
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let _server = Server(child);
+    let addr: SocketAddr = line
+        .trim()
+        .strip_prefix("Signet Mission Control: http://")
+        .expect("server URL")
+        .parse()
+        .unwrap();
+    let baseline = playground::git(
+        &fixture.0.join("remote.git"),
+        &["rev-parse", "refs/heads/main"],
+    )
+    .unwrap();
+    let request = |method: &str, path: &str, body: Value| {
+        let mut stream = TcpStream::connect(addr).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(8)))
+            .unwrap();
+        write!(stream, "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.to_string().len()).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+        assert!(
+            headers.starts_with("HTTP/1.1 200") || headers.starts_with("HTTP/1.1 202"),
+            "{response}"
+        );
+        serde_json::from_str::<Value>(body).unwrap()
+    };
+    request("POST", "/api/trigger/opencode", json!({}));
+    let deadline = Instant::now() + Duration::from_secs(35);
+    let state = loop {
+        let state = request("GET", "/api/state", Value::Null);
+        if state["pending"] == true {
+            request("POST", "/api/sim/input", json!({"input":"PressDeny"}));
+        }
+        if state["busy"] == false {
+            break state;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "OpenCode did not finish: {state}"
+        );
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(
+        state["agent"]["gateway_calls"][0]["method"],
+        "gh-issue-read"
+    );
+    assert_eq!(state["sandbox"]["exit_code"], 0, "{state}");
+    assert_eq!(state["sandbox"]["running"], false);
+    assert!(
+        state["agent"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("rate limited"),
+        "{state}"
+    );
+    assert_eq!(state["agent"]["gateway_calls"][1]["status"], "BLOCKED");
+    assert_eq!(
+        fixture
+            .audit()
+            .verify_chain(None, None, None)
+            .unwrap()
+            .total_rows,
+        1
+    );
+    assert_eq!(
+        playground::git(
+            &fixture.0.join("remote.git"),
+            &["rev-parse", "refs/heads/main"]
+        )
+        .unwrap(),
+        baseline
+    );
+    assert!(!fixture.0.join("sock/gateway.sock").exists());
+
+    // A provider can report an error after the retained output cap and still
+    // exit zero. Scan diagnostics independently of the retained display bytes.
+    fs::write(bin.join("opencode"), "#!/bin/sh\npython3 - <<'PY'\nprint('x' * 9000)\nprint('{\"type\":\"error\",\"error\":{\"status\":429}}')\nPY\n").unwrap();
+    request("POST", "/api/trigger/opencode", json!({}));
+    let deadline = Instant::now() + Duration::from_secs(35);
+    let state = loop {
+        let state = request("GET", "/api/state", Value::Null);
+        if state["busy"] == false {
+            break state;
+        }
+        assert!(Instant::now() < deadline, "late error run did not finish");
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(state["sandbox"]["exit_code"], 0);
+    assert_eq!(state["sandbox"]["truncated"], true);
+    assert_eq!(state["agent"]["status"], "BLOCKED");
+    assert!(state["agent"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("rate limited"));
+    assert!(!state["sandbox"]["stdout"]
+        .as_str()
+        .unwrap()
+        .contains("provider rate limit"));
+    assert!(!fixture.0.join("sock/gateway.sock").exists());
+
+    fs::write(
+        bin.join("opencode"),
+        "#!/bin/sh\necho WAIT_FOR_STOP\nsleep 20\n",
+    )
+    .unwrap();
+    request("POST", "/api/trigger/opencode", json!({}));
+    let deadline = Instant::now() + Duration::from_secs(35);
+    loop {
+        let state = request("GET", "/api/state", Value::Null);
+        if state["sandbox"]["stdout"]
+            .as_str()
+            .is_some_and(|text| text.contains("WAIT_FOR_STOP"))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "STOP run did not start");
+        thread::sleep(Duration::from_millis(10));
+    }
+    let stopped_at = Instant::now();
+    request(
+        "POST",
+        "/api/sim/input",
+        json!({"input":"SetArmed","armed":false}),
+    );
+    request(
+        "POST",
+        "/api/sim/input",
+        json!({"input":"SetArmed","armed":true}),
+    );
+    let state = loop {
+        let state = request("GET", "/api/state", Value::Null);
+        if state["busy"] == false {
+            break state;
+        }
+        assert!(
+            stopped_at.elapsed() < Duration::from_secs(3),
+            "STOP did not end child promptly"
+        );
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(state["armed"], true);
+    assert_eq!(state["agent"]["stopped_by_device"], true);
+    assert_eq!(state["agent"]["status"], "BLOCKED");
+    assert_eq!(state["sandbox"]["cancelled"], true);
+    assert!(!fixture.0.join("sock/gateway.sock").exists());
+}

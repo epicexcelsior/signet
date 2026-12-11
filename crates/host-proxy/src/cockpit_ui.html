@@ -1,4 +1,3 @@
-
 <!doctype html>
 <html lang="en">
 <head>
@@ -8,1033 +7,362 @@
 <style>
 :root {
   color-scheme: light;
-  --shell: #D8DFD8;
-  --panel: #E6ECE6;
-  --inset: #CFD7CF;
-  --ink: #16191D;
+  --shell: #d8dfd8;
+  --panel: #e6ece6;
+  --inset: #cfd7cf;
+  --ink: #161d19;
   --muted: #526057;
-  --amber: #FFBE57;
   --green: #167653;
-  --orange: #FF6B2B;
-  --red: #D92B2B;
-  font: 12px/1.45 "Courier New",ui-monospace,monospace;
+  --red: #a42e26;
+  font: 14px/1.5 "Courier New",ui-monospace,monospace;
   color: var(--ink);
   background: var(--shell);
 }
-* {
-  box-sizing: border-box;
-}
+* { box-sizing: border-box; }
 body {
   margin: 0;
   background: linear-gradient(90deg,#ffffff18 1px,transparent 1px),linear-gradient(#ffffff18 1px,transparent 1px),var(--shell);
   background-size: 4px 4px;
 }
-button,input {
-  font: inherit;
-  min-width: 0;
-}
+button,input { font: inherit; min-width: 0; }
 button {
   border: 2px solid var(--ink);
+  border-radius: 5px;
   background: var(--panel);
   color: var(--ink);
   box-shadow: 0 3px 0 var(--ink),inset 1px 1px 0 #fff;
-  cursor: pointer;
+  padding: 9px 12px;
   font-weight: bold;
-  padding: 8px 11px;
-  border-radius: 5px;
-  line-height: 1.2;
+  line-height: 1.3;
+  cursor: pointer;
+  touch-action: manipulation;
 }
-button:hover:not(:disabled) {
-  background: #f5faf2;
-}
-button:active:not(:disabled) {
-  transform: translateY(3px);
-  box-shadow: inset 1px 1px 0 #fff;
-}
-button:disabled {
-  opacity: .42;
-  cursor: default;
-}
+button:hover:not(:disabled) { background: #f5faf2; }
+button:active:not(:disabled) { transform: translateY(3px); box-shadow: inset 1px 1px 0 #fff; }
+button:disabled { opacity: .58; cursor: default; }
 button:focus-visible,input:focus-visible,summary:focus-visible,a:focus-visible {
   outline: 3px solid var(--green);
   outline-offset: 3px;
 }
 input {
-  background: #f0f4ed;
-  border: 2px solid var(--ink);
-  padding: 9px;
-  color: var(--ink);
   width: 100%;
+  border: 2px solid var(--ink);
   border-radius: 4px;
+  padding: 9px;
+  background: #f0f4ed;
+  color: var(--ink);
 }
-p,h1,h2,h3 {
-  margin: 0;
-}
-h1 {
-  font-size: 27px;
-  letter-spacing: -1.6px;
-  line-height: 1.1;
-}
-h2 {
-  font-size: 14px;
-  letter-spacing: -.4px;
-}
-h3 {
-  font-size: 12px;
-}
-a {
-  color: #145c44;
-  text-underline-offset: 3px;
-  overflow-wrap: anywhere;
-}
-pre {
-  margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.muted,small {
-  color: var(--muted);
-}
-small {
-  font-size: 10px;
-}
-.technical {
-  font-size: 10px;
-  overflow-wrap: anywhere;
-}
+p,h1,h2,h3 { margin: 0; }
+h2 { font-size: 19px; letter-spacing: -.5px; }
+h3 { font-size: 15px; }
+a { color: #145c44; text-underline-offset: 3px; overflow-wrap: anywhere; }
+pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+small,.muted { color: var(--muted); }
+[hidden] { display: none!important; }
+.technical { font-size: 13px; overflow-wrap: anywhere; }
 .badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  border: 1.5px solid var(--ink);
+  gap: 7px;
+  border: 1px solid #8e9d90;
   border-radius: 4px;
-  padding: 3px 6px;
-  font-size: 10px;
+  padding: 4px 7px;
+  font-size: 13px;
   font-weight: bold;
   white-space: nowrap;
+}
+.green { color: var(--green); }
+.red { color: var(--red); }
+header {
+  min-height: 74px;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 16px 30px;
+  border-bottom: 2px solid var(--ink);
+  box-shadow: 0 2px 0 #b6c0b6;
   background: var(--panel);
 }
-.green {
-  color: var(--green);
-}
-.red {
-  color: var(--red);
-}
-[hidden] {
-  display: none!important;
-}
-header {
-  height: 74px;
-  border-bottom: 2px solid var(--ink);
-  display: flex;
-  align-items: center;
-  gap: 15px;
-  padding: 0 26px;
-  background: #E6ECE6;
-  box-shadow: 0 2px 0 #b6c0b6;
-}
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  font-weight: bold;
-  font-size: 12px;
-  white-space: nowrap;
-}
-.brand canvas {
-  width: 32px;
-  height: 32px;
-  image-rendering: pixelated;
-  background: var(--ink);
-  border-radius: 4px;
-}
-.brand span span {
-  display: block;
-  font-size: 8px;
-  letter-spacing: 1.3px;
-}
-.connection {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-.led:before {
-  content: "";
-  height: 7px;
-  width: 7px;
-  border-radius: 50%;
-  background: #c78d29;
-  box-shadow: 0 0 0 2px #c78d2920;
-}
-.led[data-link="usb"]:before {
-  background: #168255;
-}
-.led[data-link="offline"]:before {
-  background: var(--red);
-}
-.silicon {
-  font-size: 9px;
-  padding: 8px;
-  white-space: nowrap;
-  margin: auto;
-}
-.bezel-actions {
-  display: flex;
-  gap: 8px;
-  white-space: nowrap;
-}
-.bezel-actions button {
-  font-size: 10px;
-  padding: 9px;
-}
-main {
-  padding: 24px 26px 14px;
-  max-width: 1600px;
-  margin: auto;
-  padding-top: 20px;
-}
-.intro {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  margin-bottom: 18px;
-  gap: 15px;
-}
-.eyebrow {
-  font-size: 9px;
-  font-weight: bold;
-  letter-spacing: 1.7px;
-  margin-bottom: 7px;
-}
-.intro p {
-  font-size: 11px;
-  margin-top: 6px;
-}
-.serial {
-  font-size: 9px;
-  text-align: right;
-  line-height: 1.8;
-}
-.demo {
+.brand { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: bold; letter-spacing: -.5px; }
+.brand svg { width: 27px; height: 27px; }
+.connection,.bezel-actions { display: flex; align-items: center; gap: 8px; }
+.led:before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #b6812c; }
+.led[data-link="usb"]:before { background: var(--green); }
+.led[data-link="offline"]:before { background: var(--red); }
+.bezel-actions { margin-left: auto; }
+.bezel-actions button { min-height: 40px; padding: 7px 10px; font-size: 13px; }
+main { max-width: 1530px; margin: auto; padding: 30px 30px 20px; }
+.flow {
   display: grid;
-  grid-template-columns: minmax(0,1fr) minmax(0,1.12fr) minmax(0,1fr);
-  gap: 24px;
-  align-items: stretch;
+  grid-template-columns: minmax(0,1fr) 46px minmax(0,1.12fr) 46px minmax(0,1fr);
+  align-items: center;
+  margin: 0 0 18px;
 }
+.flow-step { display: flex; align-items: center; gap: 9px; }
+.flow-step:before { content: ""; width: 8px; height: 8px; border: 2px solid #849287; border-radius: 50%; }
+.flow-step[data-state="active"]:before { border-color: var(--ink); background: #ffbe57; }
+.flow-step[data-state="pass"]:before { border-color: var(--green); background: var(--green); }
+.flow-step[data-state="blocked"]:before { border-color: var(--red); background: var(--red); }
+.flow-pipe { position: relative; height: 24px; margin: 0 10px; color: #87988a; }
+.flow-pipe:before { content: ""; position: absolute; top: 11px; left: -9px; right: -5px; height: 3px; background: currentColor; }
+.flow-pipe:after { content: ""; position: absolute; right: -8px; top: 7px; width: 9px; height: 9px; border-top: 3px solid currentColor; border-right: 3px solid currentColor; transform: rotate(45deg); }
+.flow-pipe[data-state="pass"] { color: var(--green); }
+.flow-pipe[data-state="active"] { color: #b0812d; }
+.flow-pipe[data-state="blocked"] { color: var(--red); }
+.flow-lock { display: none; position: absolute; z-index: 1; background: var(--shell); left: calc(50% - 13px); padding: 0 3px; }
+.flow-lock svg,.outcome-icon { width: 22px; height: 24px; }
+.flow-pipe[data-state="blocked"] .flow-lock { display: block; }
+.demo { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.12fr) minmax(0,1fr); gap: 24px; align-items: stretch; }
 .stage {
   min-width: 0;
-  position: relative;
   border: 2px solid var(--ink);
   border-radius: 9px;
   background: var(--panel);
   box-shadow: 0 4px 0 var(--ink),inset 2px 2px 0 #fff;
-  padding: 14px;
+  padding: 18px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-}
-.stage-heading {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  border-bottom: 2px solid var(--ink);
-  padding-bottom: 10px;
-}
-.step {
-  font-size: 23px;
-  letter-spacing: -2px;
-  font-weight: bold;
-  color: #879488;
-}
-.stage-heading p {
-  font-size: 8px;
-  color: var(--muted);
-  margin-top: 3px;
-  line-height: 1.2;
-}
-.stage-marker {
-  margin-left: auto;
-  font-size: 18px;
-}
-.stage-agent {
-  z-index: 1;
-}
-.terminal-shell {
-  background: #202824;
-  color: #d9e8d1;
-  border: 2px solid var(--ink);
-  box-shadow: inset 0 3px 0 #0c100e;
-  border-radius: 5px;
-  overflow: hidden;
-}
-.terminal-bar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  border-bottom: 1px solid #576155;
-  padding: 8px 10px;
-  font-size: 9px;
-  color: #aabd9e;
-}
-.terminal-bar b {
-  color: #bedb93;
-}
-#terminal {
-  height: 100px;
-  overflow: auto;
-  padding: 11px 10px;
-  font-size: 11px;
-  line-height: 1.7;
-}
-#log {
-  height: 42px;
-  overflow: auto;
-  padding: 0 10px 9px;
-  color: #a3b597;
-  font-size: 9px;
-  line-height: 1.5;
-}
-.command {
-  display: flex;
-  gap: 6px;
-}
-.command input {
-  font-size: 10px;
-  flex: 1;
-}
-.command button {
-  font-size: 10px;
-  padding: 8px;
-}
-.actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 7px;
-}
-.actions button {
-  text-align: left;
-  font-size: 10px;
-  min-height: 40px;
-  padding: 6px 8px;
-  height: 40px;
-}
-.actions button small {
-  display: block;
-  font-size: 8px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
-  font-weight: normal;
-  margin-top: 2px;
-}
-.actions .danger {
-  background: #eadbcf;
-}
-.message-field {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 9px;
-}
-.message-field input {
-  padding: 5px;
-  font-size: 9px;
-}
-.kev {
-  padding: 7px;
-  border: 2px solid var(--ink);
-  background: var(--inset);
-  font-size: 10px;
-  font-weight: bold;
-  border-radius: 4px;
-}
-.kev[data-active="true"] {
-  background: var(--orange);
-  color: var(--ink);
-}
-.cage-note {
-  font-size: 9px;
-  display: flex;
-  justify-content: space-between;
-  margin-top: auto;
-  border-top: 1px solid #aeb9af;
-  padding-top: 8px;
-}
-.firewall {
-  position: absolute;
-  right: -20px;
-  top: 82px;
-  bottom: 40px;
-  width: 16px;
-  background: repeating-linear-gradient(0deg,#68776c 0 5px,#bcc7bc 5px 10px);
-  border: 2px solid var(--ink);
-  border-radius: 3px;
-  box-shadow: 2px 2px 0 #16191d;
-}
-.firewall span {
-  position: absolute;
-  top: 50%;
-  left: -66px;
-  width: 144px;
-  transform: rotate(-90deg);
-  font-size: 8px;
-  font-weight: bold;
-  letter-spacing: 1px;
-  background: var(--panel);
-  text-align: center;
-  padding: 5px;
-}
-.intent-slip {
-  position: absolute;
-  top: 128px;
-  right: -10px;
-  width: 18px;
-  height: 24px;
-  background: var(--amber);
-  border: 2px solid var(--ink);
-  opacity: 0;
-  z-index: 3;
-  box-shadow: inset 0 5px 0 #fff6;
-}
-.stage-agent[data-active="true"] .intent-slip {
-  animation: slip 1.6s steps(10) infinite;
-}
-@keyframes slip {
-  0% {
-    opacity:0;
-    transform:translateX(-22px)
-  }
-  20%,80% {
-    opacity:1
-  }
-  100% {
-    opacity:0;
-    transform:translateX(42px)
-  }
-}
-.twin {
-  padding: 10px;
-  border: 2px solid var(--ink);
-  border-radius: 10px;
-  background: #c4cfc5;
-  box-shadow: inset 2px 2px 0 #fafff5,inset -3px -3px 0 #9caa9d;
-}
-.twin-top {
-  display: flex;
-  justify-content: space-between;
-  font-size: 8px;
-  font-weight: bold;
-  letter-spacing: 1px;
-  margin-bottom: 6px;
-}
-.screen-bezel {
-  background: #262c29;
-  padding: 8px;
-  border: 2px solid var(--ink);
-  border-radius: 7px;
-  box-shadow: inset 0 4px 0 #0a0e0b,0 1px 0 #eff7eb;
-}
-.screen-bezel canvas {
-  display: block;
-  width: 100%;
-  aspect-ratio: 2/1;
-  background: #080b08;
-  image-rendering: pixelated;
-  max-width: 320px;
-  margin: auto;
-}
-.screen-meta {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 4px;
-  font-size: 8px;
-  color: #6b756d;
-}
-.physical-controls {
-  display: grid;
-  grid-template-columns: 109px 1fr;
-  gap: 13px;
-  align-items: center;
-  margin-top: 9px;
-}
-.dial-wrap {
-  text-align: center;
-}
-.dial {
-  height: 60px;
-  width: 60px;
-  margin: 0 auto 6px;
-  border: 3px solid var(--ink);
-  border-radius: 50%;
-  background: repeating-conic-gradient(#404b44 0deg 5deg,#aebbb0 5deg 9deg);
-  box-shadow: 0 4px 0 #16191d;
-  position: relative;
-  transition: transform .12s steps(3);
-}
-.dial:before {
-  content: "";
-  position: absolute;
-  inset: 7px;
-  border: 2px solid #16191d;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 25%,#8d9c8d,#424e46);
-  box-shadow: inset 1px 1px 0 #c6d3c4;
-}
-.dial:after {
-  content: "";
-  position: absolute;
-  width: 4px;
-  height: 10px;
-  top: 8px;
-  left: 25px;
-  border: 1px solid #0b130d;
-  background: #f3f4db;
-  border-radius: 2px;
-}
-.dial-buttons {
-  display: flex;
-  justify-content: center;
-  gap: 6px;
-}
-.dial-buttons button {
-  font-size: 8px;
-  padding: 4px 6px;
-}
-.key-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-.key-grid button {
-  height: 32px;
-  font-size: 12px;
-}
-.key-grid .ok {
-  background: #167653;
-  color: #f2fae9;
-  box-shadow: 0 4px 0 #16191d,inset 1px 1px 0 #6caf8a;
-}
-.key-grid .hold {
-  font-size: 8px;
-}
-.key-grid .deny {
-  background: var(--orange);
-  grid-column: 1;
-}
-.key-grid .stop {
-  grid-column: 2;
-  grid-row: 2;
-  background: var(--red);
-  color: white;
-  position: relative;
-  font-size: 11px;
-  border-radius: 3px;
-}
-.stop:before,.stop:after {
-  content: "−";
-  position: absolute;
-  font-size: 8px;
-  line-height: 7px;
-  width: 7px;
-  height: 7px;
-  border: 1px solid #16191d;
-  border-radius: 50%;
-  background: #c4c5b8;
-  color: #16191d;
-  top: 2px;
-}
-.stop:before {
-  left: 2px;
-}
-.stop:after {
-  right: 2px;
-}
-.key-grid .stop[data-stopped="true"] {
-  background: #791c1c;
-  box-shadow: inset 0 3px 0 #3f1515;
-}
-.input-note {
-  font-size: 8px;
-  text-align: center;
-  margin-top: 6px;
-  min-height: 12px;
-}
-.policy-switch {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  background: var(--inset);
-  border: 2px solid var(--ink);
-  border-radius: 5px;
-  padding: 5px;
-  font-size: 8px;
-}
-.policy-switch button {
-  font-size: 8px;
-  padding: 5px;
-  flex: 1;
-  box-shadow: none;
-  background: #d7e0d5;
-}
-.policy-switch button[aria-pressed="true"] {
-  background: var(--ink);
-  color: #e4eedb;
-}
-.result {
-  padding: 10px;
-  border: 2px solid var(--ink);
-  background: #dce5d8;
-  border-radius: 5px;
-  min-height: 100px;
-}
-.result[data-tone="green"] {
-  background: #d4e5cf;
-}
-.result[data-tone="red"] {
-  background: #ead7c9;
-}
-#verdict {
-  font-size: 18px;
-  font-weight: bold;
-  letter-spacing: -.7px;
-  line-height: 1.15;
-  margin-bottom: 6px;
-}
-#verdict-detail {
-  font-size: 10px;
-  line-height: 1.5;
-}
-#discrepancy {
-  margin-top: 7px;
-  padding-top: 6px;
-  border-top: 1px solid #b2987d;
-  font-size: 9px;
-}
-#discrepancy span {
-  display: block;
-}
-#sim-review {
-  font-size: 9px;
-  margin-top: 7px;
-}
-#oled-detail {
-  font-size: 9px;
-}
-.meter {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  align-items: center;
-  border-top: 1px solid #a3b3a4;
-  padding-top: 9px;
-  margin-top: auto;
-  font-size: 9px;
-}
-#spend {
-  font-size: 18px;
-}
-#device-state:empty,#error:empty {
-  display: none;
-}
-#error {
-  color: #8e1e16;
-  padding: 8px;
-  border: 1px solid #9a6659;
-  background: #f2dfcf;
-}
-#device-state {
-  font-size: 9px;
-}
-.cartridge {
-  background: var(--inset);
-  border: 2px solid var(--ink);
-  border-radius: 6px;
-  padding: 11px;
-  position: relative;
-  box-shadow: inset 2px 2px 0 #a6b5a7,inset -1px -1px 0 #f3faed;
-  min-height: 104px;
-}
-.cartridge-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  border-bottom: 1px solid #a4b2a5;
-  padding-bottom: 7px;
-  margin-bottom: 7px;
-}
-.cartridge h3 {
-  letter-spacing: 1px;
-  font-size: 11px;
-}
-.port {
-  font-size: 8px;
-  border: 1px solid #788b7b;
-  padding: 2px 4px;
-  border-radius: 2px;
-}
-.cartridge p {
-  font-size: 10px;
-  overflow-wrap: anywhere;
-  line-height: 1.6;
-}
-.cartridge .status-line {
-  font-size: 9px;
-  font-weight: bold;
-  color: #386044;
-  margin-top: 5px;
-}
-.cartridge-foot {
-  font-size: 8px;
-  color: #5a695c;
-  margin-top: 5px;
-}
-#proof-links {
-  font-size: 9px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-  padding: 9px;
-  background: #edf3e6;
-  border: 1px solid #93a18f;
-  border-radius: 4px;
-}
-#proof-links h3 {
-  display: none;
-}
-#proof-links .badge {
-  white-space: normal;
-  font-size: 8px;
-}
-.tamper-panel {
-  padding: 8px;
-  border: 2px solid var(--ink);
-  border-radius: 5px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: #dbe4d7;
-}
-.tamper-panel button {
-  font-size: 9px;
-  flex-shrink: 0;
-  padding: 7px;
-}
-.tamper-panel p {
-  font-size: 9px;
-}
-#tamper-result[data-rejected="true"] {
-  color: #13623c;
-  font-weight: bold;
-}
-details {
-  border: 2px solid var(--ink);
-  border-radius: 5px;
-  background: #dce4d8;
-}
-summary {
-  cursor: pointer;
-  font-size: 10px;
-  font-weight: bold;
-  padding: 11px;
-}
-.details-content {
-  padding: 0 11px 11px;
-  max-height: 300px;
-  overflow: auto;
-}
-dl {
-  display: grid;
-  grid-template-columns: 85px 1fr;
-  gap: 4px;
-  font-size: 9px;
-  margin: 10px 0;
-}
-dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-dt {
-  color: #566357;
-}
-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 9px;
-}
-td,th {
-  text-align: left;
-  padding: 5px;
-  border-bottom: 1px solid #a7b3a5;
-  overflow-wrap: anywhere;
-}
-#chain {
-  padding: 6px 0;
-}
-.proof-footer {
-  margin-top: auto;
-  font-size: 9px;
-  border-top: 1px solid #a7b3a5;
-  padding-top: 8px;
-  display: flex;
-  justify-content: space-between;
-}
-footer {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 17px;
-  font-size: 9px;
-  color: #526057;
-}
-dialog {
-  border: 2px solid var(--ink);
-  border-radius: 10px;
-  box-shadow: 5px 7px 0 #16191d;
-  background: var(--panel);
-  color: var(--ink);
-  width: min(720px,calc(100% - 32px));
-  padding: 23px;
-}
-dialog::backdrop {
-  background: #17251a88;
-}
-dialog h2 {
-  font-size: 19px;
-  margin-bottom: 15px;
-}
-dialog p,dialog li {
-  font-size: 12px;
-  line-height: 1.7;
-}
-dialog li+li {
-  margin-top: 12px;
-}
-.modal-close {
-  float: right;
-}
-.tabs {
-  display: flex;
-  gap: 7px;
-  margin: 16px 0;
-}
-.tabs button {
-  flex: 1;
-  font-size: 10px;
-}
-.tabs button[aria-selected="true"] {
-  background: var(--ink);
-  color: var(--panel);
-}
-#mcp-json {
-  background: var(--ink);
-  color: #e7ecd8;
-  padding: 15px;
-  font-size: 10px;
-  max-height: 260px;
-  overflow: auto;
-  margin: 12px 0;
-}
-#connector-note {
-  font-size: 10px;
-  margin: 12px 0;
-}
-.modal-note {
-  font-size: 10px!important;
-  color: var(--muted);
-}
-.mini-label {
-  font-size: 8px;
-  font-weight: bold;
-  letter-spacing: 1px;
-}
-.diagnostics {
-  margin-top: 5px;
-}
-.diagnostics summary {
-  font-size: 9px;
-  padding: 8px;
-}
-.diagnostics pre {
-  margin-top: 8px;
-}
-.intro .eyebrow {
-  margin-top: 0;
-  margin-bottom: 5px;
-  font-size: 8px;
-}
-.stage-heading h2 {
-  line-height: 1.2;
-  font-size: 13px;
-}
-#result-title {
-  margin-bottom: 4px;
-}
-@media(min-width:1100px) and (min-height:800px) {
-  .stage {
-    min-height:642px
-  }
-  .demo {
-    min-height:642px
-  }
-}
-@media(max-width:1190px) {
-  header {
-    gap:9px;
-    padding:0 16px
-  }
-  .brand span span {
-    font-size:7px
-  }
-  .silicon {
-    max-width:145px;
-    white-space:normal
-  }
-  .bezel-actions button {
-    font-size:9px;
-    padding:8px
-  }
-  .connection {
-    flex-wrap:wrap;
-    max-width:150px
-  }
-  .stage {
-    padding:13px
-  }
-  .demo {
-    gap:20px
-  }
-  .stage-heading h2 {
-    font-size:12px
-  }
-}
-@media(max-width:950px) {
-  header {
-    height:auto;
-    min-height:74px;
-    flex-wrap:wrap;
-    padding:13px 18px
-  }
-  .silicon {
-    margin-left:auto;
-    max-width:none
-  }
-  .bezel-actions {
-    margin-left:auto
-  }
-  main {
-    padding:22px 18px
-  }
-  .intro {
-    align-items:flex-start
-  }
-  .serial {
-    display:none
-  }
-  .demo {
-    grid-template-columns:1fr
-  }
-  .stage {
-    min-height:0
-  }
-  .firewall,.intent-slip {
-    display:none
-  }
-  .screen-bezel canvas {
-    max-width:384px;
-    margin:auto
-  }
-  .physical-controls {
-    max-width:360px;
-    margin:12px auto 0;
-    width:100%
-  }
-  .stage-agent .terminal-shell {
-    min-height:230px
-  }
-  .stage-heading h2 {
-    font-size:14px
-  }
-  .connection {
-    max-width:none
-  }
-  footer {
-    gap:10px;
-    flex-wrap:wrap
-  }
-  .intro h1 {
-    font-size:25px
-  }
-}
-@media(prefers-reduced-motion:reduce) {
-  .stage-agent[data-active="true"] .intent-slip {
-    animation:none;
-    opacity:1
-  }
-  .dial {
-    transition:none
-  }
-}
+  gap: 16px;
+}
+.actions { display: grid; gap: 10px; }
+.primary-actions button { min-height: 54px; text-align: left; padding: 12px 14px; font-size: 16px; }
+.primary-actions button:first-child { background: var(--ink); color: #edf3e6; box-shadow: 0 3px 0 #5c6e60,inset 1px 1px 0 #526457; }
+.primary-actions button:first-child:hover:not(:disabled) { background: #2f4739; }
+#agent-status { font-size: 13px; min-height: 17px; color: var(--muted); }
+.trace-shell { background: #202824; color: #d9e8d1; border: 2px solid var(--ink); box-shadow: inset 0 3px 0 #0c100e; border-radius: 5px; padding: 12px; }
+#trace { font-size: 13px; line-height: 1.5; height: 100px; overflow: auto; }
+.more-tests { margin-top: auto; }
+.live-terminal pre { padding: 10px; height: 236px; overflow: auto; background: #202824; color: #d9e8d1; border-radius: 4px; }
+#terminal-state { display: block; margin: 0 0 8px; color: var(--muted); font-size: 13px; }
+.request-path { list-style: none; padding: 0; margin: 12px 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+.request-path li { padding: 10px 12px; border: 1px solid #8e9d90; border-radius: 5px; background: var(--panel); }
+.request-path strong,.request-path span { display: block; }
+.request-path span { font-size: 13px; color: var(--muted); }
+#kev-explain { margin-bottom: 12px; overflow-wrap: anywhere; }
+.secondary-actions { grid-template-columns: 1fr 1fr; gap: 9px; margin-bottom: 14px; }
+.secondary-actions button { font-size: 13px; padding: 8px; min-height: 42px; text-align: left; }
+.secondary-actions .danger { background: #eadbcf; }
+.command { display: flex; gap: 7px; margin: 14px 0; }
+.command input,.command button { font-size: 13px; }
+.message-field { display: grid; gap: 5px; font-size: 13px; }
+.message-field input { font-size: 13px; }
+.twin { padding: 12px; border: 2px solid var(--ink); border-radius: 10px; background: #c4cfc5; box-shadow: inset 2px 2px 0 #fafff5,inset -3px -3px 0 #9caa9d; }
+.screen-bezel { background: #262c29; padding: 9px; border: 2px solid var(--ink); border-radius: 7px; box-shadow: inset 0 4px 0 #0a0e0b,0 1px 0 #eff7eb; }
+.screen-bezel canvas { display: block; width: 100%; aspect-ratio: 2/1; max-width: 384px; margin: auto; background: #101710; image-rendering: pixelated; }
+#screen-source { display: block; margin-top: 7px; text-align: center; font-size: 13px; color: #526057; min-height: 14px; }
+.physical-controls { display: grid; grid-template-columns: 116px 1fr; gap: 18px; align-items: center; margin-top: 20px; }
+.dial-wrap { text-align: center; }
+.dial { width: 88px; height: 88px; margin: 0 auto 13px; border: 3px solid var(--ink); border-radius: 50%; background: repeating-conic-gradient(#404b44 0deg 5deg,#aebbb0 5deg 9deg); box-shadow: 0 5px 0 #16191d; position: relative; transition: transform .12s steps(3); }
+.dial:before { content: ""; position: absolute; inset: 9px; border: 2px solid var(--ink); border-radius: 50%; background: radial-gradient(circle at 35% 25%,#8d9c8d,#424e46); box-shadow: inset 1px 1px 0 #c6d3c4; }
+.dial:after { content: ""; position: absolute; width: 5px; height: 14px; top: 12px; left: 39px; border: 1px solid #0b130d; background: #f3f4db; border-radius: 2px; }
+.dial-buttons { display: flex; justify-content: center; gap: 8px; }
+.dial-buttons button { min-width: 40px; min-height: 36px; padding: 4px 9px; font-size: 16px; }
+.key-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 11px; }
+.key-grid button { min-height: 40px; padding: 8px 4px; font-size: 14px; }
+.key-grid .ok { background: #167653; color: #f2fae9; box-shadow: 0 4px 0 #16191d,inset 1px 1px 0 #6caf8a; }
+.key-grid .hold { font-size: 13px; }
+.key-grid .deny { background: #e5a56a; }
+.key-grid .stop { background: #b93a31; color: #fff; }
+.key-grid button[aria-pressed="true"] { transform: translateY(3px); box-shadow: inset 0 3px 0 #16191d70; outline: 2px solid #f1f7e9; outline-offset: -5px; }
+.key-grid .stop[data-stopped="true"] { background: #791c1c; }
+.twin[data-mode="usb"] .key-grid { grid-template-columns: repeat(3, 1fr); }
+.twin[data-mode="usb"] .key-grid .hold { display: none; }
+.twin[data-mode="usb"] .key-grid button:disabled { opacity: 1; box-shadow: inset 0 2px 6px #16191d55; }
+.twin[data-mode="usb"] .key-grid button[aria-pressed="true"] { box-shadow: 0 0 12px #fff9b780; }
+.input-note { margin: 14px 0 0; font-size: 13px; text-align: center; min-height: 14px; color: var(--muted); }
+.policy-switch { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.policy-switch span { margin-right: auto; }
+.policy-switch button { font-size: 13px; padding: 6px 9px; box-shadow: none; background: var(--inset); }
+.policy-switch button[aria-pressed="true"] { background: var(--ink); color: #e4eedb; }
+.kev { font-size: 13px; color: var(--muted); min-height: 15px; align-self: flex-start; }
+.kev[data-active="true"] { color: #9c4e18; font-weight: bold; }
+.meter { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: auto; padding-top: 14px; border-top: 1px solid #a3b3a4; font-size: 13px; }
+#spend { font-size: 18px; }
+#spend-label { font-size: 14px; }
+#device-state { font-size: 13px; color: var(--muted); }
+#device-state:empty { display: none; }
+.outcome { display: flex; align-items: flex-start; gap: 9px; min-height: 52px; }
+.outcome-icon { display: none; flex-shrink: 0; color: var(--red); }
+.outcome[data-tone="red"] .outcome-icon { display: block; }
+#verdict { font-size: 19px; font-weight: bold; line-height: 1.4; letter-spacing: -.4px; }
+.cartridge { background: var(--inset); border: 1px solid #9caa9e; border-radius: 5px; padding: 12px; min-height: 88px; box-shadow: inset 1px 1px 0 #f3faed; }
+.cartridge-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
+.status-line { font-size: 13px; font-weight: bold; color: #34443b; background: #e6ece6; border: 1px solid #aeb9af; border-radius: 20px; padding: 2px 8px; text-align: center; }
+.status-line[data-state="live"] { color: #16583e; background: #dcecdf; border-color: #9eb9a3; }
+.status-line[data-state="blocked"] { color: #962e27; background: #f0dfda; border-color: #c99d8e; }
+.cartridge p,.cartridge a { font-size: 13px; }
+.cartridge a { display: inline-block; margin-top: 4px; }
+.tamper-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: auto; }
+.tamper-panel button { font-size: 13px; padding: 8px; }
+#tamper-result { font-size: 13px; color: var(--muted); flex: 1; min-width: 110px; }
+#tamper-result[data-rejected="true"] { color: var(--green); font-weight: bold; }
+details { border: 1px solid #9ca99e; border-radius: 5px; background: #dce4d8; }
+summary { padding: 12px; min-height: 44px; font-size: 14px; font-weight: bold; cursor: pointer; }
+.details-content { padding: 2px 12px 13px; overflow: auto; }
+#audit-drawer .details-content { max-height: 220px; }
+.inspect { margin-top: 24px; }
+.inspect-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+.inspect-grid h3 { margin: 12px 0 8px; }
+.inspect pre { max-height: 280px; overflow: auto; padding: 10px; background: #e9eee5; border: 1px solid #acb7a9; border-radius: 3px; }
+#terminal,#log { font-size: 13px; line-height: 1.6; }
+#discrepancy { color: var(--red); margin: 8px 0; }
+#discrepancy span { display: block; }
+#sim-review { margin: 8px 0; }
+#error { color: #8e1e16; padding: 9px; border: 1px solid #9a6659; border-radius: 4px; background: #f2dfcf; margin: 0 0 16px; }
+dl { display: grid; grid-template-columns: 110px 1fr; gap: 5px 10px; margin: 10px 0; }
+dd { margin: 0; overflow-wrap: anywhere; }
+dt { color: var(--muted); }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+td,th { text-align: left; padding: 6px; border-bottom: 1px solid #a7b3a5; overflow-wrap: anywhere; }
+#chain { padding: 5px 0 10px; }
+#proof-links { display: flex; gap: 8px 15px; flex-wrap: wrap; font-size: 13px; margin: 12px 0; }
+#proof-links h3 { width: 100%; }
+footer { display: flex; justify-content: space-between; gap: 15px; margin-top: 17px; color: var(--muted); font-size: 13px; }
+dialog { width: min(720px,calc(100% - 32px)); padding: 23px; border: 2px solid var(--ink); border-radius: 10px; box-shadow: 5px 7px 0 #16191d; background: var(--panel); color: var(--ink); }
+dialog::backdrop { background: #17251a88; }
+dialog h2 { font-size: 19px; margin: 0 0 15px; }
+dialog p,dialog li { font-size: 14px; line-height: 1.7; }
+dialog li+li { margin-top: 12px; }
+.modal-close { float: right; }
+.tabs { display: flex; gap: 7px; margin: 16px 0; }
+.tabs button { flex: 1; font-size: 13px; }
+.tabs button[aria-selected="true"] { background: var(--ink); color: var(--panel); }
+#mcp-json { background: var(--ink); color: #e7ecd8; padding: 15px; font-size: 13px; max-height: 260px; overflow: auto; margin: 12px 0; }
+#connector-note { font-size: 13px; margin: 12px 0; }
+.modal-note { font-size: 13px!important; color: var(--muted); }
+.mini-label { font-size: 13px; color: var(--muted); }
+@media (min-width:1100px) { .stage { min-height: 565px; } }
+@media (max-width:1180px) {
+  header { gap: 15px; padding: 15px 20px; }
+  main { padding: 25px 20px 20px; }
+  .demo { gap: 18px; }
+  .stage { padding: 14px; gap: 13px; }
+  .primary-actions button { font-size: 14px; }
+  .physical-controls { grid-template-columns: 96px 1fr; gap: 12px; }
+  .dial { width: 76px; height: 76px; }
+  .dial:after { left: 33px; }
+  .key-grid { gap: 8px; }
+  .bezel-actions button { padding: 7px; font-size: 13px; }
+}
+@media (max-width:950px) {
+  header { flex-wrap: wrap; gap: 12px; }
+  .bezel-actions { width: 100%; margin-left: 0; flex-wrap: wrap; }
+  .bezel-actions button { font-size: 13px; }
+  .connection { margin-left: auto; }
+  main { padding: 24px 18px; }
+  .flow { gap: 0; grid-template-columns: 1fr 26px 1fr 26px 1fr; }
+  .flow-step { gap: 5px; }
+  .flow-step h2 { font-size: 13px; }
+  .flow-step:before { display: none; }
+  .flow-pipe { margin: 0 8px; }
+  .demo { grid-template-columns: 1fr; gap: 22px; }
+  .stage { padding: 18px; }
+  .primary-actions { grid-template-columns: 1fr 1fr; }
+  .primary-actions button { font-size: 15px; }
+  .twin { width: 100%; max-width: 460px; margin: auto; }
+  .physical-controls { grid-template-columns: 116px 1fr; gap: 18px; }
+  .dial { width: 88px; height: 88px; }
+  .dial:after { left: 39px; }
+  .policy-switch { max-width: 460px; width: 100%; margin: auto; }
+  .inspect-grid { grid-template-columns: 1fr; }
+  footer { flex-wrap: wrap; }
+}
+@media (max-width:420px) {
+  .connection { gap: 5px; }
+  .badge { font-size: 12px; padding: 4px; }
+  .primary-actions { grid-template-columns: 1fr; }
+  .primary-actions button { min-height: 48px; }
+  .physical-controls { grid-template-columns: 96px 1fr; gap: 10px; }
+  .key-grid button { font-size: 13px; }
+  .key-grid .hold { overflow-wrap: normal; }
+  .meter { flex-wrap: wrap; }
+  .tabs { flex-wrap: wrap; }
+  .tabs button { flex: 1 1 40%; }
+}
+@media (prefers-reduced-motion:reduce) { .dial { transition: none; } }
 </style>
 </head>
 <body>
 <header>
-  <div class="brand"><canvas id="brand-bit" width="32" height="32" aria-label="Bit pixel spark"></canvas><span>SIGNET //<span>HARDWARE FIREWALL</span></span></div>
+  <div class="brand"><svg viewBox="0 0 28 28" aria-hidden="true"><path fill="currentColor" d="M12 0h4v8h4v4h8v4h-8v4h-4v8h-4v-8H8v-4H0v-4h8V8h4z"/></svg><span>SIGNET</span></div>
   <div class="connection"><span class="badge led" id="mode">CONNECTING</span><span class="badge" id="armed">—</span></div>
-  <button class="silicon" id="silicon-info">XOUS MMU · 700MHZ BIO · RRAM OWC</button>
-  <nav class="bezel-actions" aria-label="Cockpit setup"><button id="plug-mcp">+ PLUG IN MCP</button><button id="reconnect">RECONNECT USB</button><button id="reset" disabled>RESET</button></nav>
+  <nav class="bezel-actions" aria-label="Cockpit setup"><button id="plug-mcp">Connect agent</button><button id="reconnect">Reconnect USB</button><button id="silicon-info">Hardware</button><button id="reset" disabled>Reset</button></nav>
 </header>
 <main>
-  <div class="intro"><div><p class="eyebrow">MISSION CONTROL / LOCAL OPERATOR CONSOLE</p><h1>Your agent acts. You hold the keys.</h1><p>One intent. One physical decision. A verifiable trail to the outside world.</p></div><div class="serial"><span class="badge" id="live-badge">Offline playground</span><br>HOST → SILICON → VERIFIED ACTION</div></div>
+  <div class="flow" aria-label="Action progress">
+    <div class="flow-step" id="flow-agent"><h2 id="requests">1. Agent</h2></div>
+    <div class="flow-pipe" id="pipe-agent" aria-hidden="true"></div>
+    <div class="flow-step" id="flow-device"><h2 id="device-title">2. Dabao</h2></div>
+    <div class="flow-pipe" id="pipe-result" aria-hidden="true"><span class="flow-lock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5z"/><path d="M12 14v3"/></svg></span></div>
+    <div class="flow-step" id="flow-result"><h2 id="proof-title">3. Result</h2></div>
+  </div>
+  <p class="technical" id="error" role="alert" hidden></p>
   <div class="demo">
     <section class="stage stage-agent" id="stage-agent" aria-labelledby="requests">
-      <div class="stage-heading"><span class="step">01</span><div><h2 id="requests">OPENCODE IN bwrap CAGE</h2><p>UNTRUSTED AGENT / ISOLATED WORKSPACE</p></div><span class="stage-marker" aria-hidden="true">⌁</span></div>
-      <div class="terminal-shell"><div class="terminal-bar"><b>● AGENT TERMINAL</b><span>/workspace · bash</span></div><pre id="terminal" tabindex="0" aria-label="Sandbox command output">$ waiting for an intent…</pre><pre id="log" tabindex="0" aria-label="Local telemetry"></pre></div>
-      <form id="command-form" class="command"><input id="command" aria-label="Sandbox command" placeholder="$ enter a sandbox command" maxlength="4096" autocomplete="off" required><button id="execute" type="submit" disabled>RUN ↵</button></form>
-      <div class="actions">
-        <button data-trigger="git-push" disabled>Push GitHub<small id="git-target">Scratch remote · signet-demo</small></button>
-        <button data-trigger="gh-issue-comment" data-capability="github_ready" disabled>Comment Issue #1<small id="issue-target">Requires live GitHub access</small></button>
-        <button data-trigger="webhook-send" data-capability="webhook_ready" disabled>Send ntfy Alert<small id="webhook-target">Requires a live webhook</small></button>
-        <button data-trigger="solana-transfer" title="Request an offline Solana signature" disabled><span id="solana-action">Solana Devnet</span><small id="solana-target">Offline signature demo</small></button>
-        <button data-trigger="x402-quote" title="Request the $0.05 quote" disabled>x402 $0.05<small>Allowlisted payment quote</small></button>
-        <button data-trigger="hostile-lie" title="Test the $45.00 request" class="danger" disabled>$45 Trap<small>Host claims low risk</small></button>
-        <button data-trigger="git-force-push" class="danger" disabled>Force Push<small>Destructive scratch intent</small></button>
-        <button data-trigger="direct-bypass" disabled>Direct Bypass<small>Probe the sandbox boundary</small></button>
+      <div class="actions primary-actions">
+        <button data-trigger="opencode" disabled>Run OpenCode Agent</button>
+        <button data-trigger="git-push" disabled>Push GitHub</button>
+        <button data-trigger="webhook-send" data-capability="webhook_ready" disabled>Send Alert</button>
+        <button data-trigger="solana-transfer" title="Request an offline Solana signature" disabled><span id="solana-action">Send 0.001 SOL</span></button>
       </div>
-      <label class="message-field" for="webhook-message">ALERT<input id="webhook-message" data-capability="webhook_ready" maxlength="160" value="Signet live alert: agent release approved on Dabao" autocomplete="off" disabled></label>
-      <div class="kev" id="kev-radar" title="Host demo heuristic; all actions remain gated by device policy.">KEV RADAR: STANDBY</div>
-      <div class="cage-note"><span>NO CREDENTIALS IN CAGE</span><span>AF_UNIX ONLY ↗</span></div>
-      <div class="firewall" aria-label="Firewall: no network, no keys, one socket"><span>NO NET · NO KEYS · 1 SOCKET</span></div><div class="intent-slip" aria-hidden="true"></div>
+      <p id="agent-status" role="status"></p>
+      <div class="trace-shell"><pre id="trace" tabindex="0" aria-label="Recent agent output">No agent output yet.</pre></div>
+      <details class="live-terminal" id="live-terminal"><summary>Live terminal</summary><div class="details-content"><span id="terminal-state">Ready</span><pre id="terminal" tabindex="0" aria-label="Sandbox process output">No sandbox process has run.</pre></div></details>
+      <details class="more-tests"><summary>More tests &amp; shell</summary><div class="details-content">
+        <div class="actions secondary-actions">
+          <button data-trigger="gh-issue-comment" data-capability="github_ready" disabled>Comment Issue #1</button>
+          <button data-trigger="x402-quote" title="Request the $0.05 quote" disabled>x402 $0.05</button>
+          <button data-trigger="hostile-lie" title="Test the $45.00 request" class="danger" disabled>$45 Trap</button>
+          <button data-trigger="git-force-push" class="danger" disabled>Force Push</button>
+          <button data-trigger="direct-bypass" disabled>Direct Bypass</button>
+        </div>
+        <form id="command-form" class="command"><input id="command" aria-label="Custom sandbox command" placeholder="Custom command" maxlength="4096" autocomplete="off" required><button id="execute" type="submit" disabled>Run</button></form>
+        <label class="message-field" for="webhook-message">Custom alert text<input id="webhook-message" data-capability="webhook_ready" maxlength="160" value="Signet live alert: agent release approved on Dabao" autocomplete="off" disabled></label>
+      </div></details>
     </section>
     <section class="stage" id="stage-device" aria-labelledby="device-title">
-      <div class="stage-heading"><span class="step">02</span><div><h2 id="device-title">DABAO SILICON ENCLAVE</h2><p>TRUSTED DECISION / PHYSICAL CONTROL</p></div><span class="stage-marker" aria-hidden="true">◇</span></div>
-      <div class="twin">
-        <div class="twin-top"><span>SIGNET / DABAO-1X</span><span>128 × 64 · 1 BIT</span></div>
-        <div class="screen-bezel"><canvas id="bit-screen" width="128" height="64" aria-label="Animated Bit and device review display"></canvas></div>
-        <div class="screen-meta"><span>BIT / LIVING PIXEL SPARK</span><span id="screen-source">SIMULATOR DISPLAY</span></div>
+      <div class="twin" id="device-twin">
+        <div class="screen-bezel"><canvas id="bit-screen" width="128" height="64" aria-label="Dabao OLED framebuffer"></canvas></div>
+        <span id="screen-source">Waiting for display</span>
         <div class="physical-controls">
-          <div class="dial-wrap"><div class="dial" id="dial" role="img" aria-label="Rotary review dial"></div><div class="dial-buttons"><button data-input="RotaryDelta" data-delta="-1">↶ CCW</button><button data-input="RotaryDelta" data-delta="1">CW ↷</button></div></div>
+          <div class="dial-wrap"><div class="dial" id="dial" role="img" aria-label="Rotary review dial"></div><div class="dial-buttons"><button data-input="RotaryDelta" data-delta="-1" aria-label="Turn dial counterclockwise">↶</button><button data-input="RotaryDelta" data-delta="1" aria-label="Turn dial clockwise">↷</button></div></div>
           <div class="key-grid"><button data-input="PressOk" class="ok">OK</button><button data-input="HoldOk" class="ok hold">HOLD OK</button><button data-input="PressDeny" class="deny">DENY</button><button data-input="SetArmed" class="stop" id="physical-stop">STOP</button></div>
-        </div><p class="input-note" id="input-note">SIM CONTROLS / SAME FRICTION SEQUENCE</p>
+        </div><p class="input-note" id="input-note">Waiting for controls</p>
         <button data-input="SetArmed" id="sim-stop" hidden>Simulate STOP</button>
       </div>
-      <div class="policy-switch" role="group" aria-label="Policy display mode"><span>POLICY</span><button data-policy="strict" aria-pressed="true">STRICT</button><button data-policy="lease_kev" aria-pressed="false" title="Host demo signal; device policy remains authoritative">LEASE + KEV RADAR</button></div>
-      <section class="result" id="result" aria-labelledby="result-title"><h2 id="result-title" class="mini-label">DECISION</h2><div role="status"><p id="verdict">Connecting…</p><p id="verdict-detail"></p><div id="discrepancy" hidden><span id="discrepancy-host"></span><span id="discrepancy-device"></span></div></div><div id="sim-review" hidden><pre id="oled-detail"></pre></div><div id="device-state"></div><p class="technical" id="error" role="alert" hidden></p></section>
-      <div class="meter"><div><span class="mini-label">RRAM OWC / SPEND FLOOR</span><br><span id="spend-label">Autonomous budget used</span></div><strong id="spend">—</strong></div>
+      <div class="policy-switch" role="group" aria-label="Policy mode"><span>Policy</span><button data-policy="strict" aria-pressed="true">Strict</button><button data-policy="lease_kev" aria-pressed="false" title="Kev can escalate risk; device policy remains authoritative">Smart (Kev)</button></div>
+      <a class="kev" id="kev-radar" href="#inspect" hidden></a>
+      <div class="meter"><span>Spend</span><div><strong id="spend">—</strong><span id="spend-label"> / $5.00</span></div></div>
+      <p id="device-state"></p>
     </section>
     <section class="stage" id="stage-proof" aria-labelledby="proof-title">
-      <div class="stage-heading"><span class="step">03</span><div><h2 id="proof-title">VERIFIED EXTERNAL PROOF</h2><p>RECEIPT FIRST / EXTERNAL EFFECT SECOND</p></div><span class="stage-marker" aria-hidden="true">↗</span></div>
-      <article class="cartridge"><div class="cartridge-top"><h3>GITHUB</h3><span class="port">PORT 01 / GIT</span></div><p id="github-proof">No commit released.</p><p class="status-line" id="git-status">PROTECTED / UNCHANGED</p><p class="cartridge-foot" id="github-branch">main → signet-demo · review before push</p><p id="issue-read" hidden></p></article>
-      <article class="cartridge"><div class="cartridge-top"><h3>NTFY ALERT</h3><span class="port">PORT 02 / HTTPS</span></div><p id="webhook-proof">No alert delivered.</p><p class="status-line" id="webhook-status">AWAITING SIGNED APPROVAL</p><p class="cartridge-foot">Channel / HTTP result / destination host</p></article>
-      <article class="cartridge"><div class="cartridge-top"><h3>SOLANA DEVNET</h3><span class="port">PORT 03 / SOL</span></div><p id="solana-proof">0.001 SOL · Devnet only</p><p class="status-line" id="solana-status">NO TRANSFER SUBMITTED</p><p class="cartridge-foot">Confirmation and Explorer proof appear here.</p></article>
-      <section id="proof-links" aria-label="External proof" hidden></section>
-      <div class="tamper-panel"><button id="tamper" disabled>1-BYTE<br>TAMPER CHECK</button><p id="tamper-result" role="status">READY / SIGNED AUDIT REQUIRED</p></div>
-      <details id="audit-drawer"><summary>Audit-Chain Drawer · <span id="audit-count">0 signed receipts verified</span></summary><div class="details-content"><h3 id="evidence">Audit evidence / Receipt and chain details</h3><span class="badge" id="pin">Awaiting receipt</span><dl class="technical" id="receipt"></dl><div class="technical" id="chain"></div><details class="diagnostics"><summary>Signed receipt JSON</summary><pre class="technical" id="receipt-json"></pre></details><table><thead><tr><th>Row</th><th>Host → Signet</th><th>Decision</th></tr></thead><tbody id="audit-rows"></tbody></table><details class="diagnostics" id="tools"><summary>Payment fixture response / scratch diagnostics</summary><pre class="technical" id="x402">No payment attempted.</pre><pre class="technical" id="solana" hidden></pre><p class="technical">Baseline <span id="baseline">—</span></p><p class="technical">Head <span id="head">—</span></p></details></div></details>
-      <div class="proof-footer"><span>SHA-256 CHAIN + PINNED SIGNER</span><span>VERIFY, THEN TRUST.</span></div>
+      <div class="outcome" id="result" role="status"><svg class="outcome-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5z"/><path d="M12 14v3"/></svg><p id="verdict">Connecting…</p></div>
+      <article class="cartridge"><div class="cartridge-top"><h3>GitHub</h3><span class="status-line" id="git-status">Waiting</span></div><p id="github-proof">No push yet.</p><a id="github-link" target="_blank" rel="noopener noreferrer" hidden>View commit ↗</a></article>
+      <article class="cartridge"><div class="cartridge-top"><h3>Alert</h3><span class="status-line" id="webhook-status">Waiting</span></div><p id="webhook-proof">No alert yet.</p></article>
+      <article class="cartridge"><div class="cartridge-top"><h3>Solana</h3><span class="status-line" id="solana-status">Waiting</span></div><p id="solana-proof">0.001 SOL · Devnet</p><a id="solana-link" target="_blank" rel="noopener noreferrer" hidden>View transaction ↗</a></article>
+      <div class="tamper-panel"><button id="tamper" disabled>1-Byte Tamper Check</button><p id="tamper-result" role="status">Waiting for a signed receipt</p></div>
+      <details id="audit-drawer"><summary>Audit Chain · <span id="audit-count">0</span> signed</summary><div class="details-content"><p class="technical" id="chain"></p><table><thead><tr><th>Row</th><th>Host → Signet</th><th>Decision</th></tr></thead><tbody id="audit-rows"></tbody></table></div></details>
     </section>
   </div>
-  <footer><span id="link" role="status">Opening the dashboard connection…</span><span>LOCALHOST ONLY / OFFLINE UI / NO REMOTE ASSETS</span><span>HUMAN IN THE HARDWARE LOOP ◇</span></footer>
+  <details class="inspect" id="inspect"><summary>How it works · Inspect under the hood</summary><div class="details-content">
+    <ol class="request-path" aria-label="Request path in order">
+      <li><strong>1. Request</strong><span id="path-request">Waiting</span></li>
+      <li><strong>2. Host gateway</strong><span id="path-policy">Strict policy</span></li>
+      <li><strong>3. Dabao decision</strong><span id="path-decision">Waiting</span></li>
+      <li><strong>4. Result</strong><span id="path-result">Waiting</span></li>
+    </ol>
+    <p id="kev-explain" class="technical"></p>
+    <div class="inspect-grid">
+      <section><h3>Host log</h3><pre id="log" tabindex="0"></pre><h3>Sandbox proof</h3><pre class="technical" id="sandbox-proof">No sandbox probe yet.</pre></section>
+      <section><h3 id="evidence">Receipt and chain details</h3><span class="badge" id="pin">Awaiting receipt</span><dl class="technical" id="receipt"></dl><p class="technical" id="verdict-detail"></p><div id="discrepancy" class="technical" hidden><span id="discrepancy-host"></span><span id="discrepancy-device"></span></div><details><summary>Raw receipt</summary><pre class="technical" id="receipt-json">No signed receipt yet.</pre></details><div id="sim-review" hidden><pre class="technical" id="oled-detail"></pre></div></section>
+      <section id="tools"><h3>Payment fixture response / scratch diagnostics</h3><pre class="technical" id="x402">No payment attempted.</pre><pre class="technical" id="solana" hidden></pre><p class="technical">Baseline <span id="baseline">—</span></p><p class="technical">Head <span id="head">—</span></p><p class="technical" id="github-branch"></p><p class="technical" id="issue-read" hidden></p></section>
+      <section><h3>Connections</h3><p class="technical" id="live-badge">Offline playground</p><p class="technical" id="git-target"></p><p class="technical" id="issue-target"></p><p class="technical" id="webhook-target"></p><p class="technical" id="solana-target"></p><section id="proof-links" aria-label="External proof" hidden></section></section>
+    </div>
+  </div></details>
+  <footer><span id="link" role="status">Opening the dashboard connection…</span></footer>
 </main>
-<dialog id="silicon-modal" aria-labelledby="silicon-title"><button class="modal-close" data-close="silicon-modal" aria-label="Close silicon information">×</button><p class="eyebrow">THE TRUST BOUNDARY IS PHYSICAL</p><h2 id="silicon-title">Why Dabao Silicon vs. ESP32/Phone</h2><ol><li><b>Xous microkernel + MMU.</b> Separate address spaces isolate the untrusted USB parser from the signing vault.</li><li><b>700 MHz deterministic BIO RISC-V core.</b> Dedicated hardware decodes ALPS quadrature detents without depending on the host.</li><li><b>Hardware RRAM One-Way Counter.</b> An irreversible spend floor persists across power cycles and escalates requests when the automatic budget is exhausted.</li></ol><p class="modal-note">Current limits: keystore caller ACLs and physical attack hardening remain deferred. The host still controls tool descriptions and external execution.</p></dialog>
-<dialog id="mcp-modal" aria-labelledby="mcp-title"><button class="modal-close" data-close="mcp-modal" aria-label="Close MCP setup">×</button><p class="eyebrow">BRING YOUR OWN MCP SERVER</p><h2 id="mcp-title">Plug your agent into Signet.</h2><p class="modal-note">Install signet-proxy on your PATH. Replace the public-key and trusted-server placeholders before use. USB actions require physical review.</p><div class="tabs" role="tablist" aria-label="MCP client"><button role="tab" data-client="opencode" aria-selected="true">OpenCode</button><button role="tab" data-client="claude" aria-selected="false">Claude Code</button><button role="tab" data-client="cursor" aria-selected="false">Cursor</button><button role="tab" data-client="codex" aria-selected="false">Codex</button></div><p class="mini-label" id="mcp-format">CLIENT CONFIGURATION</p><pre id="mcp-json" tabindex="0">Loading safe wrapper templates…</pre><button id="copy-mcp">COPY CONFIG</button><p id="connector-note" role="status">Reading configured connectors…</p><table><thead><tr><th>connectors.toml connector</th><th>Transport</th><th>Status</th></tr></thead><tbody id="connector-rows"></tbody></table></dialog>
+<dialog id="silicon-modal" aria-labelledby="silicon-title"><button class="modal-close" data-close="silicon-modal" aria-label="Close hardware information">×</button><h2 id="silicon-title">Dabao hardware</h2><ol><li><b>Xous microkernel + MMU.</b> Separate address spaces isolate the untrusted USB parser from the signing vault.</li><li><b>700 MHz BIO RISC-V core.</b> Dedicated hardware decodes the review dial.</li><li><b>RRAM one-way counter.</b> The spend floor persists across power cycles and escalates requests when the automatic budget is exhausted.</li></ol><p class="modal-note">Keystore caller ACLs and physical attack hardening remain deferred. The host controls tool descriptions and external execution.</p></dialog>
+<dialog id="mcp-modal" aria-labelledby="mcp-title"><button class="modal-close" data-close="mcp-modal" aria-label="Close agent setup">×</button><h2 id="mcp-title">Connect your agent</h2><p class="modal-note">Install signet-proxy on your PATH. Replace the public-key and trusted-server placeholders before use. USB actions require physical review.</p><div class="tabs" role="tablist" aria-label="MCP client"><button role="tab" data-client="opencode" aria-selected="true">OpenCode</button><button role="tab" data-client="claude" aria-selected="false">Claude Code</button><button role="tab" data-client="cursor" aria-selected="false">Cursor</button><button role="tab" data-client="codex" aria-selected="false">Codex</button></div><p class="mini-label" id="mcp-format">Client configuration</p><pre id="mcp-json" tabindex="0">Loading wrapper templates…</pre><button id="copy-mcp">Copy config</button><p id="connector-note" role="status">Reading configured connectors…</p><table><thead><tr><th>Connector</th><th>Transport</th><th>Status</th></tr></thead><tbody id="connector-rows"></tbody></table></dialog>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -1061,7 +389,8 @@ function updateControls() {
   const ready = state && liveServerId;
   document.querySelectorAll('[data-trigger],#reset,#execute,#tamper,#webhook-message').forEach(control => {
     control.disabled = !ready || posting || state.busy ||
-      Boolean(control.dataset.capability && !state.live?.[control.dataset.capability]);
+      Boolean(control.dataset.capability && !state.live?.[control.dataset.capability]) ||
+      (control.id === 'tamper' && !state.audit?.verified_rows);
   });
   document.querySelectorAll('[data-input]').forEach(button => {
     button.disabled = !ready || posting || state.mode !== 'sim' || (button.dataset.input !== 'SetArmed' && !state.pending);
@@ -1166,7 +495,6 @@ function renderDecision(s) {
   let verdict = 'Ready for a request';
   let detail = sim ? 'Start with a Git push and review the exact commit before approving.' : 'Use the Dabao OLED and controls for physical review.';
   let tone = '';
-  let showFailure = false;
   if (!s.armed && s.device_connected !== false && receipt?.decision !== 'KILL_SWITCH') {
     verdict = 'Stopped';
     detail = 'STOP is active. Re-arm before requesting another action.';
@@ -1209,7 +537,6 @@ function renderDecision(s) {
     verdict = 'Request blocked';
     detail = 'See the host error for this action.';
     tone = 'red';
-    showFailure = true;
   } else if (s.busy && !receipt) {
     verdict = 'Sending request…';
     detail = sim ? 'Waiting for the simulator.' : 'Waiting for the local host.';
@@ -1225,9 +552,9 @@ function renderDecision(s) {
   $('result').dataset.tone = tone;
   set('verdict', verdict);
   set('verdict-detail', detail);
-  showError(showFailure ? s.error : '');
+  showError('');
 
-  $('sim-review').hidden = !sim || !s.pending || prompt?.effective_tier === 'T0';
+  $('sim-review').hidden = !sim || !s.pending || !prompt || prompt.effective_tier === 'T0';
   if (!$('sim-review').hidden) {
     const line = prompt.lines[prompt.scroll_pos] || '';
     const shown = ['Line ' + (prompt.scroll_pos + 1) + '/' + prompt.total_lines, line];
@@ -1244,7 +571,8 @@ function renderDecision(s) {
 }
 function render(s) {
   if (s.server_id !== liveServerId) return;
-  if (state && s.revision < state.revision) return;
+  if (state && s.revision <= state.revision) return;
+  const previous = state;
   state = s;
   const sim = s.mode === 'sim';
   const connected = s.device_connected !== false;
@@ -1255,7 +583,7 @@ function render(s) {
   set('git-target', live.github_synced ? live.gh_repo + ' · main' : 'Scratch remote · signet-demo');
   set('issue-target', live.github_ready ? live.gh_repo + ' · Issue #1' : 'Requires live GitHub access');
   set('webhook-target', live.webhook_host || 'Requires a live webhook');
-  set('solana-action', 'Solana Devnet');
+  set('solana-action', 'Send 0.001 SOL');
   set('solana-target', live.solana_live_ready ? 'Live Devnet · confirmed explorer link' : 'Offline signature demo');
   $('solana-action').parentElement?.setAttribute('title', live.solana_live_ready
     ? 'Send 0.001 SOL on Devnet' : 'Request an offline Solana signature');
@@ -1263,12 +591,13 @@ function render(s) {
   $('armed').className = 'badge ' + (connected && s.armed ? 'green' : 'red');
   set('device-state', !connected ? 'Budget shows the last USB reading.' : '');
   set('spend', dollars(s.cumulative_spent_micro_usdc));
-  set('spend-label', 'of ' + (sim ? '$1.00 simulator' : '$5.00 on-device') + ' budget used');
+  set('spend-label', ' / ' + dollars(s.spend_cap_micro_usdc ?? 5_000_000));
   updateControls();
   renderDecision(s);
   $('issue-read').hidden = !s.issue?.title;
   set('issue-read', s.issue?.title ? 'Issue #' + s.issue.issue_number + ' · ' + s.issue.title + ' · ' + s.issue.state : '');
-  renderProof(s);
+  if (!previous || JSON.stringify([previous.github, previous.issue, previous.webhook, previous.solana])
+      !== JSON.stringify([s.github, s.issue, s.webhook, s.solana])) renderProof(s);
 
   set('baseline', s.git.baseline);
   set('head', s.git.scratch_head ?? s.git.head);
@@ -1283,41 +612,326 @@ function render(s) {
     set('solana', [s.solana.status, s.solana.amount + ' SOL · ' + s.solana.cluster, s.solana.recipient, s.solana.signature].filter(Boolean).join('\n'));
   }
   const receipt = s.receipt;
-  $('receipt').replaceChildren();
-  set('pin', !receipt ? 'Awaiting receipt' : receipt.pin_verified ? 'Signer verified' : 'Unsigned or unverified response');
-  if (receipt) {
-    for (const key of ['challenge_id', 'host_claimed_tier', 'effective_tier', 'decision', 'signer_pubkey', 'signed_digest', 'signature', 'policy_epoch']) {
-      const dt = document.createElement('dt');
-      dt.textContent = key;
-      const dd = document.createElement('dd');
-      dd.textContent = String(receipt[key] ?? '—');
-      $('receipt').append(dt, dd);
+  if (!previous || previous.mode !== s.mode || JSON.stringify(previous.receipt) !== JSON.stringify(receipt)) {
+    $('receipt').replaceChildren();
+    set('pin', !receipt ? 'Awaiting receipt' : receipt.pin_verified
+      ? (sim ? 'Simulator signer verified' : 'Dabao signer verified') : 'Unsigned or unverified response');
+    if (receipt) {
+      for (const [label, key] of [['Challenge', 'challenge_id'], ['Host tier', 'host_claimed_tier'],
+        ['Signer tier', 'effective_tier'], ['Decision', 'decision'], ['Signer key', 'signer_pubkey']]) {
+        const dt = document.createElement('dt');
+        dt.textContent = label;
+        const dd = document.createElement('dd');
+        dd.textContent = String(receipt[key] ?? '—');
+        $('receipt').append(dt, dd);
+      }
     }
   }
   const count = s.audit.verified_rows;
-  set('audit-count', count + (count === 1 ? ' signed receipt verified' : ' signed receipts verified'));
+  set('audit-count', count);
   set('chain', 'Chain head ' + s.audit.head_hash);
-  $('audit-rows').replaceChildren();
-  for (const row of s.audit.rows) {
-    const tr = document.createElement('tr');
-    for (const value of [row.id, row.host_claimed_tier + ' → ' + row.effective_tier, row.decision]) {
-      const td = document.createElement('td');
-      td.textContent = String(value);
-      tr.append(td);
+  if (!previous || previous.audit.head_hash !== s.audit.head_hash) {
+    $('audit-rows').replaceChildren();
+    for (const row of s.audit.rows) {
+      const tr = document.createElement('tr');
+      for (const value of [row.id, row.host_claimed_tier + ' → ' + row.effective_tier, row.decision]) {
+        const td = document.createElement('td');
+        td.textContent = String(value);
+        tr.append(td);
+      }
+      tr.title = row.challenge_id;
+      $('audit-rows').append(tr);
     }
-    tr.title = row.challenge_id;
-    $('audit-rows').append(tr);
   }
   const tamperRejected = s.tamper?.tamper_detected === true && s.tamper.live_audit_intact === true;
   $('tamper-result').dataset.rejected = String(tamperRejected);
-  set('tamper-result', tamperRejected ? 'PASS / TAMPER REJECTED. Original audit intact.' : s.tamper?.error || s.tamper?.message || 'READY / SIGNED AUDIT REQUIRED');
+  set('tamper-result', tamperRejected ? 'Tamper rejected · original intact' : s.tamper?.error || s.tamper?.message || (count > 0 ? '' : 'Waiting for a signed receipt'));
   const output = s.sandbox?.output || s.sandbox;
-  set('terminal', output ? [
-    s.sandbox.badge || '', 'Exit ' + output.exit_code + (output.timed_out ? ' · timeout' : '') + (output.truncated ? ' · output capped' : ''),
-    output.stdout, output.stderr,
-  ].filter(Boolean).join('\n') : '$ waiting for an intent…');
+  set('terminal-state', output?.running ? 'Streaming from the sandbox' : output?.timed_out ? 'Process timed out'
+    : output?.cancelled ? 'Process stopped' : Number.isInteger(output?.exit_code) ? 'Process exited · ' + output.exit_code : 'Waiting for process');
+  const terminal = $('terminal');
+  const follow = terminal.scrollHeight - terminal.scrollTop - terminal.clientHeight < 24;
+  set('terminal', output ? [output.stdout, output.stderr,
+    output.truncated ? '[Output capped at 8 KiB per stream]' : '',
+  ].filter(Boolean).join('\n') || 'No output yet.' : 'No sandbox process has run.');
+  if (follow) terminal.scrollTop = terminal.scrollHeight;
   set('log', s.logs.join('\n'));
-  if (typeof window !== 'undefined') renderHardware(s);
+  renderTrace(s);
+  renderResults(s);
+  renderFlow(s);
+  renderHardware(s);
+}
+const actionLabels = {
+  opencode: 'OpenCode', 'git-push': 'Git push', 'git-force-push': 'Force push',
+  'webhook-send': 'Alert', 'solana-transfer': 'Solana', 'gh-issue-comment': 'Issue comment',
+  'x402-quote': 'x402 quote', 'hostile-lie': '$45 trap', 'direct-bypass': 'Bypass probe',
+};
+const concise = (value, limit = 100) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, limit);
+function renderTrace(s) {
+  const action = actionLabels[s.action] || (s.sandbox ? 'Sandbox command' : '');
+  const calls = Array.isArray(s.agent?.gateway_calls) ? s.agent.gateway_calls : [];
+  const agentRun = s.action === 'opencode';
+  const agentStatus = agentRun ? String(s.agent?.status || '').toLowerCase() : '';
+  const status = !action ? '' : s.pending ? action + ' · awaiting review'
+    : s.busy ? action + ' · running' : action + ' · ' + (agentStatus || (s.error ? 'blocked' : 'finished'));
+  set('agent-status', status + (agentRun && calls.length ? ' · ' + calls.length + ' gateway calls' : ''));
+  $('agent-status').title = agentRun ? s.agent?.message || '' : s.error || '';
+  const lines = [];
+  if (action) lines.push('[host] ' + action + (s.busy ? ' started' : ' run'));
+  if (agentRun) {
+    for (const call of calls.slice(-2)) {
+      lines.push('[gateway] ' + concise(call.method, 28) + ' · ' + concise(call.status, 20).toLowerCase()
+        + (call.error ? ' · ' + concise(call.error, 65) : ''));
+    }
+  }
+  if (s.pending) lines.push('[signet] ' + (s.mode === 'usb' ? 'Awaiting Dabao decision' : 'Awaiting simulator decision'));
+  else if (action && s.receipt) lines.push('[signet] ' + (s.receipt.pin_verified ? 'Verified ' : 'Unverified ')
+    + concise(s.receipt.decision, 16) + ' · ' + concise(s.receipt.effective_tier, 4));
+  const failure = s.error || (agentRun && ['blocked', 'unavailable'].includes(agentStatus) && s.agent?.message);
+  if (failure) lines.push('[host] ' + concise(failure, 110));
+  else if (action && !s.busy) lines.push('[host] ' + (agentRun ? concise(s.agent?.message || 'Process finished', 100) : 'Action finished'));
+  if (!lines.length) lines.push('No action yet.');
+  set('trace', lines.slice(-5).join('\n'));
+  const sandbox = s.sandbox;
+  set('sandbox-proof', sandbox?.no_key !== undefined ? [
+    'Credentials hidden: ' + sandbox.no_key, 'Network blocked: ' + sandbox.no_network,
+    'Dotenv masked: ' + sandbox.dotenv_masked, 'Direct write rejected: ' + sandbox.rejected,
+  ].join('\n') : 'No sandbox probe yet.');
+}
+function proofLink(id, value, prefix) {
+  const link = $(id);
+  const safe = typeof value === 'string' && !/[\s\x00-\x1f\x7f\\]/.test(value) && value.startsWith(prefix);
+  link.hidden = !safe;
+  if (safe) link.href = value;
+  else link.removeAttribute('href');
+}
+function resultStatus(id, value, kind = '') {
+  set(id, value);
+  $(id).dataset.state = kind;
+}
+function renderResults(s) {
+  const github = s.github;
+  const gitAction = ['git-push', 'git-force-push'].includes(s.action);
+  const gitBlocked = gitAction && !s.busy && Boolean(s.error);
+  resultStatus('git-status', github?.commit ? (github.commit_url ? 'Live' : 'Scratch only')
+    : gitBlocked ? 'Blocked' : gitAction && s.busy ? 'Awaiting result' : 'Waiting',
+  github?.commit_url ? 'live' : gitBlocked ? 'blocked' : '');
+  set('github-proof', github?.commit ? (github.branch || 'main') + ' · ' + github.commit.slice(0, 12)
+    : gitBlocked ? 'No commit released.' : 'No push yet.');
+  set('github-branch', github?.branch || 'Scratch branch: signet-demo');
+  proofLink('github-link', github?.commit_url, 'https://github.com/');
+
+  const webhook = s.webhook;
+  const alertAction = s.action === 'webhook-send';
+  const alertBlocked = webhook?.status === 'BLOCKED' || (alertAction && !s.busy && Boolean(s.error));
+  const deliveredLive = webhook?.delivered === true && webhook.status === 'DELIVERED LIVE';
+  const simulated = webhook?.simulated === true;
+  resultStatus('webhook-status', deliveredLive ? 'Live' : simulated ? 'Simulated'
+    : alertBlocked ? 'Blocked' : webhook?.status === 'DELIVERY FAILED' ? 'Delivery failed'
+    : !s.live?.webhook_ready ? 'Not configured'
+    : alertAction && s.busy ? 'Awaiting result' : 'Waiting', deliveredLive ? 'live' : alertBlocked ? 'blocked' : '');
+  set('webhook-proof', deliveredLive ? 'HTTP ' + webhook.http_status + ' · ' + (webhook.target_host || webhook.channel || 'webhook')
+    : simulated ? 'Local fixture · no external delivery'
+    : alertBlocked ? 'No alert delivered.' : webhook?.status === 'DELIVERY FAILED' ? 'Delivery could not be verified.'
+    : !s.live?.webhook_ready ? 'Enable live alerts to send.' : 'No alert yet.');
+
+  const solana = s.solana;
+  const transfer = solana?.signed || solana;
+  const confirmed = ['confirmed', 'finalized'].includes(solana?.confirmation_status);
+  const offline = solana?.offline_verified === true || solana?.status === 'SIGNED OFFLINE — NOT BROADCAST';
+  const solanaBlocked = String(solana?.status || '').startsWith('BLOCKED') || (s.action === 'solana-transfer' && !s.busy && Boolean(s.error));
+  resultStatus('solana-status', confirmed ? 'Live' : offline ? 'Signed offline'
+    : solanaBlocked ? 'Blocked' : solana?.signature || solana?.signed?.signature ? 'Confirmation unverified'
+    : s.action === 'solana-transfer' && s.busy ? 'Awaiting result' : 'Waiting', confirmed ? 'live' : solanaBlocked ? 'blocked' : '');
+  set('solana-proof', solanaBlocked && !transfer?.signature ? 'No transaction released.'
+    : (transfer?.amount || solana?.amount || '0.001') + ' ' + (transfer?.asset || 'SOL') + ' · '
+      + (offline ? 'not broadcast' : solana?.cluster || transfer?.cluster || 'Devnet'));
+  proofLink('solana-link', solana?.explorer_url, 'https://explorer.solana.com/');
+  set('receipt-json', s.receipt ? JSON.stringify(s.receipt, null, 2) : 'No signed receipt yet.');
+
+  if (s.pending || s.busy || !s.action) return;
+  let outcome;
+  if (s.action === 'opencode') {
+    const status = s.agent?.status;
+    if (status === 'UNAVAILABLE') outcome = ['OpenCode unavailable', 'red'];
+    else if (status === 'BLOCKED') outcome = ['OpenCode finished · blocked', 'red'];
+    else if (status === 'COMPLETED') outcome = ['OpenCode finished', 'green'];
+  } else if (s.action === 'webhook-send' && deliveredLive) outcome = ['Alert delivered', 'green'];
+  else if (s.action === 'webhook-send' && simulated) outcome = ['Alert simulated', ''];
+  else if (s.action === 'solana-transfer' && confirmed) outcome = ['Transfer confirmed on Devnet', 'green'];
+  else if (s.action === 'solana-transfer' && offline) outcome = ['Transaction signed offline', 'green'];
+  if (outcome) {
+    set('verdict', outcome[0]);
+    $('result').dataset.tone = outcome[1];
+  }
+}
+function renderFlow(s) {
+  const blocked = Boolean(s.error) || ['DENY', 'KILL_SWITCH', 'TIMEOUT'].includes(s.receipt?.decision)
+    || s.device_connected === false || !s.armed;
+  const active = s.busy || s.pending;
+  const used = Boolean(s.action || s.receipt || s.sandbox);
+  const agent = used ? active && !s.pending ? 'active' : 'pass' : 'idle';
+  const device = s.pending ? 'active' : blocked ? 'blocked' : s.receipt?.pin_verified ? 'pass' : 'idle';
+  const result = blocked ? 'blocked' : active ? 'active' : used ? 'pass' : 'idle';
+  for (const [id, value] of [['flow-agent', agent], ['pipe-agent', s.pending ? 'pass' : agent],
+    ['flow-device', device], ['pipe-result', result], ['flow-result', result]]) $(id).dataset.state = value;
+}
+let displayServerId = null;
+let displayedFrame;
+function drawDisplay() {
+  const context = $('bit-screen').getContext('2d');
+  if (displayedFrame === undefined || (liveServerId && liveServerId !== displayServerId)) {
+    displayServerId = liveServerId;
+    displayedFrame = null;
+    context.fillStyle = '#101710';
+    context.fillRect(0, 0, 128, 64);
+  }
+  const connected = liveServerId && state && state.device_connected !== false;
+  const frame = connected && state.oled_frame;
+  if (typeof frame !== 'string' || !/^[0-9a-f]{2048}$/i.test(frame)) {
+    set('screen-source', displayedFrame ? 'Last frame · display paused'
+      : !liveServerId ? 'Display disconnected' : state?.mode === 'usb' ? 'Waiting for Dabao framebuffer' : 'Waiting for simulator framebuffer');
+    return;
+  }
+  set('screen-source', state.mode === 'usb' ? 'Live OLED' : 'Simulator OLED');
+  if (frame === displayedFrame) return;
+  displayedFrame = frame;
+  context.fillStyle = '#101710';
+  context.fillRect(0, 0, 128, 64);
+  // SSD1309 page order: byte (y / 8) * 128 + x, bit y % 8.
+  context.fillStyle = '#ffbe57';
+  for (let index = 0; index < 1024; index++) {
+    const byte = parseInt(frame.slice(index * 2, index * 2 + 2), 16);
+    for (let bit = 0; bit < 8; bit++) {
+      if (byte & (1 << bit)) context.fillRect(index % 128, Math.floor(index / 128) * 8 + bit, 1, 1);
+    }
+  }
+}
+let lastUiTick = null;
+let lastSimDial = null;
+let dialAngle = 0;
+function renderHardware(s) {
+  const sim = s.mode === 'sim';
+  const connected = s.device_connected !== false && Boolean(liveServerId);
+  const tick = !sim && connected ? s.ui_tick : null;
+  const tickKey = tick && JSON.stringify(tick);
+  const prompt = sim && s.pending && s.prompt;
+  if (sim) {
+    const dial = prompt ? { id: prompt.challenge_id, scroll: prompt.scroll_pos, wheel: prompt.wheel, index: prompt.dial_index } : null;
+    if (dial && lastSimDial && dial.id === lastSimDial.id) {
+      dialAngle += (dial.scroll - lastSimDial.scroll) * 24;
+      if (dial.scroll === lastSimDial.scroll) {
+        const previous = parseInt(lastSimDial.wheel, 16);
+        const current = parseInt(dial.wheel, 16);
+        if (Number.isFinite(previous) && Number.isFinite(current) && dial.index === lastSimDial.index) {
+          const delta = ((current - previous + 24) % 16) - 8;
+          dialAngle += delta * 24;
+        }
+      }
+    }
+    lastSimDial = dial;
+  } else {
+    const position = s.dial_position ?? tick?.dial_position;
+    if (connected && Number.isSafeInteger(position)) dialAngle = position * 24;
+    else if (tick && tickKey !== lastUiTick && Number.isFinite(tick.dial_delta)) dialAngle += tick.dial_delta * 24;
+    lastSimDial = null;
+  }
+  lastUiTick = tickKey;
+  $('dial').style.transform = 'rotate(' + dialAngle + 'deg)';
+  $('dial').setAttribute('aria-label', 'Review dial' + (prompt ? ', line ' + (prompt.scroll_pos + 1) : tick?.scroll_total ? ', line ' + tick.scroll_idx : ''));
+  $('device-twin').dataset.mode = s.mode;
+  set('input-note', sim ? 'Simulator controls' : connected ? 'Use the controls on Dabao' : 'USB unavailable');
+  set('physical-stop', s.armed ? 'STOP' : 'STOP ON');
+  $('physical-stop').dataset.stopped = String(!s.armed);
+  document.querySelectorAll('[data-input]').forEach(button => {
+    const input = button.dataset.input;
+    const pressed = connected && (input === 'SetArmed' ? !s.armed : input === 'PressOk' || input === 'HoldOk' ? tick?.ok_pressed === true : input === 'PressDeny' ? tick?.deny_pressed === true : false);
+    button.setAttribute('aria-pressed', String(Boolean(pressed)));
+    button.title = sim ? 'Simulator input' : 'Use the physical control on Dabao';
+  });
+  const kev = s.kev || {};
+  const smart = s.policy_mode === 'lease_kev';
+  const checked = Boolean(kev.source);
+  const source = kev.source === 'FailClosed' ? 'Service unavailable'
+    : kev.source === 'KevLive' ? 'Service response' : s.kev_endpoint ? 'Service configured' : 'Local rules';
+  const tier = checked ? (kev.floor === kev.tier ? kev.tier + ' kept' : kev.floor + ' → ' + kev.tier) : 'waiting';
+  $('kev-radar').dataset.active = String(kev.status === 'escalating');
+  $('kev-radar').hidden = !smart;
+  set('kev-radar', smart ? 'Kev · ' + source + ' · ' + tier : '');
+  $('kev-radar').title = kev.reason || '';
+  set('kev-explain', smart
+    ? 'Kev runs ' + (s.kev_endpoint ? 'at ' + s.kev_endpoint : 'in the host proxy using local rules')
+      + '. ' + (checked ? tier + ' · ' + kev.reason + (kev.source === 'KevLive' ? ' · Score ' + kev.risk_percent + '/100' : '') : 'Waiting for a protected request.')
+    : 'Strict policy is active. Select Smart (Kev) to see its input and tier decision here.');
+  set('path-request', s.action === 'opencode' ? (s.sandbox?.sandboxed ? 'OpenCode in bubblewrap' : 'OpenCode')
+    : s.action ? actionLabels[s.action] || 'Dashboard action' : s.sandbox?.sandboxed ? 'Sandbox command' : 'Waiting');
+  set('path-policy', smart ? 'Kev · ' + source + ' · ' + tier : 'Strict policy');
+  set('path-decision', s.receipt?.pin_verified ? [sim ? 'Simulator' : 'Dabao', s.receipt.effective_tier, 'verified ' + s.receipt.decision].filter(Boolean).join(' · ')
+    : s.receipt?.decision === 'KILL_SWITCH' ? 'Unsigned STOP' : s.pending ? (sim ? 'Simulator review' : 'Waiting on Dabao') : 'Waiting');
+  set('path-result', $('verdict').textContent);
+  document.querySelectorAll('[data-policy]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.policy === (s.policy_mode || 'strict'))));
+  drawDisplay();
+}
+let snippets = {};
+let selectedClient = 'opencode';
+function renderSnippet() {
+  set('copy-mcp', 'Copy config');
+  document.querySelectorAll('[data-client]').forEach(button => button.setAttribute('aria-selected', String(button.dataset.client === selectedClient)));
+  const value = snippets[selectedClient];
+  if (!value) return set('mcp-json', 'No wrapper template available.');
+  if (selectedClient === 'codex') {
+    const server = value.mcp_servers?.signet;
+    set('mcp-format', 'Codex · ~/.codex/config.toml');
+    set('mcp-json', server ? '[mcp_servers.signet]\ncommand = ' + JSON.stringify(server.command) + '\nargs = ' + JSON.stringify(server.args) : JSON.stringify(value, null, 2));
+  } else {
+    set('mcp-format', selectedClient === 'opencode' ? 'OpenCode v2 · opencode.jsonc' : selectedClient === 'claude' ? 'Claude Code · .mcp.json' : 'Cursor · .cursor/mcp.json');
+    set('mcp-json', JSON.stringify(value, null, 2));
+  }
+}
+async function loadConnectors() {
+  try {
+    const response = await fetch('/api/connectors');
+    if (!response.ok) throw Error('Connector inventory unavailable');
+    const data = await response.json();
+    snippets = data.mcp_snippets || {};
+    renderSnippet();
+    const rows = Array.isArray(data.connectors) ? data.connectors : [];
+    $('connector-rows').replaceChildren();
+    for (const connector of rows) {
+      const row = document.createElement('tr');
+      for (const value of [connector.name || connector.id || 'Unnamed',
+        connector.method ? connector.method + ' · ' + (connector.host || connector.url_env || 'host') : connector.transport || '—',
+        connector.min_tier ? 'Min ' + connector.min_tier : connector.status || 'Configured']) {
+        const cell = document.createElement('td');
+        cell.textContent = String(value);
+        row.append(cell);
+      }
+      $('connector-rows').append(row);
+    }
+    set('connector-note', rows.length ? rows.length + ' configured connectors · read-only metadata' : data.configuration_status || 'No connectors configured.');
+  } catch (error) { set('connector-note', error.message); }
+}
+document.querySelectorAll('[data-policy]').forEach(button => button.addEventListener('click', () => post('/api/mode', { policy_mode: button.dataset.policy })));
+$('kev-radar').addEventListener('click', () => { $('inspect').open = true; });
+$('reconnect').addEventListener('click', () => post('/api/usb/reconnect'));
+$('silicon-info').addEventListener('click', () => $('silicon-modal').showModal());
+$('plug-mcp').addEventListener('click', () => { $('mcp-modal').showModal(); loadConnectors(); });
+document.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => $(button.dataset.close).close()));
+document.querySelectorAll('[data-client]').forEach(button => button.addEventListener('click', () => { selectedClient = button.dataset.client; renderSnippet(); }));
+$('copy-mcp').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('mcp-json').textContent); set('copy-mcp', 'Copied'); }
+  catch { set('connector-note', 'Select and copy the configuration text above.'); }
+});
+drawDisplay();
+
+function clearLiveControls() {
+  set('mode', 'DASHBOARD OFFLINE');
+  $('mode').dataset.link = 'offline';
+  set('armed', 'State unavailable');
+  $('armed').className = 'badge red';
+  set('input-note', 'Controls unavailable');
+  document.querySelectorAll('[data-input]').forEach(button => button.setAttribute('aria-pressed', 'false'));
+  drawDisplay();
 }
 const source = new EventSource('/events');
 source.onopen = () => {
@@ -1347,220 +961,11 @@ source.onerror = () => {
   liveServerId = null;
   updateControls();
   set('link', 'Dashboard reconnecting…');
+  clearLiveControls();
 };
 
 
-// Each frame is exactly [u32; 32]: row-major, most-significant bit at the left,
-// matching `crates/signet-proto/src/bit_sprites.rs` byte-for-byte.
-const BIT_SPRITES = {
-  "idle": [
-    [0,0,0,0,0,0,0,507904,532480,1052672,2099200,4195328,8389120,16777472,33554560,67641408,134750240,67108928,33554816,16777984,8390144,4197376,2103296,1060864,548864,507904,0,0,0,2093056,507904,0],
-    [0,0,0,0,0,0,507904,532480,1052672,2099200,4195328,8389120,16777472,33554560,67641408,134750240,67108928,33554816,16777984,8390144,4197376,2103296,1060864,548864,507904,0,0,0,0,2093056,507904,0],
-    [0,0,0,0,0,507904,532480,1052672,2099200,4195328,8389120,16777472,33554560,67641408,134750240,67108928,33554816,16777984,8390144,4197376,2103296,1060864,548864,507904,0,0,0,0,0,2093056,507904,0],
-    [0,0,0,0,0,0,507904,532480,1052672,2099200,4195328,8389120,16777472,33554560,68706368,134217760,67108928,33554816,16777984,8390144,4197376,2103296,1060864,548864,507904,0,0,0,0,2093056,507904,0]
-  ],
-  "review": [
-    [0,0,0,0,0,0,0,0,0,8126464,8519804,16842882,33587330,67125378,134226106,268439682,545392770,1082262714,536873090,268447874,134242466,67158146,33652866,16973954,8781948,8126464,0,0,0,33488896,0,0],
-    [0,0,0,0,0,0,0,0,0,4063232,4259964,8421506,16793730,33562754,67113146,134219906,270566530,539001530,268436610,134224002,67121298,33579138,16826498,8487042,4391036,4063232,0,0,0,33488896,0,0],
-    [0,0,0,0,0,0,0,0,8126464,8519680,16842876,33587330,67125378,134226050,268439738,539003010,1075872898,536873146,268447874,134242434,67158154,33652866,16973954,8781954,8126588,0,0,0,0,33488896,0,0],
-    [0,0,0,0,0,0,0,0,4063232,4259840,8421500,16793730,33562754,67113090,134219962,270566530,539001474,268436666,134224002,67121282,33579170,16826498,8487042,4391042,4063356,0,0,0,0,33488896,0,0]
-  ],
-  "t3_escalation": [
-    [0,0,124,130,146,146,146,146,130,130,146,2031746,2130044,4210688,8396800,16781312,33556480,67109888,136348160,270565632,134218240,67111936,33560576,16789504,8413184,4243456,2195456,2031616,0,0,0,0],
-    [0,0,0,0,0,0,0,0,0,0,0,507904,532480,1052672,2099200,1077937152,1082130944,1090519296,1107828864,67641408,33554564,16777988,8390148,4197380,2103296,1060864,548864,507904,0,0,0,0]
-  ],
-  "approved": [
-    [0,0,0,4,134217742,469762052,134217728,0,2176,2176,16400,16400,16269328,17072136,33718280,67207176,134250504,268484616,553951240,1090818056,536911880,268484616,134316040,67338248,33964048,17580048,16269328,33556608,2176,2,0,0],
-    [0,0,0,4,14,134217732,469762048,136249344,2132096,4212864,8413200,16797712,33572880,69239816,136348168,67142664,33593352,16822280,8445960,4243464,2195464,2064392,32776,32776,16400,16400,16400,33556608,2178,0,0,0],
-    [0,0,0,4,126990,133124,134480896,470286848,135268736,2099328,4343888,8538160,4210768,2130312,1082120,558600,297992,169992,126984,32776,32776,32776,32776,32776,16400,16400,16400,33556610,2176,0,0,0],
-    [0,0,0,4,14,4,0,134217728,469764224,134233728,16656,49296,82000,163880,294936,573704,1097996,557064,294968,163944,98504,33160,49928,48648,16400,16400,16402,33556608,2176,0,0,0]
-  ],
-  "denied": [
-    [0,0,0,0,0,0,0,0,0,0,0,2031616,2130940,4211714,8397826,16782610,33557666,71369794,138479266,67110162,33561602,16790530,8413700,4243720,2195600,2031712,0,0,0,133693440,0,0],
-    [0,0,0,0,0,0,0,16252928,17039360,33685504,67174400,134250496,268452860,570958850,1107825666,536880402,268485794,134317122,67306658,33948946,17564674,16253954,516,264,144,96,0,0,0,133693440,0,0],
-    [0,0,0,0,0,0,0,0,0,0,0,32505856,34079740,67372034,134349826,268502290,536904866,1141916738,2215650466,1073759506,536970242,268633090,134611460,67895560,35127440,32505952,0,0,0,133693440,0,0]
-  ],
-  "stopped": [
-    [0,2016,1056,1056,1056,8184,4104,4360,4360,4104,8184,536870904,268435464,268435464,268435464,268943368,268967944,269488136,270534664,272630792,277357064,285745416,276824584,272632840,270538760,269496328,268984328,268943368,268435464,268435464,536870904,0],
-    [0,0,0,0,0,0,0,0,0,0,0,536870904,268435464,268435464,268435464,268943368,268967944,269488136,270534664,272630792,277357064,285745416,276824584,272632840,270538760,269496328,268984328,268943368,268435464,268435464,536870904,0]
-  ]
-};
-let sprites = BIT_SPRITES;
-let animationFrame = 0;
-let lastDial = null;
-let lastUiTick = null;
-let dialAngle = 0;
-let snippets = {};
-let selectedClient = 'opencode';
-function bitState(s) {
-  if (!s?.armed || s?.receipt?.decision === 'KILL_SWITCH') return 'stopped';
-  if (s?.pending) return (s.ui_tick?.state === 't3_escalation' || s.prompt?.effective_tier === 'T3') ? 't3_escalation' : 'review';
-  if (s?.receipt?.decision === 'ALLOW' && s.receipt.pin_verified) return 'approved';
-  if (s?.receipt?.decision === 'DENY' || s?.error) return 'denied';
-  return 'idle';
-}
-function drawSprite(context, rows, x, y) {
-  for (let row = 0; row < 32; row++) {
-    for (let col = 0; col < 32; col++) {
-      if ((rows[row] >>> (31 - col)) & 1) context.fillRect(x + col, y + row, 1, 1);
-    }
-  }
-}
-const LCD_FONT = {"A":[2,5,7,5,5],"B":[6,5,6,5,6],"C":[3,4,4,4,3],"D":[6,5,5,5,6],"E":[7,4,6,4,7],"F":[7,4,6,4,4],"G":[3,4,5,5,3],"H":[5,5,7,5,5],"I":[7,2,2,2,7],"J":[1,1,1,5,2],"K":[5,5,6,5,5],"L":[4,4,4,4,7],"M":[5,7,7,5,5],"N":[5,7,7,7,5],"O":[2,5,5,5,2],"P":[6,5,6,4,4],"Q":[2,5,5,3,1],"R":[6,5,6,5,5],"S":[3,4,2,1,6],"T":[7,2,2,2,2],"U":[5,5,5,5,7],"V":[5,5,5,5,2],"W":[5,5,7,7,5],"X":[5,5,2,5,5],"Y":[5,5,2,2,2],"Z":[7,1,2,4,7],"0":[7,5,5,5,7],"1":[2,6,2,2,7],"2":[6,1,2,4,7],"3":[6,1,2,1,6],"4":[5,5,7,1,1],"5":[7,4,6,1,6],"6":[3,4,6,5,2],"7":[7,1,2,2,2],"8":[2,5,2,5,2],"9":[2,5,3,1,6]," ":[0,0,0,0,0],"/":[1,1,2,4,4],".":[0,0,0,0,2],":":[0,2,0,2,0],"-":[0,0,7,0,0],"+":[0,2,7,2,0],"$":[3,6,3,6,2],">":[4,2,1,2,4],"_":[0,0,0,0,7],"?":[6,1,2,0,2],"#":[5,7,5,7,5],"=":[0,7,0,7,0],"(":[1,2,2,2,1],")":[4,2,2,2,4],"!":[2,2,2,0,2],"*":[0,5,2,5,0]};
-function drawLcdText(context, value, x, y) {
-  for (const [i, char] of [...String(value).toUpperCase().slice(0, 22)].entries()) {
-    const glyph = LCD_FONT[char] || LCD_FONT['?'];
-    glyph.forEach((row, dy) => {
-      for (let dx = 0; dx < 3; dx++) if ((row >>> (2 - dx)) & 1) context.fillRect(x + i * 4 + dx, y + dy, 1, 1);
-    });
-  }
-}
-function drawDisplay() {
-  const s = state;
-  const connected = s?.device_connected !== false;
-  const stopped = !s?.armed || s?.receipt?.decision === 'KILL_SWITCH' || !connected;
-  const tick = s?.mode === 'usb' && connected && !stopped ? s.ui_tick : null;
-  const kind = stopped ? 'stopped' : tick && Object.hasOwn(BIT_SPRITES, tick.state) ? tick.state : bitState(s);
-  const frames = sprites[kind];
-  const hasDeviceFrame = tick && Number.isSafeInteger(tick.anim_frame) && tick.anim_frame >= 0;
-  const frame = frames[(hasDeviceFrame ? tick.anim_frame : animationFrame) % frames.length];
-  const screen = $('bit-screen').getContext('2d');
-  screen.fillStyle = '#080b08'; screen.fillRect(0, 0, 128, 64);
-  screen.fillStyle = '#FFBE57';
-  drawSprite(screen, frame, 3, 16);
-  const lines = [];
-  if (s?.mode === 'usb') {
-    lines.push('DABAO / USB', !connected ? 'LINK UNAVAILABLE' : !s?.armed ? 'STOP ACTIVE' : tick ? String(tick.state).toUpperCase() : 'OLED ON DEVICE');
-    if (tick) {
-      const provided = Array.isArray(tick.lines) ? tick.lines : [];
-      lines.push(...provided.slice(0, 3));
-      if (tick.scroll_total > 0) lines.push('LINE ' + (tick.scroll_idx || 0) + '/' + tick.scroll_total);
-    } else {
-      lines.push(!connected ? 'RECONNECT USB' : s.pending ? 'PHYSICAL REVIEW' : s.armed ? 'ARMED' : 'FAIL CLOSED');
-      lines.push('UI TICK PENDING');
-    }
-  } else {
-    const prompt = s?.pending && s.prompt;
-    lines.push('BIT / SIGNET', !s?.armed ? 'STOP ACTIVE' : prompt ? prompt.effective_tier + ' / REVIEW' : s?.receipt ? s.receipt.decision : 'ARMED + READY');
-    if (prompt) {
-      lines.push('LINE ' + (prompt.scroll_pos + 1) + '/' + prompt.total_lines);
-      lines.push(prompt.lines?.[prompt.scroll_pos] || '');
-      if (prompt.confirm_code && prompt.effective_tier === 'T3') lines.push('CODE ' + prompt.confirm_code + ' > ' + prompt.dialed_code + ':' + prompt.wheel);
-      else lines.push(prompt.scrolled_to_end ? 'HOLD OK / DENY' : 'TURN DIAL >');
-    } else {
-      lines.push(s?.receipt?.pin_verified ? 'SIGNER VERIFIED' : 'ONE INTENT AT A TIME');
-      lines.push('SPEND ' + dollars(s?.cumulative_spent_micro_usdc || 0));
-    }
-  }
-  lines.slice(0, 6).forEach((line, i) => drawLcdText(screen, line, 39, 7 + i * 9));
-  const mini = $('brand-bit').getContext('2d');
-  mini.fillStyle = '#16191D'; mini.fillRect(0, 0, 32, 32);
-  mini.fillStyle = '#E6ECE6'; drawSprite(mini, frame, 0, 0);
-}
-function renderHardware(s) {
-  $('stage-agent').dataset.active = String(s.pending || s.busy);
-  const kev = s.kev || { status: 'standby', risk_percent: 0 };
-  $('kev-radar').dataset.active = String(kev.status === 'escalating');
-  set('kev-radar', kev.status === 'escalating' ? 'KEV RADAR: ' + kev.risk_percent + '% RISK → DABAO GATE' : 'KEV RADAR: STANDBY');
-  $('kev-radar').title = kev.reason || 'No active escalation';
-  document.querySelectorAll('[data-policy]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.policy === (s.policy_mode || 'strict'))));
-  const sim = s.mode === 'sim';
-  const tick = sim ? null : s.ui_tick;
-  const dial = sim ? s.prompt?.scroll_pos ?? 0 : tick?.scroll_idx ?? 0;
-  const tickKey = tick && JSON.stringify(tick);
-  if (lastDial !== null) dialAngle += (dial - lastDial) * 24;
-  if (tickKey !== lastUiTick) dialAngle += Number(tick?.dial_delta || 0) * 6;
-  lastDial = dial;
-  lastUiTick = tickKey;
-  $('dial').style.transform = 'rotate(' + dialAngle + 'deg)';
-  $('dial').setAttribute('aria-label', 'Review dial, line ' + (dial + 1));
-  set('input-note', sim ? 'SIM CONTROLS / SAME FRICTION SEQUENCE' : 'USB MIRROR / USE PHYSICAL DABAO CONTROLS');
-  set('screen-source', sim ? 'SIMULATOR DISPLAY' : tick ? 'LIVE USB UI TICK' : 'USB / AWAITING UI TICK');
-  set('physical-stop', s.armed ? 'STOP' : 'STOP ON');
-  $('physical-stop').dataset.stopped = String(!s.armed);
-  document.querySelectorAll('[data-input]').forEach(button => {
-    const pressed = button.dataset.input === 'SetArmed' ? !s.armed : tick && (tick.input === button.dataset.input || tick.button === button.dataset.input);
-    button.setAttribute('aria-pressed', String(Boolean(pressed)));
-    button.title = sim ? 'Simulator input' : 'Use the physical control on Dabao';
-  });
-  set('receipt-json', s.receipt ? JSON.stringify(s.receipt, null, 2) : 'No signed receipt yet.');
-  if (s.github?.status) set('git-status', s.github.status);
-  set('github-proof', s.github?.commit ? 'SHA ' + s.github.commit.slice(0, 18) : 'No commit released.');
-  set('github-branch', s.github?.branch ? 'BRANCH / ' + s.github.branch : 'main → signet-demo · review before push');
-  set('webhook-proof', s.webhook ? (s.webhook.channel || 'alert') + ' · ' + (s.webhook.target_host || '—') : 'No alert delivered.');
-  set('webhook-status', s.webhook?.http_status ? 'HTTP ' + s.webhook.http_status + ' / ' + (s.webhook.status || 'RESPONSE RECEIVED') : 'AWAITING SIGNED APPROVAL');
-  set('solana-proof', s.solana ? s.solana.amount + ' SOL · ' + s.solana.cluster : '0.001 SOL · Devnet only');
-  set('solana-status', s.solana?.confirmation_status ? String(s.solana.confirmation_status).toUpperCase() : s.solana?.status || 'NO TRANSFER SUBMITTED');
-  drawDisplay();
-}
-function renderSnippet() {
-  set('copy-mcp', 'COPY CONFIG');
-  document.querySelectorAll('[data-client]').forEach(button => button.setAttribute('aria-selected', String(button.dataset.client === selectedClient)));
-  const value = snippets[selectedClient];
-  if (!value) return set('mcp-json', 'No wrapper template available.');
-  // Codex stores MCP servers in config.toml. Other clients accept JSON.
-  if (selectedClient === 'codex') {
-    const server = value.mcp_servers?.signet;
-    set('mcp-format', 'CODEX / ~/.codex/config.toml');
-    set('mcp-json', server ? '[mcp_servers.signet]\ncommand = ' + JSON.stringify(server.command) + '\nargs = ' + JSON.stringify(server.args) : JSON.stringify(value, null, 2));
-  } else {
-    set('mcp-format', selectedClient === 'opencode' ? 'OPENCODE V2 / opencode.jsonc' : selectedClient === 'claude' ? 'CLAUDE CODE / .mcp.json' : 'CURSOR / .cursor/mcp.json');
-    set('mcp-json', JSON.stringify(value, null, 2));
-  }
-}
-async function loadConnectors() {
-  try {
-    const response = await fetch('/api/connectors');
-    if (!response.ok) throw Error('Connector inventory unavailable');
-    const data = await response.json();
-    snippets = data.mcp_snippets || {};
-    renderSnippet();
-    const rows = Array.isArray(data.connectors) ? data.connectors : [];
-    $('connector-rows').replaceChildren();
-    for (const connector of rows) {
-      const row = document.createElement('tr');
-      for (const value of [
-        connector.name || connector.id || 'Unnamed',
-        connector.method
-          ? connector.method + ' · ' + (connector.host || connector.url_env || 'host')
-          : connector.transport || '—',
-        connector.min_tier ? 'MIN ' + connector.min_tier : connector.status || 'Configured',
-      ]) {
-        const cell = document.createElement('td'); cell.textContent = String(value); row.append(cell);
-      }
-      $('connector-rows').append(row);
-    }
-    set('connector-note', rows.length ? rows.length + ' configured connectors · read-only metadata' : data.configuration_status || 'No connectors configured.');
-  } catch (error) { set('connector-note', error.message); }
-}
-document.querySelectorAll('[data-policy]').forEach(button => button.addEventListener('click', () => post('/api/mode', { policy_mode: button.dataset.policy })));
-$('reconnect').addEventListener('click', () => post('/api/usb/reconnect'));
-$('silicon-info').addEventListener('click', () => $('silicon-modal').showModal());
-$('plug-mcp').addEventListener('click', () => { $('mcp-modal').showModal(); loadConnectors(); });
-document.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => $(button.dataset.close).close()));
-document.querySelectorAll('[data-client]').forEach(button => button.addEventListener('click', () => { selectedClient = button.dataset.client; renderSnippet(); }));
-$('copy-mcp').addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText($('mcp-json').textContent); set('copy-mcp', 'COPIED'); }
-  catch { set('connector-note', 'Select and copy the configuration text above.'); }
-});
-if (typeof window !== 'undefined') {
-  drawDisplay();
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  window.setInterval(() => { if (!reduced) animationFrame++; drawDisplay(); }, 100);
-  fetch('/api/sprites').then(response => {
-    if (!response.ok) throw Error('Shared sprite endpoint unavailable; using offline Bit frames.');
-    return response.json();
-  }).then(value => {
-    // All states must be complete, exact 32-bit rows before adopting an override.
-    const expected = { idle:4, review:4, t3_escalation:2, approved:4, denied:3, stopped:2 };
-    for (const [key, count] of Object.entries(expected)) {
-      if (!Array.isArray(value[key]) || value[key].length !== count ||
-          !value[key].every(frame => Array.isArray(frame) && frame.length === 32 &&
-            frame.every(row => Number.isInteger(row) && row >= 0 && row <= 0xffffffff))) throw Error('Invalid shared sprite data; using offline Bit frames.');
-    }
-    sprites = value;
-  }).catch(error => { $('screen-source').title = error.message; });
-}
+
 </script>
 </body>
 </html>

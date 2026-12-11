@@ -146,6 +146,9 @@ pub struct UiTick {
     pub anim_frame: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dial_delta: Option<i8>,
+    /// Net detents since boot, so dropping an observation cannot move the mirror out of sync.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dial_position: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wheel_char: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -154,6 +157,14 @@ pub struct UiTick {
     pub tier: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spent_micro_usdc: Option<u64>,
+    /// Exact 128x64 OLED framebuffer: 1,024 bytes in SSD1309 page order,
+    /// encoded as 2,048 lowercase hex characters without a prefix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oled_frame: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ok_pressed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deny_pressed: Option<bool>,
 }
 
 /// Deterministic domain-separated digest of receipt fields signed by `signet-vault`.

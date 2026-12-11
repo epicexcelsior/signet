@@ -1,5 +1,5 @@
-use signet_proto::bit_sprites::BitAnimState;
 use signet_proto::bit_sprites::BitAnimState::*;
+use signet_proto::bit_sprites::{AnimationClock, BitAnimState};
 use signet_proto::oled_scene::{pixel, render, Framebuffer, Scene, FB_LEN};
 use signet_proto::WireFrame;
 use std::{fs, path::Path};
@@ -114,11 +114,16 @@ fn ui_tick_is_additive_and_omits_absent_fields() {
         panic!("wrong frame")
     };
     tick.dial_delta = Some(-1);
+    tick.dial_position = Some(-15);
     tick.wheel_char = Some("7".into());
     tick.dialed_code = Some("A_".into());
     tick.tier = Some("T3".into());
     tick.spent_micro_usdc = Some(50_000);
+    tick.oled_frame = Some("ff".repeat(FB_LEN));
+    tick.ok_pressed = Some(true);
+    tick.deny_pressed = Some(false);
     let frame = WireFrame::UiTick(tick);
+    assert!(serde_json::to_vec(&frame).unwrap().len() < signet_proto::MAX_FRAME_BYTES);
     assert_eq!(
         serde_json::from_slice::<WireFrame>(&serde_json::to_vec(&frame).unwrap()).unwrap(),
         frame
@@ -131,9 +136,10 @@ fn export_exact_hardware_scenes() {
     fs::create_dir_all(&output).unwrap();
     let examples = [
         ("bit_idle_0", Idle, 0, "", 0),
-        ("bit_idle_3_blink", Idle, 3, "", 0),
+        ("bit_idle_3_blink", Idle, 7, "", 0),
         ("bit_review_0", Review, 0, "PUSH MAIN", 1),
         ("bit_review_2", Review, 2, "PUSH MAIN", 2),
+        ("bit_review_send_sol", Review, 0, "SEND 0.001 SOL", 1),
         ("bit_t3_escalation_0", T3Escalation, 0, "$45.00 USDC", 1),
         ("bit_t3_escalation_1", T3Escalation, 1, "FORCE PUSH", 1),
         ("bit_approved_2", Approved, 2, "", 0),
@@ -164,6 +170,75 @@ fn export_exact_hardware_scenes() {
         fs::write(&path, &bytes).unwrap();
         assert_eq!(fs::read(path).unwrap(), bytes);
     }
+
+    let mut fb = [0; FB_LEN];
+    render(
+        &mut fb,
+        &Scene {
+            state: T3Escalation,
+            tier: "T3",
+            review_text: "FORCE PUSH",
+            scroll_idx: 5,
+            scroll_total: 5,
+            scrolled: true,
+            confirm_code: *b"A7",
+            dialed: [Some('A'), None],
+            wheel_char: '7',
+            ..Scene::default()
+        },
+    );
+    let bytes = png(&fb);
+    verify_png(&bytes);
+    fs::write(output.join("bit_review_code.png"), bytes).unwrap();
+}
+
+#[test]
+fn progress_follows_real_page_and_stays_still_while_bit_animates() {
+    let scene = Scene {
+        state: Review,
+        tier: "T2",
+        review_text: "PUSH MAIN",
+        scroll_idx: 1,
+        scroll_total: 3,
+        ..Scene::default()
+    };
+    let mut fb = [0; FB_LEN];
+    let display = |fb: &Framebuffer| (38..127).map(|x| pixel(fb, x, 49)).collect::<Vec<_>>();
+    render(&mut fb, &scene);
+    let first = display(&fb);
+    render(
+        &mut fb,
+        &Scene {
+            anim_frame: 2,
+            ..scene
+        },
+    );
+    assert_eq!(display(&fb), first);
+    render(
+        &mut fb,
+        &Scene {
+            scroll_idx: 2,
+            ..scene
+        },
+    );
+    let middle = display(&fb);
+    render(
+        &mut fb,
+        &Scene {
+            scroll_idx: 3,
+            scrolled: true,
+            ..scene
+        },
+    );
+    let last = display(&fb);
+    // Sample the middle of each of the three segments, before the page label.
+    for (bar, expected) in [
+        (first, [true, false, false]),
+        (middle, [true, true, false]),
+        (last, [true; 3]),
+    ] {
+        assert_eq!([bar[10], bar[32], bar[54]], expected);
+    }
 }
 
 #[test]
@@ -193,6 +268,33 @@ fn every_state_animates_wraps_and_stays_in_its_zone() {
         }
     }
     assert_eq!(BitAnimState::from_code(255), None);
+}
+
+#[test]
+fn idle_floats_slowly_and_blinks_for_one_hundred_ms_every_four_seconds() {
+    let mut clock = AnimationClock::new(Idle, 0);
+    assert!(!clock.advance(Idle, 599));
+    assert!(clock.advance(Idle, 600));
+    assert_eq!(clock.frame(), 1);
+    for now in (0..20_000).step_by(5) {
+        clock.advance(Idle, now);
+        assert_eq!(clock.frame() >= 4, now % 4_000 >= 3_900, "at {now}ms");
+        assert_eq!(clock.frame() % 4, ((now / 600) % 4) as u8);
+    }
+    assert!(clock.advance(Review, 20_001));
+    assert_eq!(clock.frame(), 0);
+    assert!(!clock.advance(Review, 20_180));
+    assert!(clock.advance(Review, 20_181));
+    assert_eq!(clock.frame(), 1);
+    assert!(clock.advance(Stopped, 20_182));
+    assert_eq!(clock.frame(), 0);
+    assert!(clock.advance(Approved, 20_183));
+    assert_eq!(clock.frame(), 0);
+    assert!(clock.advance(Denied, 20_184));
+    assert_eq!(clock.frame(), 0);
+    assert!(clock.advance(Denied, 20_384));
+    assert_eq!(clock.frame(), 2);
+    assert!(!clock.advance(Denied, 21_884));
 }
 
 #[test]

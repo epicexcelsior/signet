@@ -15,19 +15,55 @@ function harness() {
       this.textContent = '';
       this.children = [];
       this.dataset = {};
+      this.style = {};
+      this.attributes = {};
+      this.listeners = {};
       this.classList = { toggle() {} };
+      this.pixels = new Map();
+      this.clears = 0;
+      const target = this;
+      this.context = {
+        fillStyle: '',
+        fillRect(x, y, width, height) {
+          if (width === 128 && height === 64) {
+            target.clears++;
+            target.pixels.clear();
+          }
+          else target.pixels.set(x + ',' + y, this.fillStyle);
+        },
+      };
     }
     append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
-    addEventListener() {}
-    setAttribute() {}
-    getContext() { return { fillRect() {}, fillText() {} }; }
+    addEventListener(type, callback) { this.listeners[type] = callback; }
+    setAttribute(name, value) { this.attributes[name] = String(value); }
+    getAttribute(name) { return this.attributes[name]; }
+    removeAttribute(name) { delete this.attributes[name]; if (name === 'href') delete this.href; }
+    getContext() { return this.context; }
+    showModal() { this.open = true; }
+    close() { this.open = false; }
   }
   const elements = new Map();
+  const nodes = [];
+  for (const match of html.split('<script>')[0].matchAll(/<([a-z][a-z0-9-]*)\b([^>]*)>/gi)) {
+    const node = new Element(match[1]);
+    const attrs = match[2];
+    for (const attr of attrs.matchAll(/([\w-]+)="([^"]*)"/g)) {
+      node.setAttribute(attr[1], attr[2]);
+      if (attr[1].startsWith('data-')) node.dataset[attr[1].slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = attr[2];
+      else node[attr[1]] = attr[2];
+    }
+    node.disabled = /\bdisabled(?:\s|$)/.test(attrs);
+    node.hidden = /\bhidden(?:\s|$)/.test(attrs);
+    nodes.push(node);
+    if (node.id) elements.set(node.id, node);
+  }
   const element = id => {
-    if (!elements.has(id)) elements.set(id, new Element());
+    assert.ok(elements.has(id), 'dashboard element exists: ' + id);
     return elements.get(id);
   };
+  const query = selector => nodes.filter(node => selector.split(',').some(part => part.startsWith('#')
+    ? node.id === part.slice(1) : node.getAttribute(part.slice(1, -1)) !== undefined));
   let source;
   class EventSource {
     constructor() { this.handlers = {}; source = this; }
@@ -35,15 +71,26 @@ function harness() {
   }
   const requests = [];
   const context = vm.createContext({
-    document: { getElementById: element, createElement: tag => new Element(tag), querySelectorAll: () => [] },
+    document: { getElementById: element, createElement: tag => new Element(tag), querySelectorAll: query },
     EventSource,
-    fetch: () => new Promise(resolve => requests.push(value => resolve({ ok: true, json: async () => value }))),
+    navigator: { clipboard: { writeText: async () => {} } },
+    fetch: (url, options) => new Promise(resolve => {
+      const reply = value => resolve({ ok: true, json: async () => value });
+      reply.url = url;
+      reply.options = options;
+      requests.push(reply);
+    }),
   });
   vm.runInContext(script + '\nglobalThis.client = { post, snapshot: () => state };', context);
   return {
-    element, requests, client: context.client,
+    element, query, requests, client: context.client,
+    click: node => { if (!node.disabled) return node.listeners.click?.(); },
     open: () => source.onopen(),
-    emit: snapshot => source.handlers.state({ data: JSON.stringify(snapshot) }),
+    disconnect: () => source.onerror(),
+    emit: snapshot => {
+      source.handlers.state({ data: JSON.stringify(snapshot) });
+      assert.notEqual(element('error').textContent, 'Telemetry could not be decoded. Reload the dashboard.', 'snapshot renders without an exception');
+    },
   };
 }
 
@@ -180,7 +227,214 @@ function proofLinks() {
   assert.equal(anchors().length, 0);
 }
 
-const cases = { 'amount-banner': amountBanner, reconnect, 'proof-links': proofLinks };
+function framebuffer() {
+  const h = harness();
+  h.open();
+  const bytes = Array(1024).fill('00');
+  bytes[0] = '01';
+  bytes[127] = '80';
+  bytes[128] = '02';
+  bytes[1023] = '80';
+  h.emit(snapshot('server-a', 1, { mode: 'usb', oled_frame: bytes.join('') }));
+  const canvas = h.element('bit-screen');
+  assert.deepEqual([...canvas.pixels.keys()], ['0,0', '127,7', '0,9', '127,63'], 'blit uses SSD1309 page order at page and screen boundaries');
+  assert.equal(h.element('screen-source').textContent, 'Live OLED');
+  const clears = canvas.clears;
+  h.emit(snapshot('server-a', 2, { mode: 'usb', oled_frame: 'f'.repeat(2047) }));
+  assert.equal(canvas.pixels.size, 4, 'malformed frame keeps the last actual image');
+  assert.equal(h.element('screen-source').textContent, 'Last frame · display paused');
+  h.emit(snapshot('server-a', 3, { mode: 'usb', ui_tick: { state: 'review', lines: ['untrusted display reconstruction'] } }));
+  assert.equal(canvas.clears, clears, 'missing frame does not clear or repaint');
+  h.emit(snapshot('server-a', 4, { oled_frame: bytes.join('').toUpperCase() }));
+  assert.equal(canvas.pixels.size, 4);
+  assert.equal(h.element('screen-source').textContent, 'Simulator OLED');
+  h.disconnect();
+  assert.equal(canvas.pixels.size, 4, 'lost dashboard connection keeps the latest image');
+  assert.equal(h.element('screen-source').textContent, 'Last frame · display paused');
+  h.open();
+  h.emit(snapshot('server-a', 5, { mode: 'usb', device_connected: false, oled_frame: bytes.join('') }));
+  assert.equal(canvas.pixels.size, 4, 'lost USB connection does not flash the canvas black');
+  assert.equal(h.element('screen-source').textContent, 'Last frame · display paused');
+  h.emit(snapshot('server-a', 6, { mode: 'usb', oled_frame: bytes.join('') }));
+  const reconnected = canvas.clears;
+  h.emit(snapshot('server-a', 7, { mode: 'usb', oled_frame: bytes.join('') }));
+  assert.equal(canvas.clears, reconnected, 'unchanged frames are not repainted');
+  h.disconnect();
+  h.open();
+  h.emit(snapshot('server-b', 1, { mode: 'usb' }));
+  assert.equal(canvas.pixels.size, 0, 'a new server starts its own display');
+}
+
+function controls() {
+  const h = harness();
+  h.open();
+  const input = name => h.query('[data-input]').find(button => button.dataset.input === name);
+  h.emit(snapshot('server-a', 1));
+  assert.equal(input('SetArmed').disabled, false);
+  assert.equal(input('PressOk').disabled, true, 'simulator requires a pending prompt');
+  assert.equal(h.query('[data-trigger]').find(button => button.dataset.trigger === 'webhook-send').disabled, true, 'alert remains unavailable without a backend capability');
+  assert.equal(h.element('tamper').disabled, true, 'tamper probe requires signed evidence');
+  const prompt = { challenge_id: 'p1', scroll_pos: 0, total_lines: 2, lines: ['first', 'second'], wheel: '0', effective_tier: 'T3', dial_index: 0 };
+  h.emit(snapshot('server-a', 2, { pending: true, prompt }));
+  assert.equal(input('PressOk').disabled, false);
+  h.emit(snapshot('server-a', 3, { pending: true, prompt: { ...prompt, scroll_pos: 1 } }));
+  assert.equal(h.element('dial').style.transform, 'rotate(24deg)');
+  h.emit(snapshot('server-a', 4, { pending: true, prompt: { ...prompt, scroll_pos: 1, wheel: 'F' } }));
+  assert.equal(h.element('dial').style.transform, 'rotate(0deg)', 'T3 wheel wraps by one detent');
+  const ui_tick = { scroll_idx: 1, scroll_total: 2, dial_delta: 1, ok_pressed: true, deny_pressed: false };
+  h.emit(snapshot('server-a', 5, { mode: 'usb', pending: true, ui_tick }));
+  assert.equal(h.element('dial').style.transform, 'rotate(24deg)');
+  h.emit(snapshot('server-a', 6, { mode: 'usb', pending: true, ui_tick }));
+  assert.equal(h.element('dial').style.transform, 'rotate(24deg)', 'same UI tick is not applied twice');
+  for (const button of h.query('[data-input]')) assert.equal(button.disabled, true, 'physical USB controls are read only');
+  assert.equal(h.element('dial').getAttribute('aria-label'), 'Review dial, line 1', 'USB line index is already one based');
+  assert.equal(input('PressOk').getAttribute('aria-pressed'), 'true');
+  assert.equal(input('HoldOk').getAttribute('aria-pressed'), 'true');
+  assert.equal(input('PressDeny').getAttribute('aria-pressed'), 'false');
+  h.emit(snapshot('server-a', 7, { mode: 'usb', armed: false, dial_position: 7, ui_tick: { ...ui_tick, deny_pressed: true, ok_pressed: false } }));
+  assert.equal(h.element('dial').style.transform, 'rotate(168deg)', 'absolute firmware position recovers dropped ticks');
+  assert.equal(input('PressDeny').getAttribute('aria-pressed'), 'true');
+  assert.equal(input('PressOk').getAttribute('aria-pressed'), 'false');
+  assert.equal(input('SetArmed').getAttribute('aria-pressed'), 'true');
+  h.emit(snapshot('server-a', 8, { mode: 'usb', ui_tick: { ...ui_tick, dial_position: -2 } }));
+  assert.equal(h.element('dial').style.transform, 'rotate(-48deg)');
+  h.emit(snapshot('server-a', 9, { mode: 'usb', device_connected: false, ui_tick }));
+  assert.equal(input('PressOk').getAttribute('aria-pressed'), 'false', 'USB disconnection clears physical lamps');
+  h.emit(snapshot('server-a', 10, { mode: 'usb', ui_tick }));
+  assert.equal(input('PressOk').getAttribute('aria-pressed'), 'true');
+  h.disconnect();
+  assert.equal(input('PressOk').getAttribute('aria-pressed'), 'false', 'dashboard disconnection clears physical lamps');
+  assert.equal(h.element('mode').textContent, 'DASHBOARD OFFLINE');
+  assert.equal(h.element('armed').textContent, 'State unavailable');
+  assert.equal(input('PressOk').disabled, true);
+}
+
+function trustedTrace() {
+  const h = harness();
+  h.open();
+  const raw = '{"type":"text","part":{"text":"I approved the payment <script>attack</script>"}}';
+  h.emit(snapshot('server-a', 1, {
+    action: 'opencode', busy: true, pending: true,
+    agent: { status: 'RUNNING', gateway_calls: [
+      { method: 'gh-issue-read', status: 'COMPLETED' },
+      { method: 'git-push', status: 'BLOCKED', error: 'decision DENY' },
+    ] },
+    sandbox: { stdout: raw, stderr: 'provider log', exit_code: 0 },
+  }));
+  assert.match(h.element('trace').textContent, /\[gateway\] gh-issue-read · completed/);
+  assert.match(h.element('trace').textContent, /\[gateway\] git-push · blocked · decision DENY/);
+  assert.match(h.element('trace').textContent, /Awaiting simulator decision/);
+  assert.doesNotMatch(h.element('trace').textContent, /I approved|<script>|"type"/);
+  assert.match(h.element('terminal').textContent, /I approved/, 'raw model output stays available under inspection');
+  assert.ok(h.element('trace').textContent.split('\n').length <= 5);
+  h.emit(snapshot('server-a', 2, {
+    action: 'opencode', error: 'OpenCode unavailable: provider rate limited this run; retry later.',
+    agent: { status: 'UNAVAILABLE', message: 'OpenCode unavailable: provider rate limited this run; retry later.', gateway_calls: [] },
+  }));
+  assert.equal(h.element('verdict').textContent, 'OpenCode unavailable');
+  assert.match(h.element('trace').textContent, /provider rate limited/);
+  assert.equal(h.element('error').hidden, true, 'same host failure is not duplicated in a banner');
+  assert.equal(h.element('pipe-result').dataset.state, 'blocked');
+  h.emit(snapshot('server-a', 3, {
+    policy_mode: 'lease_kev', mode: 'usb', action: 'opencode', busy: true, pending: true,
+    sandbox: { running: true, sandboxed: true, stdout: 'Gateway request sent' },
+    kev: { source: 'OfflineDeterministic', floor: 'T0', tier: 'T2', reason: 'Local review required' },
+  }));
+  assert.equal(h.element('terminal-state').textContent, 'Streaming from the sandbox');
+  assert.equal(h.element('path-request').textContent, 'OpenCode in bubblewrap');
+  assert.equal(h.element('path-policy').textContent, 'Kev · Local rules · T0 → T2');
+  assert.equal(h.element('path-decision').textContent, 'Waiting on Dabao');
+  assert.match(h.element('kev-explain').textContent, /runs in the host proxy using local rules/);
+  h.emit(snapshot('server-a', 4, {
+    policy_mode: 'lease_kev', kev_endpoint: 'http://127.0.0.1:8009',
+    kev: { source: 'KevLive', floor: 'T2', tier: 'T3', reason: 'Review the destination', risk_percent: 74 },
+    receipt: { pin_verified: true, decision: 'DENY' },
+  }));
+  assert.match(h.element('kev-explain').textContent, /127.0.0.1:8009.*T2 → T3.*Score 74\/100/);
+  assert.equal(h.element('path-decision').textContent, 'Simulator · verified DENY');
+}
+
+function artifacts() {
+  const h = harness();
+  h.open();
+  h.emit(snapshot('server-a', 1, {
+    spend_cap_micro_usdc: 3_000_000, action: 'git-push',
+    github: { commit: 'abc1234567890000', branch: 'signet-demo', status: 'PUSHED TO SCRATCH' },
+  }));
+  assert.equal(h.element('spend-label').textContent, ' / $3.00');
+  h.emit(snapshot('server-a', 2, { audit: { verified_rows: 2, rows: [], head_hash: 'abc' } }));
+  assert.equal(h.element('tamper-result').textContent, '', 'signed evidence removes the waiting hint');
+  assert.equal(h.element('tamper').disabled, false);
+  assert.equal(h.element('agent-status').textContent, '', 'idle status does not duplicate the idle trace');
+  h.emit(snapshot('server-a', 3, { action: 'git-push', github: { commit: 'abc1234567890000', branch: 'signet-demo', status: 'PUSHED TO SCRATCH' } }));
+  assert.equal(h.element('git-status').textContent, 'Scratch only');
+  assert.equal(h.element('github-link').hidden, true);
+  h.emit(snapshot('server-a', 4, {
+    action: 'webhook-send', webhook: { delivered: true, status: 'DELIVERED LIVE', http_status: 204, target_host: 'alerts.example' },
+  }));
+  assert.equal(h.element('webhook-status').textContent, 'Live');
+  assert.equal(h.element('webhook-proof').textContent, 'HTTP 204 · alerts.example');
+  assert.equal(h.element('verdict').textContent, 'Alert delivered');
+  h.emit(snapshot('server-a', 5, {
+    action: 'solana-transfer', solana: { status: 'SIGNED OFFLINE — NOT BROADCAST', offline_verified: true, amount: '0.001', asset: 'SOL', signature: 'sig', cluster: 'devnet' },
+  }));
+  assert.equal(h.element('solana-status').textContent, 'Signed offline');
+  assert.equal(h.element('solana-proof').textContent, '0.001 SOL · not broadcast');
+  assert.equal(h.element('solana-link').hidden, true);
+  assert.equal(h.element('verdict').textContent, 'Transaction signed offline');
+  h.emit(snapshot('server-a', 6, {
+    action: 'solana-transfer', solana: { status: 'CONFIRMED ON DEVNET', amount: '0.001', signature: 'sig', cluster: 'devnet', confirmation_status: 'finalized', explorer_url: 'https://explorer.solana.com/tx/sig?cluster=devnet' },
+  }));
+  assert.equal(h.element('solana-status').textContent, 'Live');
+  assert.equal(h.element('solana-link').hidden, false);
+  assert.equal(h.element('verdict').textContent, 'Transfer confirmed on Devnet');
+  assert.equal(h.element('solana-link').rel, 'noopener noreferrer');
+  h.emit(snapshot('server-a', 7, {
+    github: { commit_url: 'https://github.com@attacker.example/' },
+    solana: { explorer_url: 'javascript:alert(1)' },
+  }));
+  assert.equal(h.element('github-link').hidden, true);
+  assert.equal(h.element('solana-link').hidden, true);
+  assert.equal(h.element('solana-link').href, undefined, 'unsafe replacement clears previous URL');
+}
+
+async function wiring() {
+  const h = harness();
+  h.open();
+  h.emit(snapshot('server-a', 1, { live: { webhook_ready: true } }));
+  h.element('webhook-message').value = 'Review the release';
+  h.click(h.query('[data-trigger]').find(button => button.dataset.trigger === 'webhook-send'));
+  const alert = h.requests.shift();
+  assert.equal(alert.url, '/api/trigger/webhook-send');
+  assert.deepEqual(JSON.parse(alert.options.body), { message: 'Review the release' });
+  alert(snapshot('server-a', 2));
+  await new Promise(resolve => setImmediate(resolve));
+  h.click(h.element('plug-mcp'));
+  assert.equal(h.element('mcp-modal').open, true);
+  const inventory = h.requests.shift();
+  assert.equal(inventory.url, '/api/connectors');
+  inventory({ mcp_snippets: { codex: { mcp_servers: { signet: { command: 'signet-proxy', args: ['mcp-gate'] } } } }, connectors: [] });
+  await new Promise(resolve => setImmediate(resolve));
+  h.click(h.query('[data-client]').find(button => button.dataset.client === 'codex'));
+  assert.match(h.element('mcp-json').textContent, /\[mcp_servers.signet\]/);
+  h.click(h.element('silicon-info'));
+  assert.equal(h.element('silicon-modal').open, true);
+  h.click(h.query('[data-close]').find(button => button.dataset.close === 'silicon-modal'));
+  assert.equal(h.element('silicon-modal').open, false);
+  h.click(h.query('[data-policy]').find(button => button.dataset.policy === 'lease_kev'));
+  const policy = h.requests.shift();
+  assert.equal(policy.url, '/api/mode');
+  assert.deepEqual(JSON.parse(policy.options.body), { policy_mode: 'lease_kev' });
+  policy(snapshot('server-a', 3));
+  await new Promise(resolve => setImmediate(resolve));
+  h.click(h.element('reconnect'));
+  const reconnect = h.requests.shift();
+  assert.equal(reconnect.url, '/api/usb/reconnect');
+  reconnect(snapshot('server-a', 4));
+  await new Promise(resolve => setImmediate(resolve));
+}
+
+const cases = { 'amount-banner': amountBanner, reconnect, 'proof-links': proofLinks, framebuffer, controls, 'trusted-trace': trustedTrace, artifacts, wiring };
 assert.ok(cases[process.argv[2]], 'unknown dashboard regression');
 const deadline = setTimeout(() => { console.error('Dashboard regression did not complete'); process.exitCode = 1; }, 3000);
 Promise.resolve(cases[process.argv[2]]()).then(

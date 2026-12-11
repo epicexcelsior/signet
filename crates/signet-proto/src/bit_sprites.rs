@@ -2,6 +2,66 @@
 
 pub type Sprite32 = [u32; 32];
 
+pub const IDLE_FLOAT_MS: u64 = 600;
+pub const IDLE_BLINK_PERIOD_MS: u64 = 4_000;
+pub const IDLE_BLINK_MS: u64 = 100;
+pub const REACTION_FRAME_MS: u64 = 100;
+const REVIEW_FRAME_MS: u64 = 180;
+const STOPPED_FRAME_MS: u64 = 600;
+pub const RESULT_HOLD_MS: u64 = 2_000;
+
+/// Shared monotonic animation timing. Input and state changes remain immediate;
+/// only idle motion uses the slower float cadence. Missed frames are not queued.
+#[derive(Debug, Clone, Copy)]
+pub struct AnimationClock {
+    state: BitAnimState,
+    started_ms: u64,
+    frame: u8,
+}
+
+impl AnimationClock {
+    pub const fn new(state: BitAnimState, now_ms: u64) -> Self {
+        Self {
+            state,
+            started_ms: now_ms,
+            frame: 0,
+        }
+    }
+
+    pub fn reset(&mut self, state: BitAnimState, now_ms: u64) {
+        *self = Self::new(state, now_ms);
+    }
+
+    pub const fn frame(&self) -> u8 {
+        self.frame
+    }
+
+    pub fn advance(&mut self, state: BitAnimState, now_ms: u64) -> bool {
+        if self.state != state {
+            self.reset(state, now_ms);
+            return true;
+        }
+        let elapsed = now_ms.saturating_sub(self.started_ms);
+        let frame = if state == BitAnimState::Idle {
+            let bob = (elapsed / IDLE_FLOAT_MS) % 4;
+            let blinking = elapsed % IDLE_BLINK_PERIOD_MS >= IDLE_BLINK_PERIOD_MS - IDLE_BLINK_MS;
+            bob as u8 + if blinking { 4 } else { 0 }
+        } else {
+            let frames = state.frames().len() as u64;
+            (match state {
+                BitAnimState::Review | BitAnimState::T3Escalation => {
+                    elapsed / REVIEW_FRAME_MS % frames
+                }
+                BitAnimState::Stopped => elapsed / STOPPED_FRAME_MS % frames,
+                _ => (elapsed / REACTION_FRAME_MS).min(frames - 1),
+            }) as u8
+        };
+        let changed = frame != self.frame;
+        self.frame = frame;
+        changed
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum BitAnimState {
@@ -68,156 +128,153 @@ const fn line(s: &mut Sprite32, x: i32, y: i32, dx: i32, dy: i32, count: i32) {
     }
 }
 
-const fn body(s: &mut Sprite32, cx: i32, cy: i32, r: i32, glance: i32, blink: bool) {
-    // Stepped diamond silhouette with a small lower-right cube facet.
-    let mut y = -r;
-    while y <= r {
-        let ay = if y < 0 { -y } else { y };
-        let w = r - ay + 2;
-        dot(s, cx - w, cy + y);
-        dot(s, cx + w, cy + y);
-        if ay == r {
-            line(s, cx - 2, cy + y, 1, 0, 5);
-        }
-        y += 1;
-    }
-    line(s, cx + r - 1, cy + 2, -1, 1, r - 1);
-    let eye_y = cy - 1;
-    if blink {
-        line(s, cx - 4 + glance, eye_y, 1, 0, 2);
-        line(s, cx + 2 + glance, eye_y, 1, 0, 2);
+#[derive(Clone, Copy)]
+enum Face {
+    Ready,
+    Blink,
+    Reading,
+    Focused,
+    Pleased,
+}
+
+// Bit is the latch at the gate. The chamfered shell and inset face stay
+// recognisable even when the approval stamp or lock appears beside it.
+const fn body(s: &mut Sprite32, x: i32, y: i32, face: Face) {
+    line(s, x + 5, y, 1, 0, 9);
+    line(s, x + 4, y + 1, -1, 1, 4);
+    line(s, x + 14, y + 1, 1, 1, 4);
+    line(s, x + 1, y + 5, 0, 1, 9);
+    line(s, x + 17, y + 5, 0, 1, 9);
+    line(s, x + 2, y + 14, 1, 1, 3);
+    line(s, x + 16, y + 14, -1, 1, 3);
+    line(s, x + 5, y + 17, 1, 0, 9);
+    line(s, x + 18, y + 6, 1, 1, 2);
+    line(s, x + 19, y + 8, 0, 1, 8);
+    line(s, x + 18, y + 16, -1, 1, 3);
+    line(s, x + 6, y + 19, 1, 0, 10);
+    line(s, x + 6, y + 4, 1, 0, 7);
+    let gaze = if matches!(face, Face::Reading) { 2 } else { 0 };
+    if matches!(face, Face::Blink | Face::Pleased) {
+        line(s, x + 5, y + 9, 1, 0, 3);
+        line(s, x + 11, y + 9, 1, 0, 3);
     } else {
-        line(s, cx - 3 + glance, eye_y, 0, 1, 2);
-        line(s, cx + 3 + glance, eye_y, 0, 1, 2);
+        line(s, x + 6 + gaze, y + 8, 0, 1, 3);
+        line(s, x + 12 + gaze, y + 8, 0, 1, 3);
+    }
+    if matches!(face, Face::Focused) {
+        line(s, x + 5, y + 6, 1, 1, 2);
+        line(s, x + 13, y + 6, -1, 1, 2);
+    }
+    if matches!(face, Face::Pleased) {
+        dot(s, x + 8, y + 12);
+        dot(s, x + 10, y + 12);
+        dot(s, x + 9, y + 13);
+    } else {
+        line(s, x + 8 + gaze / 2, y + 13, 1, 0, 3);
     }
 }
 
-const fn sparkle(s: &mut Sprite32, x: i32, y: i32) {
-    line(s, x - 1, y, 1, 0, 3);
-    line(s, x, y - 1, 0, 1, 3);
+const fn dock(s: &mut Sprite32, x: i32) {
+    line(s, x, 28, 1, 0, 3);
+    line(s, x + 12, 28, 1, 0, 3);
+    line(s, x + 2, 30, 1, 0, 11);
 }
 
 const fn idle(frame: usize) -> Sprite32 {
     let mut s = [0; 32];
-    let bob = [0, -1, -2, -1][frame];
-    body(&mut s, 15, 16 + bob, 9, 0, frame == 3);
-    line(&mut s, 11, 29, 1, 0, 9);
-    line(&mut s, 13, 30, 1, 0, 5);
+    let y = [7, 6, 5, 6][frame % 4];
+    body(
+        &mut s,
+        5,
+        y,
+        if frame >= 4 { Face::Blink } else { Face::Ready },
+    );
+    dock(&mut s, 7);
     s
+}
+
+const fn slip(s: &mut Sprite32, x: i32, y: i32) {
+    line(s, x, y, 1, 0, 7);
+    line(s, x, y + 1, 0, 1, 11);
+    line(s, x + 6, y + 1, 0, 1, 11);
+    line(s, x, y + 12, 1, 0, 7);
 }
 
 const fn review(frame: usize) -> Sprite32 {
     let mut s = [0; 32];
-    body(
-        &mut s,
-        11 + (frame % 2) as i32,
-        17 - (frame / 2) as i32,
-        8,
-        [0, 1, 2, 1][frame],
-        false,
-    );
-    line(&mut s, 25, 10, 1, 0, 5);
-    line(&mut s, 24, 11, 0, 1, 13);
-    line(&mut s, 30, 11, 0, 1, 13);
-    line(&mut s, 25, 24, 1, 0, 5);
-    line(&mut s, 26, 14, 1, 0, 3);
-    line(&mut s, 26, 17, 1, 0, 3);
-    dot(&mut s, 26 + (frame % 3) as i32, 20);
-    line(&mut s, 7, 29, 1, 0, 9);
+    body(&mut s, [1, 2, 2, 1][frame], 8, Face::Reading);
+    slip(&mut s, 24, 10);
+    line(&mut s, 26, 13, 1, 0, 3);
+    line(&mut s, 26, 16, 1, 0, 3);
+    line(&mut s, 26, 19, 1, 0, 3);
+    dot(&mut s, 22, [13, 16, 19, 16][frame]);
+    dock(&mut s, 3);
     s
 }
 
 const fn escalation(frame: usize) -> Sprite32 {
     let mut s = [0; 32];
-    body(&mut s, 13 + (frame * 2) as i32, 19, 8, 0, false);
-    if frame == 0 {
-        line(&mut s, 25, 2, 1, 0, 5);
-        line(&mut s, 24, 3, 0, 1, 9);
-        line(&mut s, 30, 3, 0, 1, 9);
-        line(&mut s, 25, 12, 1, 0, 5);
-        line(&mut s, 27, 4, 0, 1, 4);
-        dot(&mut s, 27, 10);
-    } else {
-        line(&mut s, 1, 15, 0, 1, 4);
-        line(&mut s, 29, 20, 0, 1, 4);
-    }
+    body(&mut s, 1, 8 + frame as i32, Face::Focused);
+    slip(&mut s, 24, 5);
+    line(&mut s, 27, 8, 0, 1, 4);
+    dot(&mut s, 27, 14);
+    dock(&mut s, 3);
     s
 }
 
 const fn approved(frame: usize) -> Sprite32 {
     let mut s = [0; 32];
-    // Elliptical portal, behind the leaping spark.
-    let mut y = -10i32;
-    while y <= 10 {
-        let ay = if y < 0 { -y } else { y };
-        let w = if ay > 8 {
-            2
-        } else if ay > 5 {
-            5
-        } else {
-            6
-        };
-        dot(&mut s, 22 - w, 18 + y);
-        dot(&mut s, 22 + w, 18 + y);
-        y += 1;
-    }
-    body(
-        &mut s,
-        [10, 13, 17, 20][frame],
-        [19, 14, 11, 16][frame],
-        7,
-        0,
-        false,
-    );
-    sparkle(&mut s, 4, 5 + frame as i32);
-    sparkle(&mut s, 29, 4);
-    dot(&mut s, 6, 27);
-    dot(&mut s, 30, 29 - frame as i32);
+    body(&mut s, 1, [7, 4, 5, 8][frame], Face::Pleased);
+    let y = [12, 9, 7, 10][frame];
+    slip(&mut s, 24, y);
+    line(&mut s, 25, y + 7, 1, 1, 2);
+    line(&mut s, 27, y + 7, 1, -1, 3);
+    dock(&mut s, 3);
     s
 }
 
 const fn denied(frame: usize) -> Sprite32 {
     let mut s = [0; 32];
-    body(
-        &mut s,
-        [13, 10, 9][frame],
-        [18, 14, 18][frame],
-        7,
-        -1,
-        false,
-    );
-    line(&mut s, 22, 12, 1, 0, 8);
-    line(&mut s, 21, 13, 0, 1, 9);
-    line(&mut s, 30, 13, 0, 1, 9);
-    line(&mut s, 22, 22, 1, 1, 4);
-    line(&mut s, 29, 22, -1, 1, 4);
-    line(&mut s, 23, 15, 1, 1, 5);
-    line(&mut s, 27, 15, -1, 1, 5);
-    line(&mut s, 5, 29, 1, 0, 8);
+    body(&mut s, [2, 0, 1][frame], 8, Face::Focused);
+    // The latch braces behind a closed gate.
+    line(&mut s, 24, 10, 0, 1, 15);
+    line(&mut s, 30, 10, 0, 1, 15);
+    line(&mut s, 24, 10, 1, 0, 7);
+    line(&mut s, 24, 24, 1, 0, 7);
+    line(&mut s, 26, 16, 1, 1, 3);
+    line(&mut s, 28, 16, -1, 1, 3);
+    dock(&mut s, 3);
     s
 }
 
 const fn stopped(frame: usize) -> Sprite32 {
     let mut s = [0; 32];
-    line(&mut s, 3, 11, 1, 0, 26);
-    line(&mut s, 3, 30, 1, 0, 26);
-    line(&mut s, 3, 12, 0, 1, 18);
-    line(&mut s, 28, 12, 0, 1, 18);
-    body(&mut s, 15, 21, 6, 0, false);
+    body(&mut s, 0, 9, Face::Focused);
+    line(&mut s, 22, 14, 1, 0, 9);
+    line(&mut s, 22, 22, 1, 0, 9);
+    line(&mut s, 22, 15, 0, 1, 7);
+    line(&mut s, 30, 15, 0, 1, 7);
+    line(&mut s, 24, 9, 1, 0, 5);
+    line(&mut s, 24, 10, 0, 1, 4);
+    line(&mut s, 28, 10, 0, 1, 4);
+    line(&mut s, 26, 17, 0, 1, 2);
     if frame == 0 {
-        line(&mut s, 19, 5, 1, 0, 10);
-        line(&mut s, 19, 10, 1, 0, 10);
-        line(&mut s, 19, 5, 0, 1, 5);
-        line(&mut s, 28, 5, 0, 1, 5);
-        line(&mut s, 21, 1, 1, 0, 6);
-        line(&mut s, 21, 2, 0, 1, 3);
-        line(&mut s, 26, 2, 0, 1, 3);
-        line(&mut s, 23, 7, 0, 1, 2);
+        dot(&mut s, 26, 26);
     }
+    dock(&mut s, 3);
     s
 }
 
-pub const IDLE_FRAMES: [Sprite32; 4] = [idle(0), idle(1), idle(2), idle(3)];
+pub const IDLE_FRAMES: [Sprite32; 8] = [
+    idle(0),
+    idle(1),
+    idle(2),
+    idle(3),
+    idle(4),
+    idle(5),
+    idle(6),
+    idle(7),
+];
 pub const REVIEW_FRAMES: [Sprite32; 4] = [review(0), review(1), review(2), review(3)];
 pub const T3_ESCALATION_FRAMES: [Sprite32; 2] = [escalation(0), escalation(1)];
 pub const APPROVED_FRAMES: [Sprite32; 4] = [approved(0), approved(1), approved(2), approved(3)];

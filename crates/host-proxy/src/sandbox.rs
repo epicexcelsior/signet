@@ -52,10 +52,10 @@ fn sandbox_command_with_secrets(
 }
 
 #[derive(Default)]
-struct SandboxOptions<'a> {
-    secrets: &'a [&'a Path],
-    llm_sock: Option<&'a Path>,
-    opencode_bin: Option<&'a Path>,
+pub(crate) struct SandboxOptions<'a> {
+    pub(crate) secrets: &'a [&'a Path],
+    pub(crate) llm_sock: Option<&'a Path>,
+    pub(crate) opencode_bin: Option<&'a Path>,
 }
 
 pub fn sandbox_command_with_egress(
@@ -81,7 +81,7 @@ pub fn sandbox_command_with_egress(
     )
 }
 
-fn sandbox_command_options(
+pub(crate) fn sandbox_command_options(
     playground: &Path,
     socket: &Path,
     exe: &Path,

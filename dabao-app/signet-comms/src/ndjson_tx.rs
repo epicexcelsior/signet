@@ -1,6 +1,12 @@
 //! Whole-line TX ownership and bounded USB backpressure, independent of Xous.
 use std::sync::Mutex;
 
+// On Dabao's high-speed CDC endpoint, back-to-back full 512-byte packets
+// duplicated bytes and eventually stalled the serial link on silicon. Pace
+// smaller writes so the service can complete short USB transfers between calls.
+const USB_TX_CHUNK_BYTES: usize = 128;
+const USB_TX_CHUNK_GAP_MS: usize = 3;
+
 pub trait SerialTx {
     fn configured(&self) -> bool;
     fn send(&self, bytes: &[u8]) -> Result<usize, ()>;
@@ -46,7 +52,8 @@ pub fn send_line(
                 }
                 return false;
             }
-            match serial.send(&pending[p_off..]) {
+            let end = (p_off + USB_TX_CHUNK_BYTES).min(pending.len());
+            match serial.send(&pending[p_off..end]) {
                 Ok(0) if p_stalls < 64 && serial.configured() => {
                     p_stalls += 1;
                     if serial.sleep_ms(2).is_err() {
@@ -54,7 +61,13 @@ pub fn send_line(
                         return false;
                     }
                 }
-                Ok(n) if n > 0 && n <= pending.len() - p_off => p_off += n,
+                Ok(n) if n > 0 && n <= end - p_off => {
+                    p_off += n;
+                    if serial.sleep_ms(USB_TX_CHUNK_GAP_MS).is_err() && p_off < pending.len() {
+                        pending.drain(..p_off);
+                        return false;
+                    }
+                }
                 _ => {
                     if !serial.configured() {
                         pending.clear();
@@ -82,7 +95,8 @@ pub fn send_line(
             }
             return false;
         }
-        match serial.send(&bytes[offset..]) {
+        let end = (offset + USB_TX_CHUNK_BYTES).min(bytes.len());
+        match serial.send(&bytes[offset..end]) {
             Ok(0) if stalls < max_stalls && serial.configured() => {
                 stalls += 1;
                 if serial.sleep_ms(2).is_err() {
@@ -92,7 +106,15 @@ pub fn send_line(
                     return false;
                 }
             }
-            Ok(n) if n > 0 && n <= bytes.len() - offset => offset += n,
+            Ok(n) if n > 0 && n <= end - offset => {
+                offset += n;
+                if serial.sleep_ms(USB_TX_CHUNK_GAP_MS).is_err() && offset < bytes.len() {
+                    if serial.configured() {
+                        pending.extend_from_slice(&bytes[offset..]);
+                    }
+                    return false;
+                }
+            }
             _ => {
                 if started && serial.configured() {
                     pending.extend_from_slice(&bytes[offset..]);
@@ -114,6 +136,7 @@ mod tests {
 
     struct Fake {
         bytes: Mutex<Vec<u8>>,
+        calls: Mutex<Vec<(usize, u64)>>,
         accepts: Mutex<VecDeque<usize>>,
         now: AtomicU64,
         configured: bool,
@@ -123,6 +146,7 @@ mod tests {
         fn new(accepts: &[usize]) -> Self {
             Self {
                 bytes: Mutex::new(Vec::new()),
+                calls: Mutex::new(Vec::new()),
                 accepts: Mutex::new(accepts.iter().copied().collect()),
                 now: AtomicU64::new(0),
                 configured: true,
@@ -135,6 +159,10 @@ mod tests {
             self.configured
         }
         fn send(&self, bytes: &[u8]) -> Result<usize, ()> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push((bytes.len(), self.elapsed_ms()));
             let n = self
                 .accepts
                 .lock()
@@ -197,6 +225,26 @@ mod tests {
         assert!(send_line(&serial, b"receipt\n", &tx, &pending, false));
         assert_eq!(*serial.bytes.lock().unwrap(), b"tick\nreceipt\n");
         assert!(pending.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn full_frame_telemetry_and_pong_use_paced_short_writes() {
+        let serial = Fake::new(&[usize::MAX; 32]);
+        let tx = Mutex::new(());
+        let pending = Mutex::new(Vec::new());
+        let mut frame = vec![b'x'; 2243];
+        frame.push(b'\n');
+        assert!(send_line(&serial, &frame, &tx, &pending, true));
+        assert!(send_line(&serial, b"pong\n", &tx, &pending, false));
+        assert_eq!(
+            *serial.bytes.lock().unwrap(),
+            [frame.as_slice(), b"pong\n"].concat()
+        );
+        let calls = serial.calls.lock().unwrap();
+        assert!(calls.iter().all(|&(size, _)| size <= USB_TX_CHUNK_BYTES));
+        assert!(calls
+            .windows(2)
+            .all(|pair| pair[1].1 - pair[0].1 >= USB_TX_CHUNK_GAP_MS as u64));
     }
 
     #[test]

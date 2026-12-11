@@ -160,7 +160,7 @@ impl GitPush {
                 .as_bytes(),
             if force { RiskTier::T3 } else { RiskTier::T2 },
             vec![
-                format!("git push {} {branch}", if force { "--force" } else { "" }),
+                format!("{}{branch}", if force { "FORCE PUSH " } else { "PUSH " }),
                 format!("remote: {remote}"),
                 format!("commit: {commit}"),
             ],
@@ -283,10 +283,12 @@ pub fn execute_verified_git_push_with_pat(
     audit: &AuditLog,
 ) -> Result<String, String> {
     authorize_receipt(&action.challenge, receipt, pin, audit)?;
-    let mut command = match pat.filter(|_| action.remote.starts_with(GITHUB_HTTPS)) {
-        Some(token) => github_git(token)?,
-        None => safe_git(),
+    let remote_command = || match pat.filter(|_| action.remote.starts_with(GITHUB_HTTPS)) {
+        Some(token) => github_git(token),
+        None => Ok(safe_git()),
     };
+    let reference = format!("refs/heads/{}", action.branch);
+    let mut command = remote_command()?;
     command.current_dir(&action.staging).arg("push");
     if action.force {
         command.arg("--force");
@@ -294,7 +296,7 @@ pub fn execute_verified_git_push_with_pat(
     let out = command
         .arg("--")
         .arg(&action.remote)
-        .arg(format!("{}:refs/heads/{}", action.commit, action.branch))
+        .arg(format!("{}:{reference}", action.commit))
         .output()
         .map_err(|e| e.to_string())?;
     if !out.status.success() {
@@ -302,6 +304,27 @@ pub fn execute_verified_git_push_with_pat(
             "approved Git push failed: {}",
             redact_pat(&String::from_utf8_lossy(&out.stderr), pat)
         ));
+    }
+    let verified = remote_command()?
+        .current_dir(&action.staging)
+        .args([
+            "ls-remote",
+            "--exit-code",
+            "--refs",
+            "--",
+            &action.remote,
+            &reference,
+        ])
+        .output()
+        .map_err(|error| format!("Git accepted the push but ref verification failed: {error}"))?;
+    let expected = format!("{}\t{reference}", action.commit);
+    if !verified.status.success()
+        || String::from_utf8_lossy(&verified.stdout).trim_end() != expected
+    {
+        return Err(
+            "Git accepted the push but the remote ref could not be verified at the approved commit"
+                .into(),
+        );
     }
     Ok(action.commit.clone())
 }

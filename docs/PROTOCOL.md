@@ -13,6 +13,12 @@ The host NDJSON codec limits a complete line, including its terminator, to `MAX_
 
 `ts_ms` is the host timestamp in milliseconds. `armed` is a boolean, `cumulative_spent_micro_usdc` is a `u64` in USDC base units, and `device_ts_ms` is a `u64` in the responding transport's clock domain. The simulator uses Unix milliseconds. The vault uses its local tick timer. Consumers must avoid comparing those clocks for expiry.
 
+### OLED and control telemetry
+
+Dabao may interleave optional `ui_tick` frames with its replies. A tick carries the armed state, animation frame, review progress, and optional button levels, dial movement, net detents since boot, and spend total. When `oled_frame` is present, it holds 1,024 SSD1309 framebuffer bytes encoded as 2,048 lowercase hex digits. Pixel `(x, y)` is bit `y % 8` of byte `(y / 8) * 128 + x`, where division is integral. Mission Control paints these bits directly. The simulator generates the same bytes with the shared Rust renderer. If the stream pauses after a valid frame, the browser retains the image and labels it as paused. A fresh dashboard displays a blank mirror until it receives its first frame.
+
+Telemetry is best-effort. The device may drop an unsent frame to prioritize approval traffic. Only a verified receipt can authorize a protected action.
+
 ## Challenge
 
 ```json

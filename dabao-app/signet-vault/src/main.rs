@@ -354,7 +354,7 @@ fn sign_receipt(
 fn demo_policy_config() -> PolicyConfig {
     PolicyConfig {
         policy_epoch: 2,
-        max_cumulative_micro_usdc: 5_000_000,
+        max_cumulative_micro_usdc: signet_proto::oled_scene::DEMO_CAP_MICRO_USDC,
         allowlist: vec![AllowedRecipient::base_usdc(DEFAULT_ALLOWLISTED_RECIPIENT)],
         ..PolicyConfig::default()
     }

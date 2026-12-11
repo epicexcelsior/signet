@@ -1,0 +1,84 @@
+--- a/libs/bao1x-hal/src/usb/driver.rs
++++ b/libs/bao1x-hal/src/usb/driver.rs
+@@ -2364,11 +2364,16 @@
+         self.hw.lock().unwrap()
+     }
+
+-    pub fn disable_interrupts(&self) { self.irq_csr.wo(utralib::utra::irqarray1::EV_ENABLE, 0); }
+-
+-    pub fn enable_interrupts(&self) {
+-        self.irq_csr.wo(utralib::utra::irqarray1::EV_PENDING, 0xFFFF_FFFF);
+-        self.irq_csr.wo(utralib::utra::irqarray1::EV_ENABLE, 3);
++    fn disable_interrupts(&self) -> u32 {
++        let previous = self.irq_csr.r(utralib::utra::irqarray1::EV_ENABLE);
++        self.irq_csr.wo(utralib::utra::irqarray1::EV_ENABLE, 0);
++        previous
++    }
++
++    fn restore_interrupts(&self, previous: u32) {
++        // A CDC caller can already own the IRQ mask while updating its serial
++        // buffer. Preserve that mask and leave queued events for the handler.
++        self.irq_csr.wo(utralib::utra::irqarray1::EV_ENABLE, previous);
+     }
+ }
+
+@@ -2615,7 +2620,7 @@
+                 buf.len(),
+                 &buf[..8.min(buf.len())]
+             );
+-            self.disable_interrupts();
++            let irq_enable = self.disable_interrupts();
+             let addr = match self.core().get_app_buf_ptr(ep_addr.index() as u8, CRG_IN) {
+                 Some(addr) => addr,
+                 None => {
+@@ -2623,8 +2628,8 @@
+                     crate::println!("would block");
+
+                     // `disable_interrupts()` was called above, so every return
+-                    // path after that point must restore the USB interrupts.
+-                    self.enable_interrupts();
++                    // path after that point must restore the previous USB IRQ mask.
++                    self.restore_interrupts(irq_enable);
+                     return Err(UsbError::WouldBlock);
+                 }
+             };
+@@ -2660,7 +2665,7 @@
+             }
+             #[cfg(feature = "verbose-debug")]
+             crate::println!("ep{} initiated {}", ep_addr.index(), buf.len());
+-            self.enable_interrupts();
++            self.restore_interrupts(irq_enable);
+             Ok(buf.len())
+         }
+     }
+--- a/services/usb-bao1x/src/hw.rs
++++ b/services/usb-bao1x/src/hw.rs
+@@ -202,8 +202,9 @@
+     /// can flush and modify the same buffer when an IN transfer completes.
+     ///
+     /// Allowing those operations to run concurrently can corrupt the buffer's
+-    /// read and write positions and lead to an out-of-bounds access. Mask the
+-    /// Corigine interrupt only for the duration of the buffer update.
++    /// read and write positions and lead to an out-of-bounds access. Mask USB
++    /// interrupts for the buffer update. The software IRQ handler can also
++    /// restore the hardware enable mask.
+     ///
+     /// Pending interrupt events are not cleared here. An event raised while
+     /// the interrupt is masked remains pending and is processed after the
+@@ -215,7 +216,7 @@
+         // centralized or protected by an IRQ-safe synchronization mechanism.
+         let previous_enable = self.irq_csr.r(utra::irqarray1::EV_ENABLE);
+
+-        self.irq_csr.wo(utra::irqarray1::EV_ENABLE, previous_enable & !CORIGINE_IRQ_MASK);
++        self.irq_csr.wo(utra::irqarray1::EV_ENABLE, 0);
+
+         compiler_fence(Ordering::SeqCst);
+
+@@ -233,6 +234,6 @@
+     pub fn serial_flush_irq_safe(&mut self) -> usb_device::Result<()> {
+         let previous_enable = self.irq_csr.r(utra::irqarray1::EV_ENABLE);
+
+-        self.irq_csr.wo(utra::irqarray1::EV_ENABLE, previous_enable & !CORIGINE_IRQ_MASK);
++        self.irq_csr.wo(utra::irqarray1::EV_ENABLE, 0);
+
+         compiler_fence(Ordering::SeqCst);

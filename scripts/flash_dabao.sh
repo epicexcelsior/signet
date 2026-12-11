@@ -19,6 +19,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 XOUS_DIR="$REPO_ROOT/_refs/xous-core"
 REL_DIR="$XOUS_DIR/target/riscv32imac-unknown-xous-elf/release"
+USB_IRQ_PATCH="$REPO_ROOT/scripts/patches/dabao-usb-irq-mask.patch"
 
 TARGET="${1:-}"
 if [ -z "$TARGET" ] || [ "$TARGET" = "-h" ] || [ "$TARGET" = "--help" ]; then
@@ -46,11 +47,15 @@ while [ $# -gt 0 ]; do
 done
 
 TEMP_PKGS=()
+USB_IRQ_PATCH_APPLIED=0
 cleanup() {
   git -C "$XOUS_DIR" checkout -- Cargo.toml Cargo.lock >/dev/null 2>&1 || true
   for pkg in "${TEMP_PKGS[@]}"; do
     rm -rf "$XOUS_DIR/apps-dabao/$pkg"
   done
+  if [ "$USB_IRQ_PATCH_APPLIED" = 1 ]; then
+    git -C "$XOUS_DIR" apply --reverse "$USB_IRQ_PATCH"
+  fi
 }
 trap cleanup EXIT
 
@@ -101,6 +106,8 @@ case "$TARGET" in
     XTASK_ARGS+=(bench-all-smoke)
     ;;
   signet)
+    git -C "$XOUS_DIR" apply "$USB_IRQ_PATCH"
+    USB_IRQ_PATCH_APPLIED=1
     XTASK_ARGS+=(signet-comms signet-vault)
     [ "$HW_OLED" = 1 ] && APP_FEATURES+=(--app-feature signet-vault/hw-oled)
     [ "$HW_CONTROLS" = 1 ] && APP_FEATURES+=(--app-feature signet-vault/hw-controls)
@@ -119,6 +126,10 @@ ls -lh "$REL_DIR/loader.uf2" "$REL_DIR/xous.uf2" "$REL_DIR/apps.uf2"
 if [ "$BUILD_ONLY" = 1 ]; then
   echo "=== Build-only complete (skipping USB flash) ==="
   exit 0
+fi
+
+if [ "$USB_IRQ_PATCH_APPLIED" = 1 ] && [ "$FULL_FLASH" = 0 ]; then
+  echo 'App-only flash assumes the board already has the Xous USB IRQ fix. Use --full for the first update with this fix.'
 fi
 
 DEV="$(lsblk -rno PATH,LABEL | awk '$2=="BAOCHIP"{print $1; exit}')"

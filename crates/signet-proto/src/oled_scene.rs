@@ -2,11 +2,14 @@
 //! Hardware and host previews consume this exact 1,024-byte buffer.
 
 use crate::bit_sprites::BitAnimState;
+use crate::{ActionKind, ChallengeRequest, FrictionSession, RiskTier};
+use alloc::{format, string::String, vec::Vec};
 use core::fmt::{self, Write};
 
 pub const WIDTH: usize = 128;
 pub const HEIGHT: usize = 64;
 pub const FB_LEN: usize = WIDTH * HEIGHT / 8;
+pub const DEMO_CAP_MICRO_USDC: u64 = 5_000_000;
 pub const REVIEW_COLUMNS: usize = 15;
 pub const REVIEW_ROWS: usize = 4;
 pub const REVIEW_PAGE_BYTES: usize = REVIEW_COLUMNS * REVIEW_ROWS;
@@ -45,9 +48,110 @@ impl Default for Scene<'_> {
             dialed: [None; 2],
             wheel_char: '0',
             spent_micro_usdc: 0,
-            cap_micro_usdc: 5_000_000,
+            cap_micro_usdc: DEMO_CAP_MICRO_USDC,
         }
     }
+}
+
+impl<'a> Scene<'a> {
+    /// Build the same review page, progress and code-dial scene in firmware and
+    /// simulation. Callers must paginate before constructing the friction session.
+    pub fn review(
+        session: &FrictionSession,
+        pages: &'a [String],
+        anim_frame: u8,
+        spent_micro_usdc: u64,
+        cap_micro_usdc: u64,
+    ) -> Self {
+        Self {
+            state: if session.tier() == RiskTier::T3 {
+                BitAnimState::T3Escalation
+            } else {
+                BitAnimState::Review
+            },
+            armed: session.is_armed(),
+            tier: session.tier().as_str(),
+            anim_frame,
+            review_text: pages.get(session.scroll_pos()).map_or("", String::as_str),
+            scroll_idx: if session.total_lines() == 0 {
+                0
+            } else {
+                session
+                    .scroll_pos()
+                    .saturating_add(1)
+                    .min(u16::MAX as usize) as u16
+            },
+            scroll_total: session.total_lines().min(u16::MAX as usize) as u16,
+            scrolled: session.scrolled_to_end(),
+            confirm_code: session.confirm_code(),
+            dialed: session.dialed_code(),
+            wheel_char: session.current_dial_char(),
+            spent_micro_usdc,
+            cap_micro_usdc,
+        }
+    }
+}
+
+/// Preserve every reviewed byte, escaping control/non-ASCII characters so host
+/// previews and the physical OLED review exactly the same complete intent.
+pub fn review_pages(req: &ChallengeRequest) -> Vec<String> {
+    let mut pages = Vec::new();
+    if let (ActionKind::X402Payment, Some(intent)) = (req.kind, &req.eip3009) {
+        let amount = intent.value_micro_usdc;
+        for line in [
+            format!(
+                "USDC ${}.{:06} CHAIN {}",
+                amount / 1_000_000,
+                amount % 1_000_000,
+                intent.chain_id
+            ),
+            format!(
+                "VALID AFTER {} BEFORE {}",
+                intent.valid_after, intent.valid_before
+            ),
+        ] {
+            push_review_pages(&mut pages, &line);
+        }
+        for (label, address) in [
+            ("TO", intent.to),
+            ("CONTRACT", intent.verifying_contract),
+            ("FROM", intent.from),
+        ] {
+            let mut line = format!("{label} 0x");
+            for byte in address {
+                // String formatting cannot overflow its allocation.
+                let _ = write!(line, "{byte:02x}");
+            }
+            push_review_pages(&mut pages, &line);
+        }
+        push_review_pages(
+            &mut pages,
+            &format!("TOKEN {} v{}", intent.token_name, intent.token_version),
+        );
+    }
+    for line in &req.summary_lines {
+        push_review_pages(&mut pages, line);
+    }
+    pages
+}
+
+fn push_review_pages(pages: &mut Vec<String>, line: &str) {
+    let mut page = String::new();
+    for ch in line.chars() {
+        let mut encoded = [0; 4];
+        let escaped;
+        let part: &str = if ch == ' ' || (ch.is_ascii_graphic() && ch != '\\') {
+            ch.encode_utf8(&mut encoded)
+        } else {
+            escaped = format!("{}", ch.escape_default());
+            &escaped
+        };
+        if page.len() + part.len() > REVIEW_PAGE_BYTES {
+            pages.push(core::mem::take(&mut page));
+        }
+        page.push_str(part);
+    }
+    pages.push(page);
 }
 
 // Small formatting scratchpad; overflowing content is clipped, never allocated.
@@ -98,7 +202,10 @@ fn set(fb: &mut Framebuffer, x: usize, y: usize) {
     }
 }
 
-fn text(fb: &mut Framebuffer, y: usize, bytes: &[u8], preserve_case: bool) {
+const TEXT_X: usize = 38;
+const TEXT_END: usize = 127;
+
+fn text_at(fb: &mut Framebuffer, start_x: usize, y: usize, bytes: &[u8], preserve_case: bool) {
     for (i, &ch) in bytes.iter().take(REVIEW_COLUMNS).enumerate() {
         let glyph = if preserve_case {
             review_glyph(ch)
@@ -108,29 +215,100 @@ fn text(fb: &mut Framebuffer, y: usize, bytes: &[u8], preserve_case: bool) {
         for (x, bits) in glyph.into_iter().enumerate() {
             for row in 0..7 {
                 if bits & (1 << row) != 0 {
-                    set(fb, 38 + i * 6 + x, y + row);
+                    set(fb, start_x + i * 6 + x, y + row);
                 }
             }
         }
     }
 }
 
+fn text(fb: &mut Framebuffer, y: usize, bytes: &[u8]) {
+    text_at(fb, TEXT_X, y, bytes, false);
+}
+
+fn line(fb: &mut Framebuffer, x: usize, end: usize, y: usize) {
+    for x in x..end {
+        set(fb, x, y);
+    }
+}
+
+fn tier_badge(fb: &mut Framebuffer, y: usize, tier: &str) {
+    if matches!(tier, "T0" | "T1" | "T2" | "T3") {
+        let x = TEXT_END - 19;
+        line(fb, x + 1, TEXT_END - 1, y);
+        line(fb, x + 1, TEXT_END - 1, y + 8);
+        for row in (y + 1)..(y + 8) {
+            set(fb, x, row);
+            set(fb, TEXT_END - 1, row);
+        }
+        text_at(fb, x + 4, y + 1, tier.as_bytes(), false);
+    }
+}
+
+fn progress(fb: &mut Framebuffer, idx: u16, total: u16) {
+    if total == 0 {
+        return;
+    }
+    let idx = idx.min(total);
+    let mut label = Label::new();
+    let _ = write!(label, "{idx}/{total}");
+    let digits = total.ilog10() as usize + 1;
+    let rail_end = TEXT_END - (digits * 2 + 1) * 6 - 4;
+    text_at(fb, TEXT_END - label.len * 6, 46, label.as_bytes(), false);
+
+    let segments = if total <= 8 { usize::from(total) } else { 1 };
+    let width = rail_end - TEXT_X;
+    for segment in 0..segments {
+        let left = TEXT_X + segment * width / segments;
+        let right = TEXT_X + (segment + 1) * width / segments - 1;
+        let fill = if segments == 1 {
+            left + (right - left) * usize::from(idx) / usize::from(total)
+        } else if segment < usize::from(idx) {
+            right
+        } else {
+            left
+        };
+        line(fb, left, right, 47);
+        line(fb, left, right, 51);
+        for y in 48..51 {
+            set(fb, left, y);
+            set(fb, right - 1, y);
+            line(fb, left, fill, y);
+        }
+    }
+}
+
 pub fn render(fb: &mut Framebuffer, scene: &Scene<'_>) {
     fb.fill(0);
-    for x in 0..WIDTH {
-        set(fb, x, 0);
-        set(fb, x, HEIGHT - 1);
+    for y in [0, HEIGHT - 1] {
+        line(fb, 2, WIDTH - 2, y);
     }
-    for y in 0..HEIGHT {
+    for y in 2..HEIGHT - 2 {
         set(fb, 0, y);
         set(fb, WIDTH - 1, y);
+    }
+    for (x, y) in [
+        (1, 1),
+        (WIDTH - 2, 1),
+        (1, HEIGHT - 2),
+        (WIDTH - 2, HEIGHT - 2),
+    ] {
+        set(fb, x, y);
     }
     let state = if scene.armed {
         scene.state
     } else {
         BitAnimState::Stopped
     };
-    for (y, &row) in state.frame_at(scene.anim_frame).iter().enumerate() {
+    let frame = if matches!(state, BitAnimState::Review | BitAnimState::T3Escalation) {
+        // Turning the knob shifts Bit's gaze immediately, apart from the slow scan loop.
+        scene
+            .anim_frame
+            .wrapping_add(scene.scroll_idx.saturating_sub(1) as u8)
+    } else {
+        scene.anim_frame
+    };
+    for (y, &row) in state.frame_at(frame).iter().enumerate() {
         for x in 0..32 {
             if row & (1 << (31 - x)) != 0 {
                 set(fb, 2 + x, 15 + y);
@@ -139,30 +317,33 @@ pub fn render(fb: &mut Framebuffer, scene: &Scene<'_>) {
     }
     match state {
         BitAnimState::Idle => {
-            text(fb, 9, b"READY", false);
-            text(fb, 23, b"CAGE LOCKED", false);
+            text(fb, 17, b"READY");
+            line(fb, TEXT_X, TEXT_END - 2, 28);
+            text(fb, 33, b"SPEND");
             let mut label = Label::new();
             let spent = scene.spent_micro_usdc / 10_000;
             let cap = scene.cap_micro_usdc / 10_000;
             let _ = write!(
                 label,
-                "OWC ${}.{:02}/${}.{:02}",
+                "${}.{:02} / ${}.{:02}",
                 spent / 100,
                 spent % 100,
                 cap / 100,
                 cap % 100
             );
-            // Very large totals occupy two lines instead of silently hiding digits.
             for (row, chunk) in label.as_bytes().chunks(REVIEW_COLUMNS).take(2).enumerate() {
-                text(fb, 37 + row * 9, chunk, false);
+                text(fb, 43 + row * 9, chunk);
             }
         }
         BitAnimState::Review | BitAnimState::T3Escalation => {
-            if state == BitAnimState::T3Escalation {
-                text(fb, 3, b"T3 ESCALATION", false);
+            let title: &[u8] = if scene.tier == "SIGNET" {
+                b"SIGNET"
             } else {
-                text(fb, 3, scene.tier.as_bytes(), false);
-            }
+                b"REVIEW"
+            };
+            text(fb, 3, title);
+            tier_badge(fb, 2, scene.tier);
+            line(fb, TEXT_X, TEXT_END - 2, 12);
             for (row, chunk) in scene
                 .review_text
                 .as_bytes()
@@ -170,77 +351,54 @@ pub fn render(fb: &mut Framebuffer, scene: &Scene<'_>) {
                 .take(REVIEW_ROWS)
                 .enumerate()
             {
-                text(fb, 13 + row * 8, chunk, true);
+                text_at(fb, TEXT_X, 14 + row * 8, chunk, true);
             }
-            let mut label = Label::new();
-            let _ = write!(
-                label,
-                "SCROLL {}/{} >>>",
-                scene.scroll_idx, scene.scroll_total
-            );
-            text(fb, 46, label.as_bytes(), false);
-            let hint = if scene.tier == "T3" && scene.scrolled {
+            progress(fb, scene.scroll_idx, scene.scroll_total);
+            if scene.tier == "T3" && scene.scrolled {
                 let mut dial = Label::new();
                 let _ = write!(
                     dial,
-                    "{}{} [{}{}] ",
+                    "{}{} [{}{}]",
                     char::from(scene.confirm_code[0]),
                     char::from(scene.confirm_code[1]),
                     scene.dialed[0].unwrap_or('_'),
                     scene.dialed[1].unwrap_or('_')
                 );
                 if scene.dialed.iter().all(Option::is_some) {
-                    let _ = write!(dial, "OK SEND");
+                    let _ = write!(dial, " TAP OK");
                 } else {
-                    let _ = write!(dial, "TURN:{}", scene.wheel_char);
+                    let _ = write!(dial, " TURN {}", scene.wheel_char);
                 }
-                text(fb, 55, dial.as_bytes(), false);
-                None
-            } else if scene.tier == "T3" {
-                Some("DIAL + DENY")
-            } else if scene.tier == "T1" || scene.scrolled {
-                Some("HOLD OK / DENY")
-            } else {
-                Some("TURN TO REVIEW")
-            };
-            if let Some(hint) = hint {
-                text(fb, 55, hint.as_bytes(), false);
+                text(fb, 55, dial.as_bytes());
+            } else if scene.tier == "T1" {
+                text(fb, 55, b"TAP OK / DENY");
+            } else if scene.tier == "T2" && scene.scrolled {
+                text(fb, 55, b"HOLD OK / DENY");
+            } else if scene.scroll_total > 0 {
+                text(fb, 55, b"TURN TO REVIEW");
             }
-            let progress = usize::from(scene.scroll_idx.min(scene.scroll_total)) * 88
-                / usize::from(scene.scroll_total.max(1));
-            for x in 38..126 {
-                if x < 38 + progress {
-                    set(fb, x, 62);
-                }
-            }
-            // Moving cursor remains visible at either end of physical review.
-            set(
-                fb,
-                38 + (progress.saturating_sub(1) + usize::from(scene.anim_frame % 4)).min(88),
-                61,
-            );
         }
         BitAnimState::Approved | BitAnimState::Denied => {
             text(
                 fb,
-                18,
+                20,
                 if state == BitAnimState::Approved {
-                    b"SIGNED OK"
+                    b"APPROVED"
                 } else {
                     b"BLOCKED"
                 },
-                false,
             );
-            text(fb, 34, scene.tier.as_bytes(), false);
+            line(fb, TEXT_X, TEXT_END - 2, 31);
+            tier_badge(fb, 36, scene.tier);
         }
         BitAnimState::Stopped => {
-            text(fb, 18, b"STOPPED", false);
-            text(fb, 34, b"FAIL CLOSED", false);
+            text(fb, 20, b"STOPPED");
+            line(fb, TEXT_X, TEXT_END - 2, 31);
+            text(fb, 38, b"RE-ARM SWITCH");
         }
     }
 }
 
-/// Compact 5x7 uppercase + digit + punctuation bitmap font (LSB = top row).
 pub fn glyph_5x7(c: u8) -> [u8; 5] {
     match c.to_ascii_uppercase() {
         b'A' => [0x7E, 0x11, 0x11, 0x11, 0x7E],

@@ -5,6 +5,7 @@ edition = "2021"
 description = "SSD1309 SPI2 framebuffer and Signet display for CrossBar Dabao"
 
 [dependencies]
+signet-proto = { path = "../../crates/signet-proto", default-features = false }
 bao1x-api = { path = "../../_refs/xous-core/libs/bao1x-api" }
 bao1x-hal = { path = "../../_refs/xous-core/libs/bao1x-hal", features = ["std", "board-dabao"] }
 bao1x-hal-service = { path = "../../_refs/xous-core/services/bao1x-hal-service", features = ["board-dabao"] }

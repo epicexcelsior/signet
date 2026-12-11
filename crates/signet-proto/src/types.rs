@@ -132,6 +132,28 @@ pub enum WireFrame {
     Pong(HeartbeatPong),
     Challenge(ChallengeRequest),
     Receipt(SignedReceipt),
+    UiTick(UiTick),
+}
+
+/// Best-effort UI observation; never authorizes an action or replaces a receipt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiTick {
+    pub v: u8,
+    pub state: String,
+    pub scroll_idx: u16,
+    pub scroll_total: u16,
+    pub armed: bool,
+    pub anim_frame: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dial_delta: Option<i8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wheel_char: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialed_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spent_micro_usdc: Option<u64>,
 }
 
 /// Deterministic domain-separated digest of receipt fields signed by `signet-vault`.

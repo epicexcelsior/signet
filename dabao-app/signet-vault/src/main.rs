@@ -22,7 +22,9 @@ use hardware::{review_pages, Hardware};
 #[cfg(feature = "board-dabao")]
 const SIGNET_KEY_SLOT_INDEX: usize = 140;
 #[cfg(feature = "board-dabao")]
-const SIGNET_SPEND_OWC_OFFSET: usize = bao1x_api::APP_OWC_BEGIN;
+const SIGNET_SPEND_OWC_OFFSET: usize = bao1x_api::APP_OWC_BEGIN + 1;
+#[cfg(feature = "board-dabao")]
+const _: () = assert!(SIGNET_SPEND_OWC_OFFSET == 129);
 /// Hardware RRAM wear-out ceiling per OWC slot (`bao1x_hal::acram::ONEWAY_MAX_VALUE`).
 const MAX_OWC_TICKS: u32 = 10_000;
 
@@ -349,6 +351,15 @@ fn sign_receipt(
     Ok(())
 }
 
+fn demo_policy_config() -> PolicyConfig {
+    PolicyConfig {
+        policy_epoch: 2,
+        max_cumulative_micro_usdc: 5_000_000,
+        allowlist: vec![AllowedRecipient::base_usdc(DEFAULT_ALLOWLISTED_RECIPIENT)],
+        ..PolicyConfig::default()
+    }
+}
+
 fn main() -> ! {
     log_server::init_wait().unwrap();
     log::set_max_level(log::LevelFilter::Info);
@@ -365,10 +376,7 @@ fn main() -> ! {
     #[cfg(not(feature = "board-dabao"))]
     let (signing_key, counter) = (ephemeral_signing_key(), SpendCounter { ticks: 0 });
 
-    let config = PolicyConfig {
-        allowlist: vec![AllowedRecipient::base_usdc(DEFAULT_ALLOWLISTED_RECIPIENT)],
-        ..PolicyConfig::default()
-    };
+    let config = demo_policy_config();
     let (policy, counter_faulted) = counter.read_policy(config);
     let mut vault = Vault {
         signing_key,
@@ -386,32 +394,18 @@ fn main() -> ! {
     let sid = xns
         .register_name(SERVER_NAME_SIGNET_VAULT, Some(1))
         .expect("signet-vault: failed to register IPC server");
-    #[cfg(feature = "hw-oled")]
-    let (mut idle_screen, mut result_until_ms) = (None, 0);
     loop {
-        #[cfg(feature = "hw-oled")]
-        let mut msg = if vault.hardware.has_display() {
-            if tt.elapsed_ms() >= result_until_ms {
-                let armed = vault.hardware.read_hardware_stop_switch_armed();
-                let spent = vault.policy.cumulative_spent_micro_usdc();
-                if idle_screen != Some((armed, spent)) {
-                    vault
-                        .hardware
-                        .update_display(|oled| oled.render_idle(armed, spent));
-                    idle_screen = Some((armed, spent));
-                }
-            }
-            let Some(msg) = xous::try_receive_message(sid).unwrap() else {
-                tt.sleep_ms(20)
-                    .expect("signet-vault: idle poll delay failed");
-                continue;
-            };
-            msg
-        } else {
-            xous::receive_message(sid).unwrap()
+        vault.hardware.set_budget(
+            vault.policy.cumulative_spent_micro_usdc(),
+            vault.policy.config().max_cumulative_micro_usdc,
+        );
+        vault.hardware.idle_tick(&tt);
+        let Some(mut msg) = xous::try_receive_message(sid).expect("signet-vault: IPC poll failed")
+        else {
+            tt.sleep_ms(5)
+                .expect("signet-vault: idle poll delay failed");
+            continue;
         };
-        #[cfg(not(feature = "hw-oled"))]
-        let mut msg = xous::receive_message(sid).unwrap();
         let recv_ms = tt.elapsed_ms();
         let Some(opcode) = VaultOpcode::from_usize(msg.body.id()) else {
             continue;
@@ -429,7 +423,6 @@ fn main() -> ! {
             .payload
             .get(..ex.req_len as usize)
             .and_then(|bytes| serde_json::from_slice::<WireFrame>(bytes).ok());
-        #[cfg(feature = "hw-oled")]
         let mut display_result = None;
         let response = match (opcode, frame) {
             (VaultOpcode::Ping, Some(WireFrame::Ping(ping))) if ping.v == PROTOCOL_VERSION => {
@@ -443,10 +436,7 @@ fn main() -> ! {
             }
             (VaultOpcode::EvaluateChallenge, Some(WireFrame::Challenge(req))) => {
                 let receipt = vault.handle_challenge(req, &tt, recv_ms, ex.heartbeat_deadline_ms);
-                #[cfg(feature = "hw-oled")]
-                {
-                    display_result = Some((receipt.decision, receipt.effective_tier));
-                }
+                display_result = Some((receipt.decision, receipt.effective_tier));
                 serde_json::to_vec(&receipt).ok()
             }
             _ => None,
@@ -463,16 +453,15 @@ fn main() -> ! {
         if buf.replace(ex).is_err() {
             log::error!("signet-vault: could not write IPC response");
         }
-        #[cfg(feature = "hw-oled")]
+        // Release the loan before result drawing, telemetry, or piezo playback.
+        drop(buf);
+        drop(msg);
         if let Some((decision, tier)) = display_result {
-            // Release the IPC loan so the comms process can return the receipt immediately.
-            drop(buf);
-            drop(msg);
-            vault
-                .hardware
-                .update_display(|oled| oled.render_result(decision.as_str(), tier.as_str()));
-            result_until_ms = tt.elapsed_ms().saturating_add(1_000);
-            idle_screen = None;
+            vault.hardware.set_budget(
+                vault.policy.cumulative_spent_micro_usdc(),
+                vault.policy.config().max_cumulative_micro_usdc,
+            );
+            vault.hardware.finish(decision, tier, &tt);
         }
     }
 }
@@ -482,6 +471,54 @@ mod tests {
     use super::*;
     use k256::ecdsa::signature::hazmat::PrehashVerifier;
     use k256::ecdsa::{RecoveryId, VerifyingKey};
+
+    #[test]
+    fn hardware_epoch_allows_one_hundred_five_cent_runs_then_escalates() {
+        let config = demo_policy_config();
+        let allowed = config.allowlist[0].clone();
+        let mut policy = PolicyState::from_owc_ticks(config, 0);
+        policy.set_armed(true);
+        for i in 0..=100u8 {
+            let intent = signet_proto::Eip3009Intent {
+                chain_id: allowed.chain_id,
+                token_name: allowed.token_name.clone(),
+                token_version: allowed.token_version.clone(),
+                verifying_contract: allowed.verifying_contract,
+                from: [0x22; 20],
+                to: allowed.recipient,
+                value_micro_usdc: 50_000,
+                valid_after: 0,
+                valid_before: 1_800_000_000,
+                nonce: [i; 32],
+            };
+            let req = ChallengeRequest {
+                v: PROTOCOL_VERSION,
+                challenge_id: format!("quota-{i}"),
+                nonce: intent.nonce,
+                ts_ms: 0,
+                expires_ms: 60_000,
+                ttl_ms: 60_000,
+                kind: ActionKind::X402Payment,
+                host_claimed_tier: RiskTier::T0,
+                summary_lines: vec!["PAY $0.05".into()],
+                action_hash: signing_digest(&intent),
+                confirm_code: None,
+                eip3009: Some(intent),
+            };
+            let (verdict, ticks) = policy.plan_commit_with_elapsed(&req, 0).unwrap();
+            if i == 100 {
+                assert_eq!(verdict.effective_tier, RiskTier::T3);
+                break;
+            }
+            assert_eq!(verdict.effective_tier, RiskTier::T0);
+            assert_eq!(ticks, 5);
+            policy.apply_committed_approval(&req, verdict).unwrap();
+        }
+        assert_eq!(policy.cumulative_spent_micro_usdc(), 5_000_000);
+        assert_eq!(policy.policy_epoch(), 2);
+        assert_eq!(PolicyConfig::default().policy_epoch, 1);
+        assert_eq!(PolicyConfig::default().max_cumulative_micro_usdc, 1_000_000);
+    }
 
     fn unsigned_receipt(decision: Decision) -> SignedReceipt {
         SignedReceipt {
@@ -508,7 +545,10 @@ mod tests {
     )))]
     #[test]
     fn default_hardware_is_disarmed() {
-        assert!(!Hardware {}.read_hardware_stop_switch_armed());
+        assert!(!Hardware {
+            ui: hardware::UiState::default()
+        }
+        .read_hardware_stop_switch_armed());
     }
 
     #[test]

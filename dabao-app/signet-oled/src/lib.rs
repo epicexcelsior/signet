@@ -7,6 +7,10 @@ use bao1x_api::{
 };
 use bao1x_hal::udma::{Spim, SpimClkPha, SpimClkPol, SpimCs, SpimEndian};
 use bao1x_hal_service::{ClockManager, UdmaGlobal};
+use signet_proto::{
+    bit_sprites::BitAnimState,
+    oled_scene::{glyph_5x7, Scene},
+};
 
 pub const OLED_W: usize = 128;
 
@@ -22,9 +26,7 @@ pub fn wait_for_hal() {
         .expect("signet-oled: bao1x-hal-service unavailable");
 }
 const OLED_H: usize = 64;
-const REVIEW_COLUMNS: usize = 20;
-const REVIEW_ROWS: usize = 4;
-pub const REVIEW_PAGE_BYTES: usize = REVIEW_COLUMNS * REVIEW_ROWS;
+pub const REVIEW_PAGE_BYTES: usize = signet_proto::oled_scene::REVIEW_PAGE_BYTES;
 const OLED_PAGES: usize = OLED_H / 8;
 const FB_LEN: usize = OLED_W * OLED_PAGES; // 1024 bytes
 
@@ -295,26 +297,30 @@ impl Ssd1309 {
         self.transfer(IoxValue::High, &frame)
     }
 
-    pub fn render_boot(&mut self) -> Result<(), xous::Error> {
-        self.clear();
-        self.draw_border();
-        self.draw_shield(10, 10, true);
-        self.draw_text_2x(28, 10, "SIGNET");
-        self.draw_text(28, 34, "STARTING");
+    /// Draw the shared, allocation-free framebuffer used by host PNG previews.
+    pub fn render_scene(
+        &mut self,
+        scene: &signet_proto::oled_scene::Scene<'_>,
+    ) -> Result<(), xous::Error> {
+        signet_proto::oled_scene::render(&mut self.fb, scene);
         self.flush()
     }
 
+    pub fn render_boot(&mut self) -> Result<(), xous::Error> {
+        self.render_scene(&Scene {
+            state: BitAnimState::Review,
+            tier: "SIGNET",
+            review_text: "STARTING",
+            ..Scene::default()
+        })
+    }
+
     pub fn render_idle(&mut self, armed: bool, spent_micro_usdc: u64) -> Result<(), xous::Error> {
-        self.clear();
-        self.draw_border();
-        self.draw_shield(10, 7, !armed);
-        self.draw_text_2x(28, 7, "SIGNET");
-        self.draw_text(10, 29, if armed { "ARMED" } else { "KILL SWITCH" });
-        self.draw_text(10, 41, "USDC SPENT");
-        let dollars = spent_micro_usdc / 1_000_000;
-        let fraction = spent_micro_usdc % 1_000_000;
-        self.draw_text(2, 51, &format!("{dollars}.{fraction:06}"));
-        self.flush()
+        self.render_scene(&Scene {
+            armed,
+            spent_micro_usdc,
+            ..Scene::default()
+        })
     }
 
     /// The caller supplies one review page of up to `REVIEW_PAGE_BYTES` display bytes.
@@ -331,165 +337,38 @@ impl Ssd1309 {
         dialed: [Option<char>; 2],
         wheel_char: char,
     ) -> Result<(), xous::Error> {
-        self.clear();
-        self.draw_border();
-        let armed_label = if armed { "ARMED" } else { "KILL SWITCH" };
-        self.draw_text(4, 3, &format!("{tier} {armed_label}"));
-        let page = if total_lines == 0 { 0 } else { line_idx + 1 };
-        self.draw_text(4, 12, &format!("REVIEW {page}/{total_lines}"));
-        for (row, chunk) in line
-            .as_bytes()
-            .chunks(REVIEW_COLUMNS)
-            .take(REVIEW_ROWS)
-            .enumerate()
-        {
-            self.draw_glyphs(
-                4,
-                22 + row * 8,
-                &String::from_utf8_lossy(chunk),
-                review_glyph,
-            );
-        }
-
-        let hint = match (tier, scrolled) {
-            ("T1", _) => String::from("OK / DENY"),
-            (_, false) => String::from("TURN TO REVIEW"),
-            ("T2", true) => String::from("HOLD OK / DENY"),
-            ("T3", true) => {
-                let [target_a, target_b] = confirm_code.map(char::from);
-                let [a, b] = dialed.map(|digit| digit.unwrap_or('_'));
-                if dialed.iter().all(Option::is_some) {
-                    format!("{target_a}{target_b} [{a}{b}] OK TO SEND")
-                } else {
-                    format!("{target_a}{target_b} [{a}{b}] TURN:{wheel_char} OK")
-                }
-            }
-            _ => String::new(),
-        };
-        self.draw_text(4, 56, &hint);
-        self.flush()
+        self.render_scene(&Scene {
+            state: if tier == "T3" {
+                BitAnimState::T3Escalation
+            } else {
+                BitAnimState::Review
+            },
+            tier,
+            armed,
+            review_text: line,
+            scroll_idx: if total_lines == 0 {
+                0
+            } else {
+                line_idx.saturating_add(1).min(u16::MAX as usize) as u16
+            },
+            scroll_total: total_lines.min(u16::MAX as usize) as u16,
+            scrolled,
+            confirm_code,
+            dialed,
+            wheel_char,
+            ..Scene::default()
+        })
     }
 
     pub fn render_result(&mut self, decision: &str, tier: &str) -> Result<(), xous::Error> {
-        self.clear();
-        self.draw_border();
-        self.draw_shield(8, 6, decision != "ALLOW");
-        self.draw_text(28, 8, &format!("{tier} DECISION"));
-        if decision == "KILL_SWITCH" {
-            self.draw_text_2x(8, 25, "KILL");
-            self.draw_text_2x(8, 42, "SWITCH");
-        } else {
-            self.draw_text_2x(8, 27, decision);
-        }
-        self.flush()
-    }
-}
-
-/// Compact 5x7 uppercase + digit + punctuation bitmap font (LSB = top row).
-fn glyph_5x7(c: u8) -> [u8; 5] {
-    match c.to_ascii_uppercase() {
-        b'A' => [0x7E, 0x11, 0x11, 0x11, 0x7E],
-        b'B' => [0x7F, 0x49, 0x49, 0x49, 0x36],
-        b'C' => [0x3E, 0x41, 0x41, 0x41, 0x22],
-        b'D' => [0x7F, 0x41, 0x41, 0x22, 0x1C],
-        b'E' => [0x7F, 0x49, 0x49, 0x49, 0x41],
-        b'F' => [0x7F, 0x09, 0x09, 0x09, 0x01],
-        b'G' => [0x3E, 0x41, 0x49, 0x49, 0x7A],
-        b'H' => [0x7F, 0x08, 0x08, 0x08, 0x7F],
-        b'I' => [0x00, 0x41, 0x7F, 0x41, 0x00],
-        b'J' => [0x20, 0x40, 0x41, 0x3F, 0x01],
-        b'K' => [0x7F, 0x08, 0x14, 0x22, 0x41],
-        b'L' => [0x7F, 0x40, 0x40, 0x40, 0x40],
-        b'M' => [0x7F, 0x02, 0x0C, 0x02, 0x7F],
-        b'N' => [0x7F, 0x04, 0x08, 0x10, 0x7F],
-        b'O' => [0x3E, 0x41, 0x41, 0x41, 0x3E],
-        b'P' => [0x7F, 0x09, 0x09, 0x09, 0x06],
-        b'Q' => [0x3E, 0x41, 0x51, 0x21, 0x5E],
-        b'R' => [0x7F, 0x09, 0x19, 0x29, 0x46],
-        b'S' => [0x46, 0x49, 0x49, 0x49, 0x31],
-        b'T' => [0x01, 0x01, 0x7F, 0x01, 0x01],
-        b'U' => [0x3F, 0x40, 0x40, 0x40, 0x3F],
-        b'V' => [0x1F, 0x20, 0x40, 0x20, 0x1F],
-        b'W' => [0x3F, 0x40, 0x38, 0x40, 0x3F],
-        b'X' => [0x63, 0x14, 0x08, 0x14, 0x63],
-        b'Y' => [0x07, 0x08, 0x70, 0x08, 0x07],
-        b'Z' => [0x61, 0x51, 0x49, 0x45, 0x43],
-        b'0' => [0x3E, 0x51, 0x49, 0x45, 0x3E],
-        b'1' => [0x00, 0x42, 0x7F, 0x40, 0x00],
-        b'2' => [0x42, 0x61, 0x51, 0x49, 0x46],
-        b'3' => [0x21, 0x41, 0x45, 0x4B, 0x31],
-        b'4' => [0x18, 0x14, 0x12, 0x7F, 0x10],
-        b'5' => [0x27, 0x45, 0x45, 0x45, 0x39],
-        b'6' => [0x3C, 0x4A, 0x49, 0x49, 0x30],
-        b'7' => [0x01, 0x71, 0x09, 0x05, 0x03],
-        b'8' => [0x36, 0x49, 0x49, 0x49, 0x36],
-        b'9' => [0x06, 0x49, 0x49, 0x29, 0x1E],
-        b'.' => [0x00, 0x60, 0x60, 0x00, 0x00],
-        b'-' => [0x08, 0x08, 0x08, 0x08, 0x08],
-        b':' => [0x00, 0x36, 0x36, 0x00, 0x00],
-        b'!' => [0x00, 0x00, 0x5F, 0x00, 0x00],
-        b'"' => [0x00, 0x07, 0x00, 0x07, 0x00],
-        b'#' => [0x14, 0x7F, 0x14, 0x7F, 0x14],
-        b'$' => [0x24, 0x2A, 0x7F, 0x2A, 0x12],
-        b'%' => [0x23, 0x13, 0x08, 0x64, 0x62],
-        b'&' => [0x36, 0x49, 0x56, 0x20, 0x50],
-        b'\'' => [0x00, 0x05, 0x03, 0x00, 0x00],
-        b'(' => [0x00, 0x1C, 0x22, 0x41, 0x00],
-        b')' => [0x00, 0x41, 0x22, 0x1C, 0x00],
-        b'*' => [0x14, 0x08, 0x3E, 0x08, 0x14],
-        b'+' => [0x08, 0x08, 0x3E, 0x08, 0x08],
-        b',' => [0x00, 0x50, 0x30, 0x00, 0x00],
-        b'/' => [0x20, 0x10, 0x08, 0x04, 0x02],
-        b';' => [0x00, 0x56, 0x36, 0x00, 0x00],
-        b'<' => [0x08, 0x14, 0x22, 0x41, 0x00],
-        b'=' => [0x14, 0x14, 0x14, 0x14, 0x14],
-        b'>' => [0x00, 0x41, 0x22, 0x14, 0x08],
-        b'?' => [0x02, 0x01, 0x59, 0x09, 0x06],
-        b'@' => [0x3E, 0x41, 0x5D, 0x55, 0x1E],
-        b'[' => [0x00, 0x7F, 0x41, 0x41, 0x00],
-        b'\\' => [0x02, 0x04, 0x08, 0x10, 0x20],
-        b']' => [0x00, 0x41, 0x41, 0x7F, 0x00],
-        b'^' => [0x04, 0x02, 0x01, 0x02, 0x04],
-        b'_' => [0x40; 5],
-        b'`' => [0x00, 0x01, 0x03, 0x04, 0x00],
-        b'{' => [0x08, 0x36, 0x41, 0x41, 0x00],
-        b'|' => [0x00, 0x00, 0x7F, 0x00, 0x00],
-        b'}' => [0x00, 0x41, 0x41, 0x36, 0x08],
-        b'~' => [0x08, 0x04, 0x08, 0x10, 0x08],
-        b' ' => [0; 5],
-        _ => [0x02, 0x01, 0x59, 0x09, 0x06],
-    }
-}
-
-// Preserve case in reviewed commands and paths. Status labels use the original uppercase font.
-fn review_glyph(c: u8) -> [u8; 5] {
-    match c {
-        b'a' => [0x20, 0x54, 0x54, 0x54, 0x78],
-        b'b' => [0x7F, 0x48, 0x44, 0x44, 0x38],
-        b'c' => [0x38, 0x44, 0x44, 0x44, 0x20],
-        b'd' => [0x38, 0x44, 0x44, 0x48, 0x7F],
-        b'e' => [0x38, 0x54, 0x54, 0x54, 0x18],
-        b'f' => [0x08, 0x7E, 0x09, 0x01, 0x02],
-        b'g' => [0x0C, 0x52, 0x52, 0x52, 0x3E],
-        b'h' => [0x7F, 0x08, 0x04, 0x04, 0x78],
-        b'i' => [0x00, 0x44, 0x7D, 0x40, 0x00],
-        b'j' => [0x20, 0x40, 0x44, 0x3D, 0x00],
-        b'k' => [0x7F, 0x10, 0x28, 0x44, 0x00],
-        b'l' => [0x00, 0x41, 0x7F, 0x40, 0x00],
-        b'm' => [0x7C, 0x04, 0x18, 0x04, 0x78],
-        b'n' => [0x7C, 0x08, 0x04, 0x04, 0x78],
-        b'o' => [0x38, 0x44, 0x44, 0x44, 0x38],
-        b'p' => [0x7C, 0x14, 0x14, 0x14, 0x08],
-        b'q' => [0x08, 0x14, 0x14, 0x18, 0x7C],
-        b'r' => [0x7C, 0x08, 0x04, 0x04, 0x08],
-        b's' => [0x48, 0x54, 0x54, 0x54, 0x20],
-        b't' => [0x04, 0x3F, 0x44, 0x40, 0x20],
-        b'u' => [0x3C, 0x40, 0x40, 0x20, 0x7C],
-        b'v' => [0x1C, 0x20, 0x40, 0x20, 0x1C],
-        b'w' => [0x3C, 0x40, 0x30, 0x40, 0x3C],
-        b'x' => [0x44, 0x28, 0x10, 0x28, 0x44],
-        b'y' => [0x0C, 0x50, 0x50, 0x50, 0x3C],
-        b'z' => [0x44, 0x64, 0x54, 0x4C, 0x44],
-        _ => glyph_5x7(c),
+        self.render_scene(&Scene {
+            state: match decision {
+                "ALLOW" => BitAnimState::Approved,
+                "KILL_SWITCH" => BitAnimState::Stopped,
+                _ => BitAnimState::Denied,
+            },
+            tier,
+            ..Scene::default()
+        })
     }
 }

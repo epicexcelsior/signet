@@ -2,14 +2,48 @@
 //! dependency. It sends validated frames to the vault over a bounded Xous IPC lend.
 
 use num_traits::ToPrimitive;
-use signet_ipc::{VaultIpcExchange, VaultOpcode, MAX_IPC_PAYLOAD, SERVER_NAME_SIGNET_VAULT};
-use signet_proto::{WireFrame, HEARTBEAT_TIMEOUT_MS, MAX_FRAME_BYTES, PROTOCOL_VERSION};
+use signet_ipc::{
+    unpack_ui_tick, VaultIpcExchange, VaultOpcode, MAX_IPC_PAYLOAD,
+    SERVER_NAME_SIGNET_UI_TELEMETRY, SERVER_NAME_SIGNET_VAULT, TELEMETRY_OPCODE_UI_TICK,
+};
+use signet_proto::{
+    bit_sprites::BitAnimState, UiTick, WireFrame, HEARTBEAT_TIMEOUT_MS, MAX_FRAME_BYTES,
+    OWC_QUANTUM_MICRO_USDC, PROTOCOL_VERSION,
+};
+use std::sync::{Arc, Mutex};
 use usb_bao1x::{UsbDeviceState, UsbHid};
 use xous_ipc::Buffer;
 
-const MAX_TX_STALLS: usize = 64;
+mod ndjson_tx;
 
-fn send_ndjson_line(usb: &UsbHid, tt: &ticktimer::Ticktimer, frame: &WireFrame) -> bool {
+struct UsbTx<'a> {
+    usb: &'a UsbHid,
+    tt: &'a ticktimer::Ticktimer,
+}
+
+impl ndjson_tx::SerialTx for UsbTx<'_> {
+    fn configured(&self) -> bool {
+        self.usb.status() == UsbDeviceState::Configured
+    }
+    fn send(&self, bytes: &[u8]) -> Result<usize, ()> {
+        self.usb.serial_send(bytes).map_err(|_| ())
+    }
+    fn elapsed_ms(&self) -> u64 {
+        self.tt.elapsed_ms()
+    }
+    fn sleep_ms(&self, ms: usize) -> Result<(), ()> {
+        self.tt.sleep_ms(ms).map_err(|_| ())
+    }
+}
+
+fn send_ndjson_line(
+    usb: &UsbHid,
+    tt: &ticktimer::Ticktimer,
+    frame: &WireFrame,
+    tx: &Mutex<()>,
+    dirty: &Mutex<bool>,
+    telemetry: bool,
+) -> bool {
     let Ok(mut bytes) = serde_json::to_vec(frame) else {
         return false;
     };
@@ -18,21 +52,52 @@ fn send_ndjson_line(usb: &UsbHid, tt: &ticktimer::Ticktimer, frame: &WireFrame) 
     }
     bytes.push(b'\n');
 
-    let mut offset = 0;
-    let mut stalls = 0;
-    while offset < bytes.len() {
-        match usb.serial_send(&bytes[offset..]) {
-            Ok(0) if stalls < MAX_TX_STALLS && usb.status() == UsbDeviceState::Configured => {
-                stalls += 1;
-                if tt.sleep_ms(2).is_err() {
-                    return false;
-                }
-            }
-            Ok(0) | Err(_) => return false,
-            Ok(n) => offset += n,
+    ndjson_tx::send_line(&UsbTx { usb, tt }, &bytes, tx, dirty, telemetry)
+}
+
+fn telemetry_loop(sid: xous::SID, tx: Arc<Mutex<()>>, dirty: Arc<Mutex<bool>>) {
+    let tt = ticktimer::Ticktimer::new().expect("telemetry ticktimer");
+    let usb = UsbHid::new();
+    loop {
+        let Ok(msg) = xous::receive_message(sid) else {
+            continue;
+        };
+        let xous::Message::Scalar(scalar) = msg.body else {
+            continue;
+        };
+        if scalar.id != TELEMETRY_OPCODE_UI_TICK {
+            continue;
         }
+        let tick = unpack_ui_tick([scalar.arg1, scalar.arg2, scalar.arg3, scalar.arg4]);
+        let Some(state) = BitAnimState::from_code(tick.state_code) else {
+            continue;
+        };
+        if usb.status() != UsbDeviceState::Configured {
+            continue;
+        }
+        let dial = tick
+            .dialed_code
+            .map(|b| if b == 0 { '_' } else { char::from(b) });
+        let frame = WireFrame::UiTick(UiTick {
+            v: PROTOCOL_VERSION,
+            state: state.as_str().into(),
+            scroll_idx: tick.scroll_idx,
+            scroll_total: tick.scroll_total,
+            armed: tick.armed,
+            anim_frame: tick.anim_frame,
+            dial_delta: (tick.dial_delta != 0).then_some(tick.dial_delta),
+            wheel_char: (tick.wheel_char != 0).then(|| char::from(tick.wheel_char).to_string()),
+            dialed_code: (tick.wheel_char != 0).then(|| dial.iter().collect()),
+            tier: match tick.tier_code {
+                0..=3 => Some(format!("T{}", tick.tier_code)),
+                _ => None,
+            },
+            spent_micro_usdc: Some(u64::from(tick.spent_owc_ticks) * OWC_QUANTUM_MICRO_USDC),
+        });
+        // At most two backpressure delays (4 ms). Queue-full or disconnected
+        // telemetry is dropped; it never enters the vault's receipt path.
+        let _ = send_ndjson_line(&usb, &tt, &frame, &tx, &dirty, true);
     }
-    true
 }
 
 fn forward_to_vault(
@@ -67,11 +132,16 @@ fn main() -> ! {
 
     let tt = ticktimer::Ticktimer::new().unwrap();
     let xns = xous_names::XousNames::new().unwrap();
+    let telemetry_sid = xns
+        .register_name(SERVER_NAME_SIGNET_UI_TELEMETRY, Some(1))
+        .expect("signet-comms: telemetry registration failed");
+    let tx = Arc::new(Mutex::new(()));
+    let dirty = Arc::new(Mutex::new(false));
+    let (telemetry_tx, telemetry_dirty) = (Arc::clone(&tx), Arc::clone(&dirty));
+    std::thread::spawn(move || telemetry_loop(telemetry_sid, telemetry_tx, telemetry_dirty));
     #[cfg(feature = "board-dabao")]
     {
-        let _ = xns
-            .request_connection_blocking(bao1x_api::SERVER_NAME_BAO1X_HAL)
-            .expect("signet-comms: bao1x-hal-service unavailable");
+        signet_oled::wait_for_hal();
         bao1x_hal_service::Hal::new().set_preemption(true);
     }
     let vault_cid = xns
@@ -132,7 +202,9 @@ fn main() -> ! {
                 Ok(WireFrame::Ping(ping)) if ping.v == PROTOCOL_VERSION => {
                     let sent = forward_to_vault(vault_cid, VaultOpcode::Ping, &line_buf, 0)
                         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-                        .is_some_and(|pong| send_ndjson_line(&usb, &tt, &WireFrame::Pong(pong)));
+                        .is_some_and(|pong| {
+                            send_ndjson_line(&usb, &tt, &WireFrame::Pong(pong), &tx, &dirty, false)
+                        });
                     last_host_activity_ms = sent.then_some(now_ms);
                 }
                 Ok(WireFrame::Challenge(_)) => {
@@ -146,7 +218,14 @@ fn main() -> ! {
                         )
                         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
                         .is_some_and(|receipt| {
-                            send_ndjson_line(&usb, &tt, &WireFrame::Receipt(receipt))
+                            send_ndjson_line(
+                                &usb,
+                                &tt,
+                                &WireFrame::Receipt(receipt),
+                                &tx,
+                                &dirty,
+                                false,
+                            )
                         });
                         if !sent {
                             last_host_activity_ms = None;

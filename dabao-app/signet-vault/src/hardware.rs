@@ -5,17 +5,48 @@ mod buttons;
 #[path = "../../encoder-switch-smoke/src/controls.rs"]
 mod encoder;
 
-use signet_proto::{ChallengeRequest, FrictionInput, FrictionSession};
+use signet_ipc::{
+    pack_ui_tick, PackedUiTick, SERVER_NAME_SIGNET_UI_TELEMETRY, TELEMETRY_OPCODE_UI_TICK,
+};
+use signet_proto::{
+    bit_sprites::BitAnimState, oled_scene::Scene, ChallengeRequest, Decision, FrictionInput,
+    FrictionSession, RiskTier, OWC_QUANTUM_MICRO_USDC,
+};
 use ticktimer::Ticktimer;
 
-#[cfg(feature = "hw-controls")]
-use signet_proto::RiskTier;
+#[derive(Default)]
+pub struct UiState {
+    telemetry_cid: Option<xous::CID>,
+    last_lookup_ms: Option<u64>,
+    next_frame_ms: u64,
+    anim_frame: u8,
+    last_armed: Option<bool>,
+    spent: u64,
+    cap: u64,
+    result: Option<(Decision, RiskTier, u64)>,
+}
+
+impl UiState {
+    fn advance_animation(&mut self, now: u64) -> bool {
+        if now < self.next_frame_ms {
+            return false;
+        }
+        self.next_frame_ms = now.saturating_add(100);
+        self.anim_frame = self.anim_frame.wrapping_add(1);
+        true
+    }
+}
 
 pub struct Hardware {
+    pub ui: UiState,
     #[cfg(feature = "hw-controls")]
     stop: encoder::StopSwitch,
     #[cfg(feature = "hw-controls")]
-    buttons: buttons::Buttons,
+    buttons: std::sync::Arc<buttons::Buttons>,
+    #[cfg(feature = "hw-controls")]
+    audio: std::sync::mpsc::SyncSender<bool>,
+    #[cfg(feature = "hw-controls")]
+    idle_buttons: buttons::ButtonStates,
     #[cfg(feature = "hw-controls")]
     encoder: encoder::Encoder,
     #[cfg(feature = "hw-oled")]
@@ -24,20 +55,11 @@ pub struct Hardware {
 
 impl Hardware {
     pub fn new(_tt: &Ticktimer) -> Self {
-        #[cfg(any(feature = "hw-oled", feature = "hw-controls"))]
+        #[cfg(feature = "hw-oled")]
         {
-            #[cfg(feature = "hw-oled")]
             signet_oled::wait_for_hal();
-            #[cfg(all(feature = "hw-controls", not(feature = "hw-oled")))]
-            {
-                let xns = xous_names::XousNames::new().unwrap();
-                let _ = xns
-                    .request_connection_blocking(bao1x_api::SERVER_NAME_BAO1X_HAL)
-                    .expect("signet-vault: bao1x-hal-service unavailable");
-            }
             bao1x_hal_service::Hal::new().set_preemption(true);
         }
-
         #[cfg(feature = "hw-controls")]
         let stop = encoder::StopSwitch::new();
         #[cfg(feature = "hw-oled")]
@@ -51,11 +73,29 @@ impl Hardware {
                 None
             }
         };
+        #[cfg(feature = "hw-controls")]
+        let buttons = std::sync::Arc::new(buttons::Buttons::new(_tt));
+        #[cfg(feature = "hw-controls")]
+        let audio = {
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            let buttons = std::sync::Arc::clone(&buttons);
+            std::thread::spawn(move || {
+                while let Ok(deny) = rx.recv() {
+                    buttons.chirp(deny, true);
+                }
+            });
+            tx
+        };
         Self {
+            ui: UiState::default(),
             #[cfg(feature = "hw-controls")]
             stop,
             #[cfg(feature = "hw-controls")]
-            buttons: buttons::Buttons::new(_tt),
+            idle_buttons: buttons.start_tracking(_tt.elapsed_ms()),
+            #[cfg(feature = "hw-controls")]
+            buttons,
+            #[cfg(feature = "hw-controls")]
+            audio,
             #[cfg(feature = "hw-controls")]
             encoder: encoder::Encoder::new(),
             #[cfg(feature = "hw-oled")]
@@ -66,31 +106,161 @@ impl Hardware {
     pub fn read_hardware_stop_switch_armed(&self) -> bool {
         #[cfg(feature = "hw-controls")]
         return self.stop.armed();
-
         #[cfg(not(feature = "hw-controls"))]
         cfg!(feature = "dev-sim-armed")
     }
 
-    #[cfg(feature = "hw-oled")]
-    pub fn has_display(&self) -> bool {
-        self.display.is_some()
+    pub fn set_budget(&mut self, spent: u64, cap: u64) {
+        self.ui.spent = spent;
+        self.ui.cap = cap;
     }
 
-    #[cfg(feature = "hw-oled")]
-    pub fn update_display(
-        &mut self,
-        draw: impl FnOnce(&mut signet_oled::Ssd1309) -> Result<(), xous::Error>,
-    ) -> bool {
-        let Some(display) = &mut self.display else {
-            return false;
+    // Names' nonblocking lookup fails immediately when the server is absent;
+    // retry only once per second. Once connected, each event is scalar-only.
+    fn emit(&mut self, scene: &Scene<'_>, delta: i8, now: u64) {
+        if self.ui.telemetry_cid.is_none()
+            && self
+                .ui
+                .last_lookup_ms
+                .is_none_or(|last| now.saturating_sub(last) >= 1_000)
+        {
+            self.ui.last_lookup_ms = Some(now);
+            if let Ok(xns) = xous_names::XousNames::new() {
+                self.ui.telemetry_cid =
+                    xns.request_connection(SERVER_NAME_SIGNET_UI_TELEMETRY).ok();
+            }
+        }
+        let Some(cid) = self.ui.telemetry_cid else {
+            return;
         };
-        match draw(display) {
-            Ok(()) => true,
-            Err(err) => {
+        let [a, b, c, d] = pack_ui_tick(PackedUiTick {
+            state_code: (if scene.armed {
+                scene.state
+            } else {
+                BitAnimState::Stopped
+            }) as u8,
+            scroll_idx: scene.scroll_idx,
+            scroll_total: scene.scroll_total,
+            armed: scene.armed,
+            anim_frame: scene.anim_frame,
+            dial_delta: delta,
+            wheel_char: if scene.tier == "T3" {
+                scene.wheel_char as u8
+            } else {
+                0
+            },
+            dialed_code: scene.dialed.map(|digit| digit.map_or(0, |ch| ch as u8)),
+            tier_code: match scene.tier {
+                "T0" => 0,
+                "T1" => 1,
+                "T2" => 2,
+                "T3" => 3,
+                _ => 255,
+            },
+            spent_owc_ticks: (scene.spent_micro_usdc / OWC_QUANTUM_MICRO_USDC)
+                .min(u64::from(u32::MAX)) as u32,
+        });
+        if let Err(err) = xous::try_send_message(
+            cid,
+            xous::Message::new_scalar(TELEMETRY_OPCODE_UI_TICK, a, b, c, d),
+        ) {
+            if err != xous::Error::ServerQueueFull {
+                self.ui.telemetry_cid = None;
+            }
+        }
+    }
+
+    fn present(&mut self, scene: &Scene<'_>, delta: i8, now: u64) -> bool {
+        self.emit(scene, delta, now);
+        #[cfg(feature = "hw-oled")]
+        {
+            let Some(display) = &mut self.display else {
+                return false;
+            };
+            if let Err(err) = display.render_scene(scene) {
                 log::error!("signet-vault: OLED transfer failed: {err:?}");
                 self.display = None;
-                false
+                return false;
             }
+        }
+        true
+    }
+
+    pub fn idle_tick(&mut self, tt: &Ticktimer) {
+        let now = tt.elapsed_ms();
+        let armed = self.read_hardware_stop_switch_armed();
+        let toggled = self.ui.last_armed != Some(armed);
+        self.ui.last_armed = Some(armed);
+        if toggled {
+            self.ui.result = None;
+            self.ui.anim_frame = 0;
+            self.ui.next_frame_ms = now.saturating_add(100);
+        }
+        if self.ui.result.is_some_and(|(_, _, until)| now >= until) {
+            self.ui.result = None;
+        }
+        #[cfg(feature = "hw-controls")]
+        let (delta, button) = {
+            let (ok, deny) = self.buttons.poll(&mut self.idle_buttons, now);
+            let delta = match self.encoder.poll() {
+                Some(word @ (-1 | 1)) => word as i8,
+                Some(word) => {
+                    log::warn!("signet-vault: unexpected encoder word {word:#010x}");
+                    0
+                }
+                None => 0,
+            };
+            (delta, ok.is_some() || deny.is_some())
+        };
+        #[cfg(not(feature = "hw-controls"))]
+        let (delta, button) = (0, false);
+        let timed = self.ui.advance_animation(now);
+        if !(timed || toggled || button || delta != 0) {
+            return;
+        }
+        if delta != 0 {
+            self.ui.anim_frame = self.ui.anim_frame.wrapping_add(1);
+        }
+        let (state, tier) = self
+            .ui
+            .result
+            .map_or((BitAnimState::Idle, ""), |(decision, tier, _)| {
+                (result_state(decision), tier.as_str())
+            });
+        let scene = Scene {
+            state,
+            armed,
+            anim_frame: self.ui.anim_frame,
+            tier,
+            spent_micro_usdc: self.ui.spent,
+            cap_micro_usdc: self.ui.cap,
+            ..Scene::default()
+        };
+        self.present(&scene, delta, now);
+    }
+
+    // Called only after dropping the receipt IPC loan. Result animation runs
+    // in idle_tick; the separate short audio thread never delays input polling.
+    pub fn finish(&mut self, decision: Decision, tier: RiskTier, tt: &Ticktimer) {
+        let now = tt.elapsed_ms();
+        let armed = self.read_hardware_stop_switch_armed();
+        self.ui.last_armed = Some(armed);
+        self.ui.anim_frame = 0;
+        self.ui.next_frame_ms = now.saturating_add(100);
+        self.ui.result = Some((decision, tier, now.saturating_add(1_000)));
+        let scene = Scene {
+            state: result_state(decision),
+            tier: tier.as_str(),
+            armed,
+            spent_micro_usdc: self.ui.spent,
+            cap_micro_usdc: self.ui.cap,
+            ..Scene::default()
+        };
+        self.present(&scene, 0, now);
+        #[cfg(feature = "hw-controls")]
+        if matches!(decision, Decision::Allow | Decision::Deny) {
+            // One audio writer; a burst of results cannot queue unbounded work.
+            let _ = self.audio.try_send(decision == Decision::Deny);
         }
     }
 
@@ -106,21 +276,44 @@ impl Hardware {
     }
 
     #[cfg(feature = "hw-controls")]
-    fn show_prompt(&mut self, session: &FrictionSession, pages: &[String]) -> bool {
-        let page = session.scroll_pos();
-        self.update_display(|oled| {
-            oled.render_challenge(
-                session.tier().as_str(),
-                session.is_armed(),
-                page,
-                session.total_lines(),
-                pages.get(page).map_or("", String::as_str),
-                session.scrolled_to_end(),
-                session.confirm_code(),
-                session.dialed_code(),
-                session.current_dial_char(),
-            )
-        })
+    fn show_prompt(
+        &mut self,
+        session: &FrictionSession,
+        pages: &[String],
+        delta: i8,
+        now: u64,
+    ) -> bool {
+        let state = if session.tier() == RiskTier::T3 {
+            BitAnimState::T3Escalation
+        } else {
+            BitAnimState::Review
+        };
+        self.present(
+            &Scene {
+                state,
+                armed: session.is_armed(),
+                tier: session.tier().as_str(),
+                anim_frame: self.ui.anim_frame,
+                review_text: pages.get(session.scroll_pos()).map_or("", String::as_str),
+                scroll_idx: if session.total_lines() == 0 {
+                    0
+                } else {
+                    session
+                        .scroll_pos()
+                        .saturating_add(1)
+                        .min(u16::MAX as usize) as u16
+                },
+                scroll_total: session.total_lines().min(u16::MAX as usize) as u16,
+                scrolled: session.scrolled_to_end(),
+                confirm_code: session.confirm_code(),
+                dialed: session.dialed_code(),
+                wheel_char: session.current_dial_char(),
+                spent_micro_usdc: self.ui.spent,
+                cap_micro_usdc: self.ui.cap,
+            },
+            delta,
+            now,
+        )
     }
 
     #[cfg(feature = "hw-controls")]
@@ -132,90 +325,104 @@ impl Hardware {
         deadline_ms: u64,
     ) {
         use buttons::ButtonEvent;
-
-        if !self.show_prompt(session, pages) {
-            session.handle_input(FrictionInput::PressDeny);
-            return;
-        }
-
-        // Drop queued idle detents before making the first review page active.
-        while self.encoder.poll().is_some() {
+        self.ui.anim_frame = 0;
+        self.ui.next_frame_ms = tt.elapsed_ms().saturating_add(100);
+        // Idle input cannot count as review of a prompt that was not visible.
+        // Bound the drain and fail closed if the FIFO never becomes empty.
+        for remaining in (0..=32).rev() {
+            if self.encoder.poll().is_none() {
+                break;
+            }
+            if !self.read_hardware_stop_switch_armed() {
+                session.handle_input(FrictionInput::SetArmed(false));
+                return;
+            }
             if tt.elapsed_ms() > deadline_ms {
                 session.handle_input(FrictionInput::TickTimeout);
                 return;
             }
+            if remaining == 0 {
+                session.handle_input(FrictionInput::PressDeny);
+                return;
+            }
         }
+        if !self.show_prompt(session, pages, 0, tt.elapsed_ms()) {
+            session.handle_input(FrictionInput::PressDeny);
+            return;
+        }
+        // Consume at most one physical detent between STOP and deadline checks.
         let mut states = self.buttons.start_tracking(tt.elapsed_ms());
         let mut ok_after_review = false;
         while !session.is_terminal() {
+            let now = tt.elapsed_ms();
             if !self.read_hardware_stop_switch_armed() {
                 session.handle_input(FrictionInput::SetArmed(false));
+                self.show_prompt(session, pages, 0, now);
                 break;
             }
-            let now_ms = tt.elapsed_ms();
-            if now_ms > deadline_ms {
+            if now > deadline_ms {
                 session.handle_input(FrictionInput::TickTimeout);
                 break;
             }
             if self.buttons.deny_pressed() {
                 session.handle_input(FrictionInput::PressDeny);
-                self.buttons.chirp(true, false);
+                self.show_prompt(session, pages, 0, now);
                 break;
             }
-
-            let (ok, deny) = self.buttons.poll(&mut states, now_ms);
+            let (ok, deny) = self.buttons.poll(&mut states, now);
             if deny == Some(ButtonEvent::Press) {
                 session.handle_input(FrictionInput::PressDeny);
-                self.buttons.chirp(true, false);
-                break;
             }
             match ok {
                 Some(ButtonEvent::Press) => {
                     ok_after_review = session.tier() == RiskTier::T1 || session.scrolled_to_end();
-                    self.buttons.chirp(false, false);
                 }
                 Some(ButtonEvent::Hold) if ok_after_review => {
                     session.handle_input(FrictionInput::HoldOk);
-                    self.buttons.chirp(false, true);
                 }
                 Some(ButtonEvent::Release { held: false }) if ok_after_review => {
                     session.handle_input(FrictionInput::PressOk);
                 }
                 _ => {}
             }
+            let mut delta = 0;
+            if !session.is_terminal() {
+                if let Some(word) = self.encoder.poll() {
+                    if matches!(word, -1 | 1) {
+                        delta = word as i8;
+                        session.handle_input(FrictionInput::RotaryDelta(delta));
+                        self.ui.anim_frame = self.ui.anim_frame.wrapping_add(1);
+                    } else {
+                        log::warn!("signet-vault: unexpected encoder word {word:#010x}");
+                    }
+                }
+            }
+            let timed = self.ui.advance_animation(now);
+            if (timed || ok.is_some() || deny.is_some() || delta != 0)
+                && !self.show_prompt(session, pages, delta, now)
+            {
+                session.handle_input(FrictionInput::PressDeny);
+            }
             if session.is_terminal() {
                 break;
             }
-            let detent = match self.encoder.poll() {
-                Some(delta @ (1 | -1)) => {
-                    session.handle_input(FrictionInput::RotaryDelta(delta as i8));
-                    true
-                }
-                Some(word) => {
-                    log::warn!("signet-vault: unexpected encoder FIFO0 word {word:#010x}");
-                    false
-                }
-                None => false,
-            };
-            if (ok.is_some() || detent) && !self.show_prompt(session, pages) {
-                session.handle_input(FrictionInput::PressDeny);
-                break;
-            }
-            // Sleep failures terminate the prompt without granting the action.
             if let Err(err) = tt.sleep_ms(5) {
                 log::error!("signet-vault: input poll delay failed: {err:?}");
                 session.handle_input(FrictionInput::PressDeny);
             }
         }
+        self.idle_buttons = self.buttons.start_tracking(tt.elapsed_ms());
     }
 }
 
-#[cfg(not(feature = "hw-controls"))]
-pub fn review_pages(_req: &ChallengeRequest) -> Vec<String> {
-    Vec::new()
+fn result_state(decision: Decision) -> BitAnimState {
+    match decision {
+        Decision::Allow => BitAnimState::Approved,
+        Decision::KillSwitch => BitAnimState::Stopped,
+        Decision::Deny | Decision::Timeout => BitAnimState::Denied,
+    }
 }
 
-#[cfg(feature = "hw-controls")]
 pub fn review_pages(req: &ChallengeRequest) -> Vec<String> {
     use signet_proto::ActionKind;
     use std::fmt::Write;
@@ -257,9 +464,8 @@ pub fn review_pages(req: &ChallengeRequest) -> Vec<String> {
     pages
 }
 
-#[cfg(feature = "hw-controls")]
 fn push_review_pages(pages: &mut Vec<String>, line: &str) {
-    use signet_oled::REVIEW_PAGE_BYTES;
+    use signet_proto::oled_scene::REVIEW_PAGE_BYTES;
 
     let mut page = String::new();
     for ch in line.chars() {
@@ -277,4 +483,41 @@ fn push_review_pages(pages: &mut Vec<String>, line: &str) {
         page.push_str(part);
     }
     pages.push(page);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn animation_uses_deadlines_without_catching_up_or_blocking() {
+        let mut ui = UiState {
+            next_frame_ms: 100,
+            ..UiState::default()
+        };
+        assert!(!ui.advance_animation(99));
+        assert_eq!(ui.anim_frame, 0);
+        assert!(ui.advance_animation(100));
+        assert_eq!(ui.anim_frame, 1);
+        assert!(!ui.advance_animation(100));
+        assert!(ui.advance_animation(900));
+        assert_eq!(ui.anim_frame, 2);
+        assert!(!ui.advance_animation(999));
+        assert!(ui.advance_animation(1_000));
+    }
+
+    #[test]
+    fn smaller_review_zone_preserves_every_escaped_byte() {
+        let text = format!("{}é\n\\", "a".repeat(59));
+        let mut pages = Vec::new();
+        push_review_pages(&mut pages, &text);
+        assert!(pages
+            .iter()
+            .all(|page| page.len() <= signet_proto::oled_scene::REVIEW_PAGE_BYTES));
+        assert_eq!(
+            pages.concat(),
+            format!("{}\\u{{e9}}\\n\\\\", "a".repeat(59))
+        );
+        assert_eq!(pages.len(), 2);
+    }
 }

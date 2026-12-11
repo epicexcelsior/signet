@@ -2,8 +2,10 @@
 
 extern crate alloc;
 
+pub mod bit_sprites;
 pub mod eip3009;
 pub mod friction;
+pub mod oled_scene;
 pub mod policy;
 pub mod types;
 
@@ -18,7 +20,7 @@ pub use policy::{
 };
 pub use types::{
     canonical_receipt_digest, ActionKind, ChallengeRequest, Decision, Eip3009Intent, HeartbeatPing,
-    HeartbeatPong, RiskTier, SignedReceipt, WireFrame,
+    HeartbeatPong, RiskTier, SignedReceipt, UiTick, WireFrame,
 };
 
 /// Wire protocol version for IntentEnvelope v1.

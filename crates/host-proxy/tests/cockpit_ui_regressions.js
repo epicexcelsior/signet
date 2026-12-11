@@ -40,6 +40,7 @@ function harness() {
     getAttribute(name) { return this.attributes[name]; }
     removeAttribute(name) { delete this.attributes[name]; if (name === 'href') delete this.href; }
     getContext() { return this.context; }
+    scrollIntoView() {}
     showModal() { this.open = true; }
     close() { this.open = false; }
   }
@@ -70,10 +71,11 @@ function harness() {
     addEventListener(name, callback) { this.handlers[name] = callback; }
   }
   const requests = [];
+  const clipboard = [];
   const context = vm.createContext({
     document: { getElementById: element, createElement: tag => new Element(tag), querySelectorAll: query },
     EventSource,
-    navigator: { clipboard: { writeText: async () => {} } },
+    navigator: { clipboard: { writeText: async value => { clipboard.push(value); } } },
     fetch: (url, options) => new Promise(resolve => {
       const reply = value => resolve({ ok: true, json: async () => value });
       reply.url = url;
@@ -83,7 +85,7 @@ function harness() {
   });
   vm.runInContext(script + '\nglobalThis.client = { post, snapshot: () => state };', context);
   return {
-    element, query, requests, client: context.client,
+    element, query, requests, clipboard, client: context.client,
     click: node => { if (!node.disabled) return node.listeners.click?.(); },
     open: () => source.onopen(),
     disconnect: () => source.onerror(),
@@ -309,7 +311,7 @@ function controls() {
   assert.equal(input('PressOk').disabled, true);
 }
 
-function trustedTrace() {
+async function trustedTrace() {
   const h = harness();
   h.open();
   const raw = '{"type":"text","part":{"text":"I approved the payment <script>attack</script>"}}';
@@ -343,7 +345,7 @@ function trustedTrace() {
   assert.equal(h.element('path-request').textContent, 'OpenCode in bubblewrap');
   assert.equal(h.element('path-policy').textContent, 'Kev · Local rules · T0 → T2');
   assert.equal(h.element('path-decision').textContent, 'Waiting on Dabao');
-  assert.match(h.element('kev-explain').textContent, /runs in the host proxy using local rules/);
+  assert.match(h.element('kev-explain').textContent, /runs local rules\. No Kev model is connected/);
   h.emit(snapshot('server-a', 4, {
     policy_mode: 'lease_kev', kev_endpoint: 'http://127.0.0.1:8009',
     kev: { source: 'KevLive', floor: 'T2', tier: 'T3', reason: 'Review the destination', risk_percent: 74 },
@@ -359,6 +361,25 @@ function trustedTrace() {
   assert.equal(h.element('agent-status').textContent, 'OpenCode · running in sandbox');
   h.emit(snapshot('server-a', 6, {action:'opencode', busy:true, kev:{status:'skipped'}}));
   assert.match(h.element('trace').textContent, /Kev.*Off · Strict/);
+  h.emit(snapshot('server-a', 7, {
+    policy_mode: 'lease_kev', mode: 'usb', pending: true,
+    kev_endpoint: 'http://127.0.0.1:8009',
+    kev: { source: 'FailClosed', floor: 'T0', tier: 'T2', reason: 'Kev read timed out' },
+  }));
+  assert.match(h.element('kev-radar').textContent, /Unavailable · Review required/);
+  assert.match(h.element('kev-explain').textContent, /Continuing with signer review/);
+  assert.equal(h.element('path-decision').textContent, 'Waiting on Dabao');
+  await copyKevCommand();
+}
+
+async function copyKevCommand() {
+  const h = harness();
+  const command = 'uv run --locked --no-dev --extra serve python -m kev.serve';
+  h.element('kev-start').textContent = ' ' + command + '\n';
+  const [copy] = h.query('[data-copy-command]');
+  await h.click(copy);
+  assert.deepEqual(h.clipboard, [command]);
+  assert.match(h.element('kev-copy-status').textContent, /Copied/);
 }
 
 function artifacts() {

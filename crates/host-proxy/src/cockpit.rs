@@ -769,11 +769,20 @@ impl SignetTransport for BrowserTransport<'_> {
         };
         let initial_tier = req.host_claimed_tier;
         let decision = smart.then(|| {
-            let action = req.challenge_id.split_once('-').map_or("cockpit", |(kind, _)| kind);
             let assessment = if let Some(client) = &self.shared.kev_client {
                 // The live service receives action metadata, not review text or arguments.
+                let action = match req.challenge_id.rsplit_once('-').map(|(domain, _)| domain) {
+                    Some("git") if initial_tier == RiskTier::T3 => "Force push Git ref",
+                    Some("git") => "Push Git commit",
+                    Some("gh-issue") => "Modify GitHub issue",
+                    Some("webhook") => "Send webhook",
+                    Some("solana") => "Transfer on Solana",
+                    Some("x402") => "Authorize x402 payment",
+                    _ => "Protected action",
+                };
                 client.assess("cockpit", action, "", &json!({"action_hash": hex::encode(req.action_hash), "floor": initial_tier.as_str()}))
             } else {
+                let action = req.challenge_id.split_once('-').map_or("cockpit", |(kind, _)| kind);
                 Ok(kev_triage::evaluate_offline(action, "", &req.summary_lines.join(" | ")))
             };
             kev_triage::escalate_tier(initial_tier, assessment)

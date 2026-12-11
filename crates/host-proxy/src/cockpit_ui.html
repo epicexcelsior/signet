@@ -139,6 +139,8 @@ main { max-width: 1530px; margin: auto; padding: 30px 30px 20px; }
 .request-path strong,.request-path span { display: block; }
 .request-path span { font-size: 13px; color: var(--muted); }
 #kev-explain { margin-bottom: 12px; overflow-wrap: anywhere; }
+.kev-commands { margin-bottom: 14px; }
+.kev-commands button { margin: 8px 0 4px; min-height: 38px; }
 .secondary-actions { grid-template-columns: 1fr 1fr; gap: 9px; margin-bottom: 14px; }
 .secondary-actions button { font-size: 13px; padding: 8px; min-height: 42px; text-align: left; }
 .secondary-actions .danger { background: #eadbcf; }
@@ -352,6 +354,18 @@ dialog li+li { margin-top: 12px; }
       <li><strong>4. Result</strong><span id="path-result">Waiting</span></li>
     </ol>
     <p id="kev-explain" class="technical"></p>
+    <details class="kev-commands"><summary>Kev demo commands</summary><div class="details-content">
+      <p>Run the service in your Kev checkout, then start Mission Control from your Signet checkout.</p>
+      <button data-copy-command="kev-start">Copy · Start Kev</button>
+      <pre id="kev-start" tabindex="0">OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 uv run --locked --no-dev --extra serve python -m kev.serve --run jaredpalmer/kev-0.8b@v1.0 --device cpu --port 8009</pre>
+      <button data-copy-command="kev-sim">Copy · Rehearse in simulator</button>
+      <pre id="kev-sim" tabindex="0">cargo build --release --locked -p host-proxy &amp;&amp; \
+  ./target/release/signet-proxy serve --port 0 --sim --playground "$(mktemp -d /tmp/signet-demo.XXXXXX)" --kev-url http://127.0.0.1:8009</pre>
+      <button data-copy-command="kev-usb">Copy · Start with Dabao</button>
+      <pre id="kev-usb" tabindex="0">cargo build --release --locked -p host-proxy &amp;&amp; \
+  ./scripts/signet-demo.sh --ui --usb /dev/ttyACM0 --kev-url http://127.0.0.1:8009</pre>
+      <p id="kev-copy-status" role="status"></p>
+    </div></details>
     <div class="inspect-grid">
       <section><h3>Host log</h3><pre id="log" tabindex="0"></pre><h3>Sandbox proof</h3><pre class="technical" id="sandbox-proof">No sandbox probe yet.</pre></section>
       <section><h3 id="evidence">Receipt and chain details</h3><span class="badge" id="pin">Awaiting receipt</span><dl class="technical" id="receipt"></dl><p class="technical" id="verdict-detail"></p><div id="discrepancy" class="technical" hidden><span id="discrepancy-host"></span><span id="discrepancy-device"></span></div><details><summary>Raw receipt</summary><pre class="technical" id="receipt-json">No signed receipt yet.</pre></details><div id="sim-review" hidden><pre class="technical" id="oled-detail"></pre></div></section>
@@ -708,7 +722,7 @@ function renderTrace(s) {
   ].join('\n') : 'No sandbox probe yet.');
 }
 function kevOutcome(kev) {
-  const source = kev.source === 'KevLive' ? 'Service' : kev.source === 'FailClosed' ? 'Service unavailable' : 'Local rules';
+  const source = kev.source === 'KevLive' ? 'Service answered' : kev.source === 'FailClosed' ? 'Unavailable · Review required' : 'Local rules';
   const tier = kev.floor === kev.tier ? kev.tier + ' kept' : kev.floor + ' → ' + kev.tier;
   return source + ' · ' + tier;
 }
@@ -874,10 +888,13 @@ function renderHardware(s) {
   set('kev-radar', !smart ? 'Kev off · Strict' : kev.status === 'checking' ? 'Kev · Checking ' + source.toLowerCase()
     : checked ? 'Kev · ' + kevOutcome(kev) : 'Kev · ' + source + ' · Waiting for a protected action');
   $('kev-radar').title = kev.reason || '';
-  set('kev-explain', smart
-    ? 'Kev runs ' + (s.kev_endpoint ? 'at ' + s.kev_endpoint : 'in the host proxy using local rules')
-      + '. ' + (checked ? tier + ' · ' + kev.reason + (kev.source === 'KevLive' ? ' · Score ' + kev.risk_percent + '/100' : '') : 'Waiting for a protected request.')
-    : 'Strict policy is active. Select Smart (Kev) to see its input and tier decision here.');
+  const kevSetup = s.kev_endpoint ? 'Kev endpoint ' + s.kev_endpoint + '.'
+    : 'The host proxy runs local rules. No Kev model is connected.';
+  set('kev-explain', smart ? kevSetup + ' ' + (checked
+    ? tier + ' · ' + kev.reason + (kev.source === 'KevLive' ? ' · Score ' + kev.risk_percent + '/100' : '')
+      + (kev.source === 'FailClosed' ? ' · Continuing with signer review.' : '')
+    : kev.status === 'checking' ? 'Checking the request.' : 'Waiting for a protected request.')
+    : 'Strict policy skips Kev. ' + kevSetup);
   set('path-request', s.action === 'opencode' ? (s.sandbox?.sandboxed ? 'OpenCode in bubblewrap' : 'OpenCode')
     : s.action ? actionLabels[s.action] || 'Dashboard action' : s.sandbox?.sandboxed ? 'Sandbox command' : 'Waiting');
   set('path-policy', smart ? 'Kev · ' + source + ' · ' + tier : 'Strict policy');
@@ -927,7 +944,20 @@ async function loadConnectors() {
   } catch (error) { set('connector-note', error.message); }
 }
 document.querySelectorAll('[data-policy]').forEach(button => button.addEventListener('click', () => post('/api/mode', { policy_mode: button.dataset.policy })));
-$('kev-radar').addEventListener('click', () => { $('inspect').open = true; });
+$('kev-radar').addEventListener('click', () => {
+  $('inspect').open = true;
+  $('inspect').scrollIntoView({block: 'start'});
+});
+document.querySelectorAll('[data-copy-command]').forEach(button => button.addEventListener('click', async () => {
+  const command = $(button.dataset.copyCommand);
+  try {
+    await navigator.clipboard.writeText(command.textContent.trim());
+    set('kev-copy-status', 'Copied. Paste into your terminal.');
+  } catch {
+    command.focus();
+    set('kev-copy-status', 'Select and copy the command above.');
+  }
+}));
 $('reconnect').addEventListener('click', () => post('/api/usb/reconnect'));
 $('silicon-info').addEventListener('click', () => $('silicon-modal').showModal());
 $('plug-mcp').addEventListener('click', () => { $('mcp-modal').showModal(); loadConnectors(); });

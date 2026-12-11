@@ -4,9 +4,9 @@ set -euo pipefail
 usage() {
     cat <<'USAGE'
 Usage:
-  scripts/signet-demo.sh --ui  [--usb PATH] [--expected-pubkey HEX] [--live] [--arrange-windows]
+  scripts/signet-demo.sh --ui  [--usb PATH] [--expected-pubkey HEX] [--live] [--kev-url URL] [--arrange-windows]
   scripts/signet-demo.sh --cli [--usb PATH] [--expected-pubkey HEX] [--live] [--arrange-windows]
-  scripts/signet-demo.sh --sim [--arrange-windows]
+  scripts/signet-demo.sh --sim [--kev-url URL] [--arrange-windows]
 
 Start offline by default. Use --live to load ~/.config/signet-live.env
 on the host. Open http://127.0.0.1:8787 and start with Push commit to GitHub.
@@ -140,6 +140,7 @@ usb=
 arrange=false
 pin=${SIGNET_EXPECTED_PUBKEY:-02a96c9621e9b07e640141563e477997edb8d25f6f65a4e968c92b2fb5fcf94a3b}
 live_args=()
+kev_args=()
 while (($#)); do
     case "$1" in
         --arrange-windows) arrange=true; shift ;;
@@ -154,6 +155,12 @@ while (($#)); do
         --live)
             if [[ $mode == --sim ]]; then usage >&2; exit 2; fi
             live_args=(--live); shift ;;
+        --kev-url)
+            if [[ $mode == --cli ]] || (($# < 2)) || [[ -z $2 || $2 == --* ]]; then
+                printf '%s\n' '--kev-url requires a URL and dashboard mode (--ui or --sim).' >&2
+                exit 2
+            fi
+            kev_args=(--kev-url "$2"); shift 2 ;;
         *) usage >&2; exit 2 ;;
     esac
 done
@@ -180,7 +187,7 @@ if [[ $arrange == true ]]; then
     arrange_windows || printf '%s\n' 'Warning: window arrangement failed; continuing demo startup.' >&2
 fi
 if [[ $mode != --cli ]]; then
-    exec "$proxy" serve --port 8787 --playground "$playground" "${approval[@]}" "${live_args[@]}"
+    exec "$proxy" serve --port 8787 --playground "$playground" "${approval[@]}" "${live_args[@]}" "${kev_args[@]}"
 fi
 
 # The script body below runs inside bubblewrap. The intent socket is its only

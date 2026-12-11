@@ -936,15 +936,20 @@ fn wait_for_serial(serial: &File, events: libc::c_short, deadline: Instant) -> i
 
 #[cfg(unix)]
 fn write_all_deadline(serial: &mut File, mut request: &[u8], deadline: Instant) -> io::Result<()> {
-    // Upstream xous-core usb-bao1x/src/hw.rs uses a single 64-byte `serial_rx` buffer
-    // shared between the USB IRQ handler and the userspace `IrqSerialRx` consumer.
-    // Pacing host->device writes to <=32-byte chunks with a 5 ms gap prevents back-to-back
-    // USB High-Speed bulk packets from overwriting `serial_rx` before Xous drains it.
-    const USB_CDC_SAFE_CHUNK: usize = 32;
+    // Keep a complete heartbeat in one short write. On Dabao, split Pings
+    // intermittently went unanswered while OLED telemetry was active.
+    // Continue pacing larger frames for the single shared Xous RX buffer.
+    const USB_CDC_SHORT_PACKET: usize = 64;
+    const USB_CDC_PACED_CHUNK: usize = 32;
     const USB_CDC_CHUNK_GAP: Duration = Duration::from_millis(5);
+    let chunk_size = if request.len() <= USB_CDC_SHORT_PACKET {
+        USB_CDC_SHORT_PACKET
+    } else {
+        USB_CDC_PACED_CHUNK
+    };
     while !request.is_empty() {
         wait_for_serial(serial, libc::POLLOUT, deadline)?;
-        let chunk = &request[..request.len().min(USB_CDC_SAFE_CHUNK)];
+        let chunk = &request[..request.len().min(chunk_size)];
         match serial.write(chunk) {
             Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
             Ok(count) => {

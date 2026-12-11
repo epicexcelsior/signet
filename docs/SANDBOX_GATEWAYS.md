@@ -48,10 +48,34 @@ Open the localhost URL printed by the server.
 
 Select **Run OpenCode Agent** and watch the activity trace. It names the current gateway request, the Kev check or reason for skipping it, and the signer decision. Open **Live terminal** in the Agent column to see the raw process stream. It follows the real child process output while it runs, with an 8 KiB cap per stream. Use **More tests & shell** to run a sandbox command and **Direct Bypass** to exercise the sandbox isolation probe. The isolation proof and host log appear under **How it works**. Text in the agent terminal is process output. Use the gateway trace, verified receipt and result link to confirm what occurred.
 
-1. Select **Smart (Kev)**, then open the **Kev** status link. The request path shows what submitted the action, the host's starting and requested tiers, the signer decision, and the result.
-2. With no `--kev-url`, the dashboard uses local rules inside `signet-proxy`. Open **More tests & shell** and select **Force Push** to see a local risk assessment. The $45 trap also demonstrates a separate signer policy increase.
-3. To demo model inference, start a [local Kev model server](https://github.com/jaredpalmer/kev#run-it-locally) on port 8009. Add `--kev-url http://127.0.0.1:8009` to the simulator launch above. Select **Push GitHub**, open the **Kev** status link, and look for **Service**, the reason, and the starting and requested tiers. Select **DENY**, then repeat in **Strict** and look for **Kev off**. The host can raise the requested tier. The signer applies its own policy and signs the denial. **Service unavailable** means the model response could not be used.
-4. Open **Audit Chain** after the decision. Verify the pinned signer and signed decision, then use the provider proof link if the action had a verified external effect. **SIMULATOR** identifies a simulated signer. **Scratch only** identifies a local Git result.
+#### Demo Kev with Dabao
+
+The original plan called for real model inference as optional advice. The host can raise the requested tier based on Kev's response. Dabao applies its own policy and signs the operator's decision.
+
+| Dashboard status | What it proves |
+| --- | --- |
+| **Local rules** | Signet ran deterministic host rules. No model was called. |
+| **Service answered** | Signet accepted a response from the configured endpoint. Check the serving terminal to confirm which model produced it. A test fixture can also return this status. |
+| **Unavailable · Review required** | No usable model answer arrived within the request deadline. The host asks for at least T2 review and preserves any higher tier. |
+| **Kev off · Strict** | The host skipped Kev and used its baseline policy. |
+
+The first adapter tests used local rules and a loopback fixture. The bench later ran actual Kev-0.8B inference in both simulator and USB Mission Control. On USB, the model said `allow` and Signet kept the T2 review floor. Dabao signed the operator's approval, and an independent GitHub API read confirmed the reviewed commit reached `main`. [Bench evidence](LAB_LOG.md#2026-12-11--local-kev-with-usb-mission-control)
+
+1. Keep the [Kev checkout](https://github.com/jaredpalmer/kev#run-it-locally) in a regular project directory. In that checkout, run the command under **How it works → Kev demo commands → Start Kev**. Wait for Kev to listen on port 8009. The pinned 0.8B model downloads its weights on first use and retains them in the Hugging Face cache.
+2. From the Signet checkout, copy **Rehearse in simulator** or **Start with Dabao**. The latter uses `/dev/ttyACM0` and the script's default signer pin unless you set `SIGNET_EXPECTED_PUBKEY`. Finish any existing review and stop the previous USB dashboard before starting another. Restart the dashboard after rebuilding the binary so bubblewrap can mount the current executable. These commands exercise a scratch Git repository. The per-session playground contains disposable Git and receipt data. Kev's source and weights persist across sessions.
+3. In **Smart (Kev)**, choose **Push GitHub** and open the Kev status link. Show the endpoint's assessment and requested tier. The model may keep the existing tier. Press **DENY** on the board, then show **Audit Chain** and the verified signed denial. The Git result remains blocked. In simulator mode the receipt belongs to the simulator.
+4. Switch to **Strict** and repeat the same push. **Kev off** and the same hardware review demonstrate that authorization works independently. If the model stalls during the demo, finish the active review and continue in Strict. Signet waits up to 1.5 seconds for a loopback Kev response before requiring review.
+
+Once the basic path is clear, **Run OpenCode Agent** shows the sandboxed workflow. Its first gateway call reads the issue, which does not need Kev. The later protected push is the point where model advice appears. Live terminal shows OpenCode output, and **How it works → Host log** shows Kev's normalized verdict or failure and the tier decision.
+
+To see the last Kev assessment in a terminal while the USB dashboard is running:
+
+```bash
+curl -fsS http://127.0.0.1:8787/api/state |
+  jq '.kev | {source, verdict: .reason, risk_percent, starting_tier: .floor, requested_tier: .tier}'
+```
+
+`KevLive` marks a service response. For the verified live push, the model said `allow`, Signet displayed a normalized risk score of 49/100, and the tier stayed T2. The score measures assessed risk. Model confidence and the raw response are absent from this view.
 
 For USB, use the already-wired Dabao running `signet --hw-all`. Stop other processes polling its USB serial port. Set `usb` to the Xous serial path and `pin` to the verified signer public key. Close the red toggle to arm and run `doctor`. [Signer and bench evidence](LAB_LOG.md#2026-12-09-pm--sprint-1-full-silicon-gate-passed-bench-all-smoke--signet---hw-all-over-usb-c)
 

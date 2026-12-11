@@ -987,6 +987,28 @@ fn busy_review_rejects_reconnect_and_mode_changes_and_kev_never_bypasses_review(
 }
 
 #[test]
+fn unavailable_kev_keeps_the_action_in_signed_review() {
+    // Hold the listener open without sending a response so the client hits its deadline.
+    let kev = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let f = Fixture::with_config(CockpitConfig {
+        kev_url: Some(format!("http://{}", kev.local_addr().unwrap())),
+        ..CockpitConfig::default()
+    });
+    f.trigger("x402-quote");
+    let pending = f.pending();
+    assert_eq!(pending["kev"]["source"], "FailClosed");
+    assert_eq!(pending["kev"]["floor"], "T0");
+    assert_eq!(pending["kev"]["tier"], "T2");
+    assert_eq!(pending["prompt"]["effective_tier"], "T2");
+    assert!(pending["receipt"].is_null());
+    f.input("PressDeny");
+    let denied = f.idle();
+    assert_eq!(denied["receipt"]["decision"], "DENY");
+    assert_eq!(denied["cumulative_spent_micro_usdc"], 0);
+    f.verify(&denied, 1);
+}
+
+#[test]
 fn simulator_serves_shared_oled_frames_for_idle_and_stop() {
     use signet_proto::{
         bit_sprites::BitAnimState,

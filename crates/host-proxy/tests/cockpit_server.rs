@@ -893,3 +893,202 @@ fn dashboard_reconnect_rejects_stale_generations_servers_and_revisions() {
 fn dashboard_external_proof_uses_only_trusted_https_hosts() {
     run_ui_regression("proof-links");
 }
+
+#[test]
+fn cockpit_metadata_modes_and_simulator_reconnect_are_strict_and_read_only() {
+    let f = Fixture::new();
+    let initial = f.get();
+    assert!(initial["ui_tick"].is_null());
+    assert_eq!(initial["policy_mode"], "strict");
+    assert_eq!(
+        initial["kev"],
+        json!({"status":"standby","risk_percent":0,
+        "tier":"T0","reason":"No active escalation"})
+    );
+    assert_eq!(initial["connectors"], json!([]));
+    let reconnected = f.post("/api/usb/reconnect", json!({}));
+    assert_eq!(reconnected["server_id"], initial["server_id"]);
+    assert!(reconnected["logs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|line| line == "Simulator link active"));
+    for mode in ["lease_kev", "strict"] {
+        assert_eq!(
+            f.post("/api/mode", json!({"policy_mode":mode}))["policy_mode"],
+            mode
+        );
+    }
+    for body in [
+        json!({"policy_mode":"allow_all"}),
+        json!({"policy_mode":"strict","extra":true}),
+        json!({}),
+        json!({"policy_mode":null}),
+    ] {
+        assert_eq!(f.request("POST", "/api/mode", body).0, 400);
+    }
+    assert_eq!(f.get()["policy_mode"], "strict");
+    let (code, _, inventory) = f.request("GET", "/api/connectors", Value::Null);
+    assert_eq!(code, 200);
+    assert_eq!(inventory["connectors"], json!([]));
+    for client in ["opencode", "claude", "cursor", "codex"] {
+        assert!(inventory["mcp_snippets"][client].is_object());
+    }
+    let templates = inventory["mcp_snippets"].to_string();
+    assert!(templates.contains("REPLACE_WITH_DABAO_PUBLIC_KEY"));
+    assert!(templates.contains("/absolute/path/to/trusted-mcp-server"));
+    assert!(!templates.contains("sim.key"));
+    assert_eq!(f.get()["audit"], initial["audit"]);
+    assert_eq!(f.get()["cumulative_spent_micro_usdc"], 0);
+}
+
+#[test]
+fn busy_review_rejects_reconnect_and_mode_changes_and_kev_never_bypasses_review() {
+    let f = Fixture::new();
+    f.post("/api/mode", json!({"policy_mode":"lease_kev"}));
+    f.trigger("hostile-lie");
+    let pending = f.pending();
+    assert_eq!(pending["kev"]["status"], "escalating");
+    assert_eq!(pending["kev"]["risk_percent"], 91);
+    assert_eq!(pending["prompt"]["effective_tier"], "T3");
+    assert!(pending["receipt"].is_null());
+    assert_eq!(f.request("POST", "/api/usb/reconnect", json!({})).0, 409);
+    assert_eq!(
+        f.request("POST", "/api/mode", json!({"policy_mode":"strict"}))
+            .0,
+        409
+    );
+    f.input("PressDeny");
+    let denied = f.idle();
+    assert_eq!(denied["receipt"]["decision"], "DENY");
+    assert_eq!(denied["cumulative_spent_micro_usdc"], 0);
+    f.trigger("git-push");
+    assert_eq!(f.pending()["kev"]["status"], "standby");
+    f.input("PressDeny");
+    f.idle();
+}
+
+#[test]
+fn served_sprites_match_every_offline_u32_row_and_animation_frame() {
+    let f = Fixture::new();
+    let (code, _, sprites) = f.request("GET", "/api/sprites", Value::Null);
+    assert_eq!(code, 200);
+    let fallback = host_proxy::cockpit::UI
+        .split("const BIT_SPRITES = ")
+        .nth(1)
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    assert_eq!(sprites, serde_json::from_str::<Value>(fallback).unwrap());
+    assert_eq!(sprites.as_object().unwrap().len(), 6);
+    for (name, count) in [
+        ("idle", 4),
+        ("review", 4),
+        ("t3_escalation", 2),
+        ("approved", 4),
+        ("denied", 3),
+        ("stopped", 2),
+    ] {
+        let frames = sprites[name].as_array().unwrap();
+        assert_eq!(frames.len(), count);
+        for rows in frames {
+            let rows = rows.as_array().unwrap();
+            assert_eq!(rows.len(), 32);
+            assert!(rows
+                .iter()
+                .all(|row| row.as_u64().is_some_and(|n| n <= u32::MAX as u64)));
+            assert!(rows.iter().any(|row| row != 0));
+        }
+    }
+}
+
+#[test]
+fn usb_reconnect_flushes_stale_pong_refreshes_hardware_and_fails_closed() {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    // A kernel PTY models USB; this test never opens a physical board.
+    let fd = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+    assert!(fd >= 0);
+    let mut master = unsafe { fs::File::from_raw_fd(fd) };
+    assert_eq!(unsafe { libc::grantpt(fd) }, 0);
+    assert_eq!(unsafe { libc::unlockpt(fd) }, 0);
+    let mut name = [0i8; 128];
+    assert_eq!(
+        unsafe { libc::ptsname_r(fd, name.as_mut_ptr(), name.len()) },
+        0
+    );
+    let path = unsafe { std::ffi::CStr::from_ptr(name.as_ptr()) }
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let _slave = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    let running = Arc::new(AtomicBool::new(true));
+    let active = running.clone();
+    let device = master.try_clone().unwrap();
+    let peer = thread::spawn(move || {
+        let mut reader = BufReader::new(device);
+        let mut first = true;
+        while active.load(Ordering::SeqCst) {
+            let mut poll = libc::pollfd {
+                fd: reader.get_ref().as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            if unsafe { libc::poll(&mut poll, 1, 50) } <= 0 {
+                continue;
+            }
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(
+                serde_json::from_str::<Value>(&line).unwrap()["frame"],
+                "ping"
+            );
+            let pong = json!({"frame":"pong","v":1,"armed":first,
+                "cumulative_spent_micro_usdc":if first {10_000} else {70_000},"device_ts_ms":42});
+            writeln!(reader.get_mut(), "{pong}").unwrap();
+            first = false;
+        }
+    });
+    let f = Fixture::with_config(CockpitConfig {
+        usb: Some(path),
+        ..CockpitConfig::default()
+    });
+    assert_eq!(f.get()["cumulative_spent_micro_usdc"], 10_000);
+    // A queued old Pong must not be mistaken for the new hardware reading.
+    writeln!(
+        master,
+        "{}",
+        json!({"frame":"pong","v":1,"armed":true,
+        "cumulative_spent_micro_usdc":999_999,"device_ts_ms":1})
+    )
+    .unwrap();
+    let refreshed = f.post("/api/usb/reconnect", json!({}));
+    assert_eq!(refreshed["device_connected"], true);
+    assert_eq!(refreshed["armed"], false);
+    assert_eq!(refreshed["cumulative_spent_micro_usdc"], 70_000);
+    assert_eq!(
+        f.request("POST", "/api/sim/input", json!({"input":"PressOk"}))
+            .0,
+        409
+    );
+    running.store(false, Ordering::SeqCst);
+    peer.join().unwrap();
+    drop(master);
+    let (code, _, failed) = f.request("POST", "/api/usb/reconnect", json!({}));
+    assert_eq!(code, 503);
+    assert_eq!(failed["device_connected"], false);
+    assert_eq!(failed["armed"], false);
+    assert_eq!(failed["cumulative_spent_micro_usdc"], 70_000);
+    assert!(failed["error"]
+        .as_str()
+        .unwrap()
+        .contains("USB reconnect failed"));
+}

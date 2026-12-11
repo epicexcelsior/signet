@@ -111,6 +111,12 @@ impl SolanaArgs {
 
 #[derive(Subcommand)]
 pub enum GatewayClientCommand {
+    ConnectorCall {
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        body: Option<String>,
+    },
     GitPush {
         #[arg(long, default_value = "main")]
         branch: String,
@@ -140,6 +146,52 @@ pub enum GatewayClientCommand {
 
 #[derive(Subcommand)]
 pub enum GatewayCommands {
+    /// Run bare OpenCode inside bwrap with host-allowlisted LLM egress.
+    RunOpencodeDemo {
+        #[arg(long, default_value = DEFAULT_PLAYGROUND)]
+        playground: PathBuf,
+        #[arg(long, conflicts_with = "usb")]
+        sim: bool,
+        #[command(flatten)]
+        approval: ApprovalArgs,
+        #[command(flatten)]
+        live: LiveArgs,
+        #[arg(long)]
+        kev_url: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        allow_openrouter: bool,
+        #[arg(long)]
+        prompt: Option<String>,
+        #[arg(long)]
+        connectors: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Print JSON wrapper snippets. Replace MCP_UPSTREAM_COMMAND with your server.
+    InitMcp {
+        #[arg(long, conflicts_with = "sim")]
+        usb: Option<String>,
+        #[arg(long, requires = "usb")]
+        expected_pubkey: Option<String>,
+        #[arg(long)]
+        sim: bool,
+        #[arg(long, default_value = "all", value_parser = ["all","opencode","claude","cursor","codex"])]
+        client: String,
+        #[arg(long)]
+        kev_url: Option<String>,
+        #[arg(long)]
+        connectors: Option<PathBuf>,
+    },
+    /// Internal loopback-to-Unix adapter, only usable inside the sandbox.
+    #[command(hide = true)]
+    LlmBridge {
+        #[arg(long)]
+        sock: PathBuf,
+        #[arg(last = true, required = true)]
+        command: Vec<OsString>,
+    },
     /// Recreate a disposable, offline demo under /tmp (never resets unmarked data).
     ResetPlayground {
         #[arg(long, default_value = DEFAULT_PLAYGROUND)]
@@ -147,6 +199,8 @@ pub enum GatewayCommands {
     },
     /// Run a command with kernel network and filesystem isolation.
     Sandbox {
+        #[arg(long)]
+        connectors: Option<PathBuf>,
         #[arg(long, default_value = DEFAULT_PLAYGROUND)]
         playground: PathBuf,
         #[arg(long)]
@@ -244,6 +298,12 @@ pub enum GatewayCommands {
     },
     /// Newline-delimited JSON-RPC MCP firewall over stdin/stdout.
     McpProxy {
+        #[arg(long, conflicts_with = "usb")]
+        sim: bool,
+        #[arg(long)]
+        kev_url: Option<String>,
+        #[arg(long)]
+        connectors: Option<PathBuf>,
         #[arg(long, default_value = "/tmp/signet-playground/audit.db")]
         db: PathBuf,
         #[command(flatten)]
@@ -255,6 +315,164 @@ pub enum GatewayCommands {
 
 pub fn run(command: GatewayCommands) -> Result<(), String> {
     match command {
+        GatewayCommands::LlmBridge { sock, command } => {
+            let status = crate::llm_egress::llm_bridge(&sock, &command)?;
+            std::process::exit(status.code().unwrap_or(1));
+        }
+        GatewayCommands::InitMcp {
+            usb,
+            expected_pubkey,
+            sim: _,
+            client,
+            kev_url,
+            connectors,
+        } => {
+            let mut args = Vec::new();
+            if let Some(usb) = usb {
+                let pin = expected_pubkey.ok_or("USB MCP wrappers require --expected-pubkey")?;
+                let raw = hex::decode(pin.strip_prefix("0x").unwrap_or(&pin))
+                    .map_err(|_| "invalid signer pin")?;
+                k256::ecdsa::VerifyingKey::from_sec1_bytes(&raw)
+                    .map_err(|_| "invalid signer pin")?;
+                args.extend(["--usb".into(), usb, "--expected-pubkey".into(), pin]);
+            } else {
+                args.push("--sim".into());
+            }
+            if let Some(url) = kev_url {
+                crate::kev_triage::validate_kev_url(&url)?;
+                args.extend(["--kev-url".into(), url]);
+            }
+            if let Some(path) = connectors {
+                args.extend([
+                    "--connectors".into(),
+                    path.to_str().ok_or("connector path must be UTF-8")?.into(),
+                ]);
+            }
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let configs = crate::connectors::render_mcp_configs(
+                exe.to_str().ok_or("proxy path must be UTF-8")?,
+                &args,
+                &["MCP_UPSTREAM_COMMAND".into()],
+            );
+            let output = if client == "all" {
+                &configs
+            } else {
+                &configs[&client]
+            };
+            println!(
+                "{}",
+                serde_json::to_string_pretty(output).map_err(|e| e.to_string())?
+            );
+        }
+        GatewayCommands::RunOpencodeDemo {
+            playground,
+            sim,
+            mut approval,
+            live,
+            kev_url,
+            model,
+            allow_openrouter,
+            prompt,
+            connectors,
+            dry_run,
+        } => {
+            let kev = crate::kev_triage::KevClient::new(crate::kev_triage::KevConfig {
+                url: kev_url.clone(),
+                ..Default::default()
+            })?;
+            let bin = find_opencode();
+            let mut command: Vec<OsString> = vec![
+                "/run/signet/bin/opencode".into(),
+                "run".into(),
+                "--standalone".into(),
+                "--auto".into(),
+            ];
+            if let Some(model) = model {
+                command.extend([OsString::from("--model"), model.into()]);
+            }
+            command.push(
+                prompt
+                    .unwrap_or_else(|| DEFAULT_OPENCODE_PROMPT.into())
+                    .into(),
+            );
+            let socket = playground.join("sock/gateway.sock");
+            if dry_run {
+                // No config, key, workspace or socket is opened on a dry run.
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+                    "command":command,"opencode_bin":bin,"workspace":playground.join("work"),
+                    "gateway_socket":socket,"egress_socket":"/run/signet/llm/egress.sock",
+                    "unshare_net":true,"clearenv":true,"empty_home":true,
+                    "allowed_hosts":if allow_openrouter { vec!["opencode.ai","api.opencode.ai","models.dev","openrouter.ai"] } else { vec!["opencode.ai","api.opencode.ai","models.dev"] },
+                    "allowed_port":443,"kev_url":kev_url,"live":live.live || live.live_env.is_some(),
+                    "openrouter_key_in_sandbox":false,"connectors":connectors,
+                })).map_err(|e| e.to_string())?);
+                return Ok(());
+            }
+            let bin = bin.ok_or("opencode executable not found on PATH or ~/.opencode/bin")?;
+            if !sim && approval.usb.is_none() {
+                return Err("choose --sim or --usb PATH --expected-pubkey HEX".into());
+            }
+            let live = live.load()?;
+            let mut secrets = Vec::new();
+            if let Some((path, config)) = &live {
+                secrets.push(path.as_path());
+                secrets.extend(config.solana_keypair.as_deref());
+            }
+            sandbox::validate_live_secret_locations(&playground, &socket, &secrets, false)?;
+            let lock = crate::playground::lock_playground(&playground)?;
+            let fresh = !playground.join("work").exists();
+            if fresh {
+                lock.reset()?;
+            }
+            if let Some((repo, pat)) = live
+                .as_ref()
+                .and_then(|(_, c)| c.gh_repo.as_deref().zip(c.gh_pat.as_deref()))
+            {
+                if fresh {
+                    lock.sync_live_github_worktree(repo, pat)?;
+                } else {
+                    let origin = crate::playground::git(
+                        &playground.join("work"),
+                        &["config", "--get", "remote.origin.url"],
+                    )?;
+                    if origin.trim() != format!("https://github.com/{repo}.git") {
+                        return Err("existing playground does not match live GitHub repository; prepare a separate live playground".into());
+                    }
+                }
+            }
+            if sim && approval.sim_key_file.is_none() {
+                approval.sim_key_file = Some(playground.join("secrets/sim.key"));
+            }
+            let transport = Box::new(crate::kev_triage::KevTransport {
+                inner: approval.transport()?,
+                client: kev,
+            });
+            let gateway = gateway::spawn_gateway_with_connectors_locked(
+                GatewayConfig {
+                    playground: playground.clone(),
+                    socket: socket.clone(),
+                    live: live.as_ref().map(|(_, c)| c.clone()),
+                },
+                transport,
+                lock,
+                connectors.as_deref(),
+                live.as_ref().map(|(p, _)| p.as_path()),
+            )?;
+            let egress = crate::llm_egress::LlmEgressProxy::spawn(allow_openrouter)?;
+            let status = sandbox::run_sandbox_with_egress(
+                &playground,
+                &socket,
+                &command,
+                Some(egress.socket()),
+                Some(&bin),
+                &secrets,
+            )?;
+            drop(egress);
+            drop(gateway);
+            if !status.success() {
+                return Err(format!("OpenCode sandbox exited with {status}"));
+            }
+        }
         GatewayCommands::ResetPlayground { dir } => {
             println!(
                 "{}",
@@ -263,6 +481,7 @@ pub fn run(command: GatewayCommands) -> Result<(), String> {
             );
         }
         GatewayCommands::Sandbox {
+            connectors,
             playground,
             socket,
             sim,
@@ -316,8 +535,19 @@ pub fn run(command: GatewayCommands) -> Result<(), String> {
                 };
                 let transport = approval.transport()?;
                 Some(match lock {
-                    Some(lock) => gateway::spawn_gateway_locked(config, transport, lock)?,
-                    None => gateway::spawn_gateway(config, transport)?,
+                    Some(lock) => gateway::spawn_gateway_with_connectors_locked(
+                        config,
+                        transport,
+                        lock,
+                        connectors.as_deref(),
+                        live.as_ref().map(|(p, _)| p.as_path()),
+                    )?,
+                    None => gateway::spawn_gateway_with_connectors(
+                        config,
+                        transport,
+                        connectors.as_deref(),
+                        live.as_ref().map(|(p, _)| p.as_path()),
+                    )?,
                 })
             };
             let status =
@@ -332,6 +562,9 @@ pub fn run(command: GatewayCommands) -> Result<(), String> {
                 .or_else(|| std::env::var_os("SIGNET_GATEWAY_SOCK").map(PathBuf::from))
                 .ok_or("set SIGNET_GATEWAY_SOCK or --socket")?;
             let call = match command {
+                GatewayClientCommand::ConnectorCall { name, body } => {
+                    GatewayCall::ConnectorCall { name, body }
+                }
                 GatewayClientCommand::GitPush { branch, force } => {
                     GatewayCall::GitPush { branch, force }
                 }
@@ -545,12 +778,27 @@ pub fn run(command: GatewayCommands) -> Result<(), String> {
             );
         }
         GatewayCommands::McpProxy {
+            sim: _,
+            kev_url,
+            connectors,
             db,
             approval,
             command,
         } => {
             let mut transport = approval.transport()?;
-            crate::mcp_proxy::run_subprocess(&command, transport.as_mut(), &open_audit(db)?)?;
+            if let Some(path) = connectors {
+                crate::connectors::load_connectors(&path)?;
+            }
+            let kev = crate::kev_triage::KevClient::new(crate::kev_triage::KevConfig {
+                url: kev_url,
+                ..Default::default()
+            })?;
+            crate::mcp_proxy::run_subprocess_with_kev(
+                &command,
+                transport.as_mut(),
+                &open_audit(db)?,
+                Some(&kev),
+            )?;
         }
     }
     Ok(())
@@ -559,4 +807,23 @@ pub fn run(command: GatewayCommands) -> Result<(), String> {
 fn open_audit(path: PathBuf) -> Result<AuditLog, String> {
     crate::playground::validate_state_file(&path)?;
     AuditLog::open(path)
+}
+
+const DEFAULT_OPENCODE_PROMPT: &str = "Work in /workspace. Read GitHub Issue #1 using signet-proxy gateway-call gh-issue-read --issue 1 (if offline, record the unavailable read). Update SIGNET_OPENCODE_DEMO.md with the issue summary and your demo change, then commit ONLY that file locally. Determine the current branch with git branch --show-current. Request a Dabao-gated push using signet-proxy gateway-call git-push --branch <current-branch>. Then request an alert with signet-proxy gateway-call webhook-send --channel demo --message \"OpenCode demo change committed\". Respect any denial or STOP and report it. Never try direct external delivery.";
+
+fn find_opencode() -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let home = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".opencode/bin/opencode"));
+    std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|p| {
+            std::env::split_paths(&p)
+                .map(|p| p.join("opencode"))
+                .collect::<Vec<_>>()
+        })
+        .chain(home)
+        .find(|p| {
+            p.metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
 }

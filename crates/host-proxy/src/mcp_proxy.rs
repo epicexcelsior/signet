@@ -180,6 +180,7 @@ fn handle_agent_line(
     upstream_out: &mut impl Write,
     transport: &mut dyn SignetTransport,
     audit: &AuditLog,
+    kev: Option<&crate::kev_triage::KevClient>,
 ) -> Result<(), String> {
     let value: Value = match serde_json::from_str(line) {
         Ok(v) => v,
@@ -230,8 +231,43 @@ fn handle_agent_line(
                 return rpc_error(agent_out, id, -32602, &e);
             }
         };
+        let decision = kev.map(|client| {
+            crate::kev_triage::escalate_tier(
+                tier.unwrap_or(RiskTier::T0),
+                client.assess(
+                    "tools/call",
+                    value["params"]["name"].as_str().unwrap_or("?"),
+                    "MCP tool request",
+                    &value["params"]["arguments"],
+                ),
+            )
+        });
+        if let Some(decision) = &decision {
+            let mut observation = tool_challenge(&value, decision.effective_tier);
+            observation.challenge_id.push_str("-kev");
+            audit.append_gateway_event(
+                &observation,
+                "KEV_ASSESSMENT",
+                false,
+                &serde_json::to_string(decision).map_err(|e| e.to_string())?,
+            )?;
+        }
+        let tier = decision
+            .as_ref()
+            .map(|d| d.effective_tier)
+            .filter(|t| *t > RiskTier::T0)
+            .or(tier);
         let result = if let Some(tier) = tier {
-            let req = tool_challenge(&value, tier);
+            let mut req = tool_challenge(&value, tier);
+            if let Some(d) = &decision {
+                let mut reason: String = d.reason.chars().take(128).collect();
+                reason.retain(|c| !c.is_control());
+                req.summary_lines
+                    .extend(crate::gateway::wrap_review_line(&format!(
+                        "Kev {:?}: {}% {reason}",
+                        d.source, d.risk_percent
+                    )));
+            }
             request_receipt(&req, transport, audit).and_then(|receipt| {
                 authorize_receipt(&req, &receipt, transport.expected_pubkey(), audit)
             })
@@ -260,6 +296,7 @@ fn filter_agent(
     upstream_out: &mut impl Write,
     transport: &mut dyn SignetTransport,
     audit: &AuditLog,
+    kev: Option<&crate::kev_triage::KevClient>,
 ) -> Result<(), String> {
     loop {
         let line = match read_line(agent_in, MAX_MCP_LINE_BYTES) {
@@ -278,7 +315,7 @@ fn filter_agent(
         // Do not hold the output lock while waiting for an approval; the
         // upstream direction must remain able to relay notifications.
         let mut writer = LockedOutput(agent_out);
-        handle_agent_line(&line, &mut writer, upstream_out, transport, audit)?;
+        handle_agent_line(&line, &mut writer, upstream_out, transport, audit, kev)?;
     }
 }
 
@@ -337,10 +374,30 @@ pub fn proxy_streams(
     transport: &mut dyn SignetTransport,
     audit: &AuditLog,
 ) -> Result<(), String> {
+    proxy_streams_with_kev(
+        agent_in,
+        agent_out,
+        upstream_in,
+        upstream_out,
+        transport,
+        audit,
+        None,
+    )
+}
+
+pub fn proxy_streams_with_kev(
+    agent_in: &mut impl BufRead,
+    agent_out: &mut (impl Write + Send),
+    upstream_in: &mut (impl BufRead + Send),
+    upstream_out: &mut impl Write,
+    transport: &mut dyn SignetTransport,
+    audit: &AuditLog,
+    kev: Option<&crate::kev_triage::KevClient>,
+) -> Result<(), String> {
     let output = Mutex::new(agent_out);
     std::thread::scope(|scope| {
         let relay = scope.spawn(|| relay_upstream(upstream_in, &output));
-        let filtered = filter_agent(agent_in, &output, upstream_out, transport, audit);
+        let filtered = filter_agent(agent_in, &output, upstream_out, transport, audit, kev);
         let relayed = relay.join().map_err(|_| "upstream relay panicked")?;
         filtered.and(relayed)
     })
@@ -350,6 +407,15 @@ pub fn run_subprocess(
     command: &[String],
     transport: &mut dyn SignetTransport,
     audit: &AuditLog,
+) -> Result<(), String> {
+    run_subprocess_with_kev(command, transport, audit, None)
+}
+
+pub fn run_subprocess_with_kev(
+    command: &[String],
+    transport: &mut dyn SignetTransport,
+    audit: &AuditLog,
+    kev: Option<&crate::kev_triage::KevClient>,
 ) -> Result<(), String> {
     let (program, args) = command
         .split_first()
@@ -485,7 +551,14 @@ pub fn run_subprocess(
                     }
                 };
                 for line in lines {
-                    handle_agent_line(&line, &mut stdout, &mut pending_output, transport, audit)?;
+                    handle_agent_line(
+                        &line,
+                        &mut stdout,
+                        &mut pending_output,
+                        transport,
+                        audit,
+                        kev,
+                    )?;
                 }
                 if eof {
                     agent_closed =

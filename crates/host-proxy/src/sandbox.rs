@@ -37,6 +37,59 @@ fn sandbox_command_with_secrets(
     command: &[OsString],
     secrets: &[&Path],
 ) -> Result<Command, String> {
+    sandbox_command_options(
+        playground,
+        socket,
+        exe,
+        home,
+        command,
+        SandboxOptions {
+            secrets,
+            llm_sock: None,
+            opencode_bin: None,
+        },
+    )
+}
+
+#[derive(Default)]
+struct SandboxOptions<'a> {
+    secrets: &'a [&'a Path],
+    llm_sock: Option<&'a Path>,
+    opencode_bin: Option<&'a Path>,
+}
+
+pub fn sandbox_command_with_egress(
+    playground: &Path,
+    socket: &Path,
+    exe: &Path,
+    home: &Path,
+    command: &[OsString],
+    llm_sock: Option<&Path>,
+    opencode_bin: Option<&Path>,
+) -> Result<Command, String> {
+    sandbox_command_options(
+        playground,
+        socket,
+        exe,
+        home,
+        command,
+        SandboxOptions {
+            secrets: &[],
+            llm_sock,
+            opencode_bin,
+        },
+    )
+}
+
+fn sandbox_command_options(
+    playground: &Path,
+    socket: &Path,
+    exe: &Path,
+    home: &Path,
+    command: &[OsString],
+    options: SandboxOptions<'_>,
+) -> Result<Command, String> {
+    let secrets = options.secrets;
     if command.is_empty() {
         return Err("sandbox requires a command after --".into());
     }
@@ -127,7 +180,7 @@ fn sandbox_command_with_secrets(
         }
     }
     cmd.arg("--bind")
-        .arg(work)
+        .arg(&work)
         .arg("/workspace")
         .args(["--chdir", "/workspace"]);
     for entry in fs::read_dir(playground.join("work")).map_err(|e| e.to_string())? {
@@ -141,6 +194,29 @@ fn sandbox_command_with_secrets(
             cmd.args(["--ro-bind", "/dev/null"])
                 .arg(Path::new("/workspace").join(name));
         }
+    }
+    if let Some(llm_sock) = options.llm_sock {
+        crate::llm_egress::validate_socket(llm_sock)?;
+        let parent = llm_sock.parent().ok_or("missing LLM socket parent")?;
+        if parent == sock_dir || parent.starts_with(&work) {
+            return Err(
+                "LLM mount must be separate from workspace and gateway socket directory".into(),
+            );
+        }
+        if secrets.iter().any(|secret| secret.starts_with(parent)) {
+            return Err("LLM mount must not contain credentials".into());
+        }
+        cmd.arg("--ro-bind").arg(parent).arg("/run/signet/llm");
+    }
+    if let Some(bin) = options.opencode_bin {
+        let bin = fs::canonicalize(bin).map_err(|e| e.to_string())?;
+        let meta = fs::metadata(&bin).map_err(|e| e.to_string())?;
+        if !meta.is_file() || meta.permissions().mode() & 0o111 == 0 {
+            return Err("OpenCode must be an executable regular file".into());
+        }
+        cmd.arg("--ro-bind")
+            .arg(bin)
+            .arg("/run/signet/bin/opencode");
     }
     cmd.arg("--bind")
         .arg(sock_dir)
@@ -176,8 +252,17 @@ fn sandbox_command_with_secrets(
             "GIT_CONFIG_GLOBAL",
             "/dev/null",
             "--",
-        ])
-        .args(command);
+        ]);
+    if options.llm_sock.is_some() {
+        cmd.args([
+            "/run/signet/bin/signet-proxy",
+            "llm-bridge",
+            "--sock",
+            "/run/signet/llm/egress.sock",
+            "--",
+        ]);
+    }
+    cmd.args(command);
     Ok(cmd)
 }
 
@@ -231,6 +316,32 @@ pub(crate) fn run_sandbox_with_secrets(
         Path::new(&home),
         command,
         secrets,
+    )?
+    .status()
+    .map_err(|e| format!("sandbox launch failed: {e}"))
+}
+
+/// Opt-in egress path; the existing sandbox API retains its original behavior.
+pub fn run_sandbox_with_egress(
+    playground: &Path,
+    socket: &Path,
+    command: &[OsString],
+    llm_sock: Option<&Path>,
+    opencode_bin: Option<&Path>,
+    secrets: &[&Path],
+) -> Result<ExitStatus, String> {
+    let home = std::env::var_os("HOME").ok_or("HOME is missing")?;
+    sandbox_command_options(
+        playground,
+        socket,
+        &std::env::current_exe().map_err(|e| e.to_string())?,
+        Path::new(&home),
+        command,
+        SandboxOptions {
+            secrets,
+            llm_sock,
+            opencode_bin,
+        },
     )?
     .status()
     .map_err(|e| format!("sandbox launch failed: {e}"))

@@ -324,6 +324,21 @@ fn http_response(status: &str, body: &str) -> String {
 }
 
 #[test]
+fn kev_allow_is_advice_even_when_it_wins_with_a_minority_of_votes() {
+    let assessment = host_proxy::kev_triage::parse_assessment(
+        br#"{"answers":{"risk":{"score":1.0538},"verdict":{"choice":"allow","probabilities":{"allow":0.344,"review":0.2951,"escalate":0.1995,"block":0.1613}}}}"#,
+    )
+    .unwrap();
+    assert_eq!(assessment.suggested_tier, RiskTier::T2);
+    let decision = escalate_tier(RiskTier::T3, Ok(assessment));
+    assert_eq!(decision.verdict.as_deref(), Some("allow"));
+    assert_eq!(decision.choice_probability, Some(0.344));
+    assert_eq!(decision.risk_percent, 53);
+    assert_eq!(decision.effective_tier, RiskTier::T3);
+    assert!(decision.reason.contains("34.4% choice probability"));
+}
+
+#[test]
 fn kev_live_mock_native_and_adapter_formats_raise_only() {
     for body in [
         r#"{"risk_score":0.95,"verdict":"escalate","reason":"credential exposure"}"#,
@@ -352,6 +367,8 @@ fn kev_live_mock_native_and_adapter_formats_raise_only() {
                 suggested_tier,
                 reason: "allow".into(),
                 source: KevSource::KevLive,
+                verdict: Some("allow".into()),
+                choice_probability: None,
             };
             assert_eq!(
                 escalate_tier(floor, Ok(a)).effective_tier,

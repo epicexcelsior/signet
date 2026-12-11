@@ -780,7 +780,7 @@ impl SignetTransport for BrowserTransport<'_> {
                     Some("x402") => "Authorize x402 payment",
                     _ => "Protected action",
                 };
-                client.assess("cockpit", action, "", &json!({"action_hash": hex::encode(req.action_hash), "floor": initial_tier.as_str()}))
+                client.assess(action, "cockpit", "", &json!({"action_hash": hex::encode(req.action_hash), "floor": initial_tier.as_str()}))
             } else {
                 let action = req.challenge_id.split_once('-').map_or("cockpit", |(kind, _)| kind);
                 Ok(kev_triage::evaluate_offline(action, "", &req.summary_lines.join(" | ")))
@@ -796,6 +796,8 @@ impl SignetTransport for BrowserTransport<'_> {
             state.kev = json!({
                 "status": if decision.effective_tier > initial_tier { "escalating" } else { "assessed" },
                 "risk_percent": decision.risk_percent,
+                "verdict": decision.verdict,
+                "choice_probability": decision.choice_probability,
                 "floor": initial_tier.as_str(),
                 "tier": decision.effective_tier.as_str(),
                 "reason": decision.reason,

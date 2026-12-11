@@ -36,6 +36,8 @@ pub struct KevAssessment {
     pub suggested_tier: RiskTier,
     pub reason: String,
     pub source: KevSource,
+    pub verdict: Option<String>,
+    pub choice_probability: Option<f64>,
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct KevDecision {
@@ -43,6 +45,8 @@ pub struct KevDecision {
     pub risk_percent: u8,
     pub reason: String,
     pub source: KevSource,
+    pub verdict: Option<String>,
+    pub choice_probability: Option<f64>,
 }
 pub fn escalate_tier(
     deterministic_floor: RiskTier,
@@ -54,12 +58,16 @@ pub fn escalate_tier(
             risk_percent: a.risk_percent,
             reason: a.reason,
             source: a.source,
+            verdict: a.verdict,
+            choice_probability: a.choice_probability,
         },
         Err(e) => KevDecision {
             effective_tier: deterministic_floor.max(RiskTier::T2),
             risk_percent: 100,
             reason: format!("Kev failed closed: {e}"),
             source: KevSource::FailClosed,
+            verdict: None,
+            choice_probability: None,
         },
     }
 }
@@ -120,6 +128,8 @@ pub fn evaluate_offline(tool: &str, command: &str, summary: &str) -> KevAssessme
         suggested_tier,
         reason: reason.into(),
         source: KevSource::OfflineDeterministic,
+        verdict: None,
+        choice_probability: None,
     }
 }
 
@@ -402,9 +412,18 @@ pub fn parse_assessment(bytes: &[u8]) -> Result<KevAssessment, String> {
         50..=79 => RiskTier::T2,
         _ => RiskTier::T3,
     };
+    // Kev answers the choice and ordinal risk questions independently.
+    let choice_probability = native
+        .and_then(|answers| answers["verdict"]["probabilities"][verdict].as_f64())
+        .filter(|p| (0.0..=1.0).contains(p));
     let reason = match value.get("reason") {
         Some(Value::String(reason)) if !reason.is_empty() && reason.len() <= 512 => reason.clone(),
-        None if native.is_some() => format!("Kev native verdict: {verdict}"),
+        None if native.is_some() => {
+            let weight = choice_probability
+                .map(|p| format!(" ({:.1}% choice probability)", p * 100.0))
+                .unwrap_or_default();
+            format!("Model advice: {verdict}{weight} · risk {risk_percent}/100")
+        }
         _ => return Err("missing or invalid Kev reason".into()),
     };
     Ok(KevAssessment {
@@ -412,6 +431,8 @@ pub fn parse_assessment(bytes: &[u8]) -> Result<KevAssessment, String> {
         suggested_tier: score_tier.max(verdict_tier),
         reason,
         source: KevSource::KevLive,
+        verdict: Some(verdict.into()),
+        choice_probability,
     })
 }
 

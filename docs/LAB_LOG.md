@@ -19,6 +19,18 @@ Current engineering evidence belongs here. Earlier observations, commands and da
 - In `esp32c6-bridge`, `cargo build --release --locked` and the same command with `--features uart-relay` passed, along with nine standalone framing tests and seven host BLE tests using simulated peers. [Dabao pin and BIO blockers](../esp32c6-bridge/README.md)
 - OpenSCAD rendered the enclosure and wafer. STEP extraction reproduced the saved measurements. [CAD evidence and outstanding fit checks](../cad/VALIDATION.md)
 
+## December 11 late USB bench session
+
+**LIVE ON SILICON.** Bit showed ARMED while Linux reported boot1 (6196). After sync and unmount, a UDisks mount probe failed to read the stale volume and Linux enumerated Xous (6197). The first 3000 ms doctor timed out (exit 1). A fresh run timed out at 11. A short host drain experiment also failed and was removed. With the original release binary, `python3 scripts/serial_peek.py --seconds 3` followed immediately by the [20-process test](SANDBOX_GATEWAYS.md#flash-and-test-fresh-starts) passed 20/20 (exit 0, zero spend). Cold-start reliability remains open. The running firmware revision was not independently identified.
+
+The [local rehearsal](SANDBOX_GATEWAYS.md#rehearse-locally-with-physical-review) started in USB mode. Local Kev returned allow for a dashboard Git push. Mission Control retained T2 and the board streamed review frames. The review expired. `verify-log` with the recorded HMV91R signer pin and `--expected-min-rows 1` verified one signed TIMEOUT (exit 0). The scratch remote retained only main, the protected head matched baseline and spend stayed at zero.
+
+## December 12 — Kev and STOP
+
+- **LIVE ON SILICON.** The USB dashboard reported an unsigned KILL_SWITCH for a T3 force push. The previous host surfaced a signature parsing error. `verify-log` verified five other pinned entries (exit 0). The STOP response cannot authenticate a physical switch event.
+- **COMPILED / SIMULATED.** Replaying that action hash against local Kev-0.8B reproduced allow (34.4% choice probability, risk 53/100). Correcting the action and tool fields yielded escalate (31.3%, risk 68/100). T3 held in both cases. A separate simulator force push with live Kev ended in DENY and an unchanged local Git head. The locked release build and offline `./scripts/check_all.sh` passed (exit 0, 161 tests), including unsigned STOP rejection.
+- **LIVE ON SILICON.** The rebuilt dashboard launch timed out on its first doctor (exit 1). After a three-second passive read the launcher passed doctor and Mission Control showed USB armed and idle. Cold-start reliability and physical confirmation of the revised STOP message remain open.
+
 ## Next physical evidence
 
 **PENDING ON SILICON.** Full matched-image ACL/USB update, repeated fresh USB starts, attacker-process keystore checks, OLED dial/DENY/STOP sweep, and one uninterrupted OpenCode → Kev → Dabao → independently verified GitHub run. Simulator and Linux PTY tests do not close these gates. Use the [Saturday check](SANDBOX_GATEWAYS.md#saturday-silicon-check) and record actual commands, exit codes, signer pin, reviewed commit, audit head and independent result here.

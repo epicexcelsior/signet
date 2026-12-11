@@ -766,6 +766,18 @@ fn assert_all_killed(f: &Fixture, transport: &mut dyn SignetTransport) {
 }
 
 #[test]
+fn unsigned_stop_explains_the_block_without_authenticating_it() {
+    let req = gateway::challenge("git", b"stop", RiskTier::T3, vec!["review".into()]);
+    let signer = LocalSigner::generate();
+    let mut stop = sign(&signer, &req, Decision::KillSwitch);
+    stop.signature.clear();
+    let audit = AuditLog::open_in_memory().unwrap();
+    let error =
+        gateway::authorize_receipt(&req, &stop, Some(&stop.signer_pubkey), &audit).unwrap_err();
+    assert!(error.contains("unsigned KILL_SWITCH"), "{error}");
+}
+
+#[test]
 fn disarmed_mock_policy_blocks_all_three_gateways() {
     let f = Fixture::new();
     let mut transport = MockTuiTransport::new(

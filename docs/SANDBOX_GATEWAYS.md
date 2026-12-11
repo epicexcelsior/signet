@@ -72,10 +72,12 @@ To see the last Kev assessment in a terminal while the USB dashboard is running:
 
 ```bash
 curl -fsS http://127.0.0.1:8787/api/state |
-  jq '.kev | {source, verdict: .reason, risk_percent, starting_tier: .floor, requested_tier: .tier}'
+  jq '.kev | {source, verdict, choice_probability, risk_percent, starting_tier: .floor, requested_tier: .tier}'
 ```
 
-`KevLive` marks a service response. For the verified live push, the model said `allow`, Signet displayed a normalized risk score of 49/100, and the tier stayed T2. This is a risk score, not model confidence.
+`KevLive` marks a service response. Read `verdict` as model advice. Native Kev answers two independent questions. The choice with the highest probability wins, even below 50%. The risk score is an ordinal rating from 0 to 2, multiplied by 50 and rounded up. Signet takes the highest tier required by the choice, score and policy floor. An `allow` answer cannot lower a force push below T3. Only a verified, matching physical approval can release that push.
+
+An unsigned `KILL_SWITCH` blocks the request. The host records the rejection as an unverified gateway event. It contributes no signed audit row. Re-arm the device and request a fresh review when ready.
 
 For USB, use the already-wired Dabao running `signet --hw-all`. Stop other processes polling its USB serial port. Set `usb` to the Xous serial path and `pin` to the verified signer public key. Close the red toggle to arm and run `doctor`. [Signer and bench evidence](archive/LAB_LOG_BRINGUP_2026_12.md#2026-12-09-pm--sprint-1-full-silicon-gate-passed-bench-all-smoke--signet---hw-all-over-usb-c)
 
@@ -257,33 +259,42 @@ CARGO_NET_OFFLINE=true ./scripts/flash_dabao.sh signet --hw-all --full
 Wait for the helper to finish syncing and confirm unmount. If BAOCHIP remounts, sync and unmount again. Only then press PROG. Confirm Bit appears and close the toggle to ARMED. With OLED telemetry running, test 20 fresh processes without retries.
 
 ```bash
-proxy=./target/release/signet-proxy
-usb=/dev/ttyACM0
-pin=02a96c9621e9b07e640141563e477997edb8d25f6f65a4e968c92b2fb5fcf94a3b
 (
   set -e
-  lsusb -d 1d50:6197
   for i in {1..20}; do
     printf '%02d ' "$i"
-    "$proxy" doctor --usb "$usb" --timeout-ms 3000
+    ./target/release/signet-proxy doctor --usb /dev/ttyACM0 --timeout-ms 3000
   done
   echo '20/20 armed'
 )
 ```
 
-Stop on any timeout, missing display, disarmed reading or unexpected spend change. A heartbeat does not verify the signer or prove rejection of a second process. Keep the separate [keystore bench check](../scripts/patches/README.md) open until measured.
+If doctor reports boot1 (6196), check that BAOCHIP is safely unmounted after sync. Press PROG once if the display is blank. If Bit is already running, use `sudo usbreset 1d50:6196` and confirm `lsusb -d 1d50:6197` before restarting the test. Stop on any timeout, missing display, disarmed reading or unexpected spend change. A heartbeat does not verify the signer or prove rejection of a second process. Keep the separate [keystore bench check](../scripts/patches/README.md) open until measured.
+
+### Rehearse locally with physical review
+
+With Kev running on port 8009, use this self-contained command from the Signet root. It checks the board, pins the recorded signer and starts Mission Control with disposable Git state.
+
+```bash
+./scripts/signet-demo.sh --ui --usb /dev/ttyACM0 --kev-url http://127.0.0.1:8009
+```
+
+Open [Mission Control](http://127.0.0.1:8787). Request a Git push and press DENY on Dabao. Confirm the signed denial and unchanged scratch branch. Stop the server with Ctrl+C before another USB test.
 
 ### Prove one agent push
 
-In another terminal from the Signet root, start the existing Kev checkout and wait for port 8009.
+Check `curl -fsS http://127.0.0.1:8009/v1/models` for `kev-latest`. If Kev is offline, start the existing checkout in another terminal from the Signet root and wait for port 8009.
 
 ```bash
 (cd ../kev && OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 uv run --locked --no-dev --extra serve python -m kev.serve --run jaredpalmer/kev-0.8b@v1.0 --device cpu --port 8009)
 ```
 
-Back in the first shell, use a fresh playground. Open [Mission Control](http://127.0.0.1:8787) after startup. Confirm live GitHub synchronization and the disposable repository, select **Smart (Kev)**, then **Run OpenCode Agent**.
+From the Signet root, paste the entire block into one Bash shell. Keep that shell for the remaining commands. Open [Mission Control](http://127.0.0.1:8787) after startup. Confirm live GitHub synchronization and the disposable repository, select **Smart (Kev)**, then **Run OpenCode Agent**.
 
 ```bash
+proxy=./target/release/signet-proxy
+usb=/dev/ttyACM0
+pin=02a96c9621e9b07e640141563e477997edb8d25f6f65a4e968c92b2fb5fcf94a3b
 demo=$(mktemp -d /tmp/signet-saturday.XXXXXX)
 api=http://127.0.0.1:8787/api/state
 "$proxy" serve --usb "$usb" --expected-pubkey "$pin" --playground "$demo" \

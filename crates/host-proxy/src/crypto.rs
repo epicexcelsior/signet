@@ -90,6 +90,9 @@ pub fn verify_receipt(
     if expected_pubkey.is_some_and(|key| receipt.signer_pubkey.as_slice() != key) {
         return Err("receipt signer does not match the pinned public key".into());
     }
+    if receipt.decision == signet_proto::Decision::KillSwitch && receipt.signature.is_empty() {
+        return Err("Blocked by STOP (unsigned KILL_SWITCH). No signed approval issued.".into());
+    }
     let vk = VerifyingKey::from_sec1_bytes(&receipt.signer_pubkey)
         .map_err(|e| format!("invalid signer_pubkey SEC1 bytes: {e}"))?;
     let sig = Signature::from_slice(&receipt.signature)

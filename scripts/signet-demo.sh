@@ -4,13 +4,124 @@ set -euo pipefail
 usage() {
     cat <<'USAGE'
 Usage:
-  scripts/signet-demo.sh --ui  [--usb PATH] [--expected-pubkey HEX] [--live]
-  scripts/signet-demo.sh --cli [--usb PATH] [--expected-pubkey HEX] [--live]
-  scripts/signet-demo.sh --sim
+  scripts/signet-demo.sh --ui  [--usb PATH] [--expected-pubkey HEX] [--live] [--arrange-windows]
+  scripts/signet-demo.sh --cli [--usb PATH] [--expected-pubkey HEX] [--live] [--arrange-windows]
+  scripts/signet-demo.sh --sim [--arrange-windows]
 
 Start offline by default. Use --live to load ~/.config/signet-live.env
 on the host. Open http://127.0.0.1:8787 and start with Push commit to GitHub.
+--arrange-windows asks before opening and arranging dedicated demo windows.
+Supports Hyprland, Sway, X11 (wmctrl), then tmux; otherwise prints manual steps.
 USAGE
+}
+
+# Only dedicated demo windows are selected; never use the active window selector.
+arrange_windows() {
+    local answer backend tag browser terminal candidate geometry x y width height half left right attempt
+    if [[ ! -t 0 ]]; then
+        printf '%s\n' 'Skipping window arrangement.'
+        return 0
+    fi
+    read -r -p 'Arrange demo windows side-by-side now? [y/N] ' answer || answer=
+    case "$answer" in
+        y|Y|yes|YES) ;;
+        *) printf '%s\n' 'Skipping window arrangement.'; return 0 ;;
+    esac
+    if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && command -v hyprctl >/dev/null; then
+        backend=hyprland
+    elif [[ -n ${SWAYSOCK:-} ]] && command -v swaymsg >/dev/null; then
+        backend=sway
+    elif [[ -n ${DISPLAY:-} ]] && command -v wmctrl >/dev/null; then
+        backend=x11
+    elif [[ -n ${TMUX:-} ]] && command -v tmux >/dev/null; then
+        backend=tmux
+    else
+        manual_arrangement
+        return 0
+    fi
+    if [[ $backend == tmux ]]; then
+        command -v xdg-open >/dev/null || return 1
+        xdg-open http://127.0.0.1:8787 >/dev/null 2>&1 &
+        left=$(tmux new-window -d -P -F '#{pane_id}' -n Signet -c "$repo_dir") || return 1
+        tmux send-keys -t "$left" -l 'printf "%s\n" "Mission Control: http://127.0.0.1:8787 (opened in browser)"' || return 1
+        tmux send-keys -t "$left" Enter || return 1
+        tmux split-window -h -t "$left" -c "$repo_dir" /bin/bash -c "$terminal_ready" signet-terminal "$sandbox_command" || return 1
+        printf '%s\n' 'Created Signet tmux window; select it for the sandbox command below.'
+        manual_arrangement
+        return 0
+    fi
+    browser=
+    for candidate in chromium chromium-browser google-chrome; do
+        if command -v "$candidate" >/dev/null; then browser=$candidate; break; fi
+    done
+    terminal=
+    for candidate in foot kitty xterm; do
+        if command -v "$candidate" >/dev/null; then terminal=$candidate; break; fi
+    done
+    if [[ -z $browser || -z $terminal ]]; then
+        printf '%s\n' 'Warning: arrangement needs Chromium/Chrome and foot, kitty, or xterm.' >&2
+        manual_arrangement
+        return 0
+    fi
+    tag="signet-demo-$$"
+    case "$backend" in
+        hyprland) geometry=$(hyprctl -j monitors | python3 -c 'import json,sys; m=next(m for m in json.load(sys.stdin) if m["focused"]); print(m["x"],m["y"],int(m["width"]/m["scale"]),int(m["height"]/m["scale"]))') || return 1 ;;
+        sway) geometry=$(swaymsg -t get_workspaces -r | python3 -c 'import json,sys; r=next(m for m in json.load(sys.stdin) if m["focused"])["rect"]; print(r["x"],r["y"],r["width"],r["height"])') || return 1 ;;
+        x11) geometry=$(wmctrl -d | python3 -c 'import sys; s=next(s for s in sys.stdin if " * " in s).split(); i=s.index("WA:"); print(*s[i+1].split(","),*s[i+2].split("x"))') || return 1 ;;
+    esac
+    read -r x y width height < <(printf '%s\n' "$geometry")
+    [[ $x =~ ^-?[0-9]+$ && $y =~ ^-?[0-9]+$ && $width =~ ^[0-9]+$ && $height =~ ^[0-9]+$ ]] || return 1
+    half=$((width / 2))
+    # A separate profile prevents Chromium from reusing an unrelated browser window.
+    "$browser" --user-data-dir="$playground/browser" --class="$tag" --app=http://127.0.0.1:8787 >/dev/null 2>&1 &
+    case "$terminal" in
+        foot) foot --app-id="$tag-terminal" --title="$tag-terminal" --working-directory="$repo_dir" /bin/bash -c "$terminal_ready" signet-terminal "$sandbox_command" >/dev/null 2>&1 & ;;
+        kitty) kitty --class "$tag-terminal" --title "$tag-terminal" --directory "$repo_dir" /bin/bash -c "$terminal_ready" signet-terminal "$sandbox_command" >/dev/null 2>&1 & ;;
+        xterm) xterm -class "$tag-terminal" -title "$tag-terminal" -e /bin/bash -c "$terminal_ready" signet-terminal "$sandbox_command" >/dev/null 2>&1 & ;;
+    esac
+    # Wait only for our newly launched windows; no global layout changes.
+    for ((attempt=0; attempt<30; attempt++)); do
+        case "$backend" in
+            hyprland) geometry=$(hyprctl -j clients | python3 -c 'import json,sys; t=sys.argv[1]; c=json.load(sys.stdin); print(*(next((w["address"] for w in c if w["class"]==s), "") for s in (t,t+"-terminal")))' "$tag") || return 1 ;;
+            sway) geometry=$(swaymsg -t get_tree -r | python3 -c 'import json,sys; t=sys.argv[1]
+def walk(n):
+ yield n
+ for c in n.get("nodes",[])+n.get("floating_nodes",[]): yield from walk(c)
+c=list(walk(json.load(sys.stdin))); print(*(next((w["id"] for w in c if w.get("app_id")==s or w.get("window_properties",{}).get("class")==s), "") for s in (t,t+"-terminal")))' "$tag") || return 1 ;;
+            x11) geometry=$(wmctrl -lx | python3 -c 'import sys; t=sys.argv[1].lower(); c=[s.split() for s in sys.stdin]; print(*(next((w[0] for w in c if s in w[2].lower().split(".")), "") for s in (t,t+"-terminal")))' "$tag") || return 1 ;;
+        esac
+        read -r left right < <(printf '%s\n' "$geometry")
+        if [[ -n $left && -n $right ]]; then break; fi
+        sleep 0.1
+    done
+    [[ -n $left && -n $right ]] || return 1
+    case "$backend" in
+        hyprland)
+            hyprctl dispatch setfloating "address:$left" && hyprctl dispatch setfloating "address:$right" &&
+            hyprctl dispatch resizewindowpixel "exact $half $height,address:$left" &&
+            hyprctl dispatch resizewindowpixel "exact $half $height,address:$right" &&
+            hyprctl dispatch movewindowpixel "exact $x $y,address:$left" &&
+            hyprctl dispatch movewindowpixel "exact $((x + half)) $y,address:$right" || return 1 ;;
+        sway)
+            swaymsg "[con_id=$left] floating enable, resize set width $half px height $height px, move position $x px $y px" &&
+            swaymsg "[con_id=$right] floating enable, resize set width $half px height $height px, move position $((x + half)) px $y px" || return 1 ;;
+        x11)
+            wmctrl -ir "$left" -b remove,maximized_vert,maximized_horz &&
+            wmctrl -ir "$right" -b remove,maximized_vert,maximized_horz &&
+            wmctrl -ir "$left" -e "0,$x,$y,$half,$height" &&
+            wmctrl -ir "$right" -e "0,$((x + half)),$y,$half,$height" || return 1 ;;
+    esac
+    manual_arrangement
+}
+
+manual_arrangement() {
+    printf '\nLeft: open http://127.0.0.1:8787 in your browser.\nRight: open a terminal and run:\n  cd %q\n' "$repo_dir"
+    printf '  ./target/release/signet-proxy sandbox --playground %q' "$playground"
+    printf ' %q' "${approval[@]}" "${live_args[@]}"
+    printf ' -- /bin/bash\n'
+    if [[ $mode == --cli ]]; then
+        printf '%s\n' 'CLI mode runs the scripted sandbox proof; Mission Control needs a separate --ui server.'
+    fi
 }
 
 if (($# == 0)); then
@@ -25,24 +136,24 @@ case "$mode" in
     --ui|--cli|--sim) ;;
     *) usage >&2; exit 2 ;;
 esac
-if [[ $mode == --sim ]] && (($#)); then
-    usage >&2
-    exit 2
-fi
-
 usb=
+arrange=false
 pin=${SIGNET_EXPECTED_PUBKEY:-02a96c9621e9b07e640141563e477997edb8d25f6f65a4e968c92b2fb5fcf94a3b}
 live_args=()
 while (($#)); do
     case "$1" in
+        --arrange-windows) arrange=true; shift ;;
         --usb|--expected-pubkey)
+            if [[ $mode == --sim ]]; then usage >&2; exit 2; fi
             if (($# < 2)) || [[ -z $2 || $2 == --* ]]; then
                 printf '%s requires a value\n' "$1" >&2
                 exit 2
             fi
             if [[ $1 == --usb ]]; then usb=$2; else pin=$2; fi
             shift 2 ;;
-        --live) live_args=(--live); shift ;;
+        --live)
+            if [[ $mode == --sim ]]; then usage >&2; exit 2; fi
+            live_args=(--live); shift ;;
         *) usage >&2; exit 2 ;;
     esac
 done
@@ -61,6 +172,13 @@ if [[ -n $usb ]]; then
 fi
 
 playground="$(mktemp -d /tmp/signet-demo.XXXXXX)"
+if [[ $arrange == true ]]; then
+    printf -v sandbox_command '%q ' "$proxy" sandbox --playground "$playground" "${approval[@]}" "${live_args[@]}" -- /bin/bash
+    # Expand PWD and positional arguments in the new terminal's shell.
+    # shellcheck disable=SC2016
+    terminal_ready='printf "Ready in %s\nSandbox command:\n  %s\n" "$PWD" "$1"; exec /bin/bash --noprofile --norc -i'
+    arrange_windows || printf '%s\n' 'Warning: window arrangement failed; continuing demo startup.' >&2
+fi
 if [[ $mode != --cli ]]; then
     exec "$proxy" serve --port 8787 --playground "$playground" "${approval[@]}" "${live_args[@]}"
 fi

@@ -175,6 +175,10 @@ pub fn read_line(reader: &mut impl BufRead, max: usize) -> Result<Option<String>
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "method", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum GatewayCall {
+    ConnectorCall {
+        name: String,
+        body: Option<String>,
+    },
     GitPush {
         branch: String,
         force: bool,
@@ -233,9 +237,43 @@ pub fn spawn_gateway(
 
 pub(crate) fn spawn_gateway_locked(
     config: GatewayConfig,
-    mut transport: Box<dyn SignetTransport + Send>,
+    transport: Box<dyn SignetTransport + Send>,
     lock: PlaygroundLock,
 ) -> Result<GatewayHandle, String> {
+    spawn_gateway_with_connectors_locked(config, transport, lock, None, None)
+}
+
+/// Explicit host connector paths; preserve GatewayConfig struct literals used
+/// by existing callers. No connector path can be supplied over the socket.
+pub fn spawn_gateway_with_connectors(
+    config: GatewayConfig,
+    transport: Box<dyn SignetTransport + Send>,
+    connectors: Option<&Path>,
+    env_path: Option<&Path>,
+) -> Result<GatewayHandle, String> {
+    let lock = crate::playground::lock_playground(&config.playground)?;
+    spawn_gateway_with_connectors_locked(config, transport, lock, connectors, env_path)
+}
+
+pub(crate) fn spawn_gateway_with_connectors_locked(
+    config: GatewayConfig,
+    mut transport: Box<dyn SignetTransport + Send>,
+    lock: PlaygroundLock,
+    connectors: Option<&Path>,
+    env_path: Option<&Path>,
+) -> Result<GatewayHandle, String> {
+    let path = connectors
+        .map(Path::to_path_buf)
+        .map(Ok)
+        .unwrap_or_else(crate::connectors::default_config_path)?;
+    let specs = match crate::connectors::load_connectors(&path) {
+        Ok(specs) => specs,
+        Err(_) if connectors.is_none() && !path.try_exists().map_err(|e| e.to_string())? => {
+            Vec::new()
+        }
+        Err(error) => return Err(error),
+    };
+    let env_path = crate::live_env::config_path(env_path)?;
     use std::os::unix::fs::PermissionsExt;
     let audit = AuditLog::open(config.playground.join("audit.db"))?;
     let listener = UnixListener::bind(&config.socket).map_err(|e| format!("gateway bind: {e}"))?;
@@ -261,7 +299,7 @@ pub(crate) fn spawn_gateway_locked(
                             .ok_or("empty gateway request")?;
                         let call = serde_json::from_str(&line)
                             .map_err(|e| format!("invalid gateway request: {e}"))?;
-                        dispatch(call, &config, transport.as_mut(), &audit)
+                        dispatch(call, &config, transport.as_mut(), &audit, &specs, &env_path)
                     })();
                     let response = match result {
                         Ok(value) => serde_json::json!({"ok":true,"result":value}),
@@ -294,10 +332,19 @@ fn dispatch(
     config: &GatewayConfig,
     transport: &mut dyn SignetTransport,
     audit: &AuditLog,
+    connectors: &[crate::connectors::ConnectorSpec],
+    env_path: &Path,
 ) -> Result<serde_json::Value, String> {
     let dir = &config.playground;
     let live = config.live.as_ref();
     match call {
+        GatewayCall::ConnectorCall { name, body } => {
+            let spec = connectors
+                .iter()
+                .find(|spec| spec.name == name)
+                .ok_or("unknown host connector")?;
+            crate::connectors::execute_connector(spec, body.as_deref(), env_path, transport, audit)
+        }
         GatewayCall::GitPush { branch, force } => {
             if let Some((repo, pat)) =
                 live.and_then(|live| live.gh_repo.as_deref().zip(live.gh_pat.as_deref()))
@@ -472,7 +519,8 @@ pub fn gateway_call(socket: &Path, call: &GatewayCall) -> Result<serde_json::Val
     stream
         .set_read_timeout(Some(Duration::from_secs(match call {
             GatewayCall::GhIssueRead { .. } => 30,
-            GatewayCall::GitPush { .. }
+            GatewayCall::ConnectorCall { .. }
+            | GatewayCall::GitPush { .. }
             | GatewayCall::GhIssueComment { .. }
             | GatewayCall::WebhookSend { .. }
             | GatewayCall::SolanaTransfer { .. } => 250,

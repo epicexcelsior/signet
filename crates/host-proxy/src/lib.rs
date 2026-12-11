@@ -1,12 +1,15 @@
 pub mod audit;
 pub mod claude_hook;
 pub mod cockpit;
+pub mod connectors;
 pub mod crypto;
 pub mod gateway;
 pub mod gateway_cli;
 pub mod gh_issue_gate;
 pub mod git_gate;
+pub mod kev_triage;
 pub mod live_env;
+pub mod llm_egress;
 pub mod mcp_proxy;
 pub mod playground;
 pub mod sandbox;

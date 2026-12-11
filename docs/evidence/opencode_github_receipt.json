@@ -1,0 +1,24 @@
+{
+  "description": "Public receipt from the December 12 OpenCode Git push. Action metadata is host-reported and checked against the signed digest; the device signature authenticates the receipt fields. This file alone does not establish Kev, sandbox, physical review, or provider delivery.",
+  "host_action": {
+    "remote": "https://github.com/epicexcelsior/signet-demo.git",
+    "branch": "main",
+    "force": false,
+    "commit": "5bc8aebf7274a38911f44124d1f818fb3616d2ae"
+  },
+  "signed_receipt": {
+    "protocol_version": 1,
+    "challenge_id": "git-f4cdbc32ea009f497cc7a3bba9135baa3b45df73df438ed66e35a6a217a4c9ea",
+    "effective_tier": "T2",
+    "decision": "ALLOW",
+    "request_voice_steer": false,
+    "voice_steer_note": null,
+    "signed_digest_hex": "b3535f17a949846cfafc34796dca735de532b79c4375dbe15c30d792572fc29f",
+    "eip3009_signature_hex": null,
+    "policy_epoch": 2,
+    "cumulative_spent_micro_usdc": 0,
+    "device_ts_ms": 3055040,
+    "signature_hex": "268a179eb996295208e9a66873ed1fa2fcfa2a64b3639454e6eb7ce4f3f59e4e58bacf18736f65c5264cd328d1146a012edb261f7e760609cf2c9706a4e41de7",
+    "signer_pubkey_hex": "02a96c9621e9b07e640141563e477997edb8d25f6f65a4e968c92b2fb5fcf94a3b"
+  }
+}

@@ -18,7 +18,7 @@ Live HTTPS requests use installed `curl` with its personal config disabled. Live
 
 ## Signet demo sequence
 
-Use one release task with a disposable repository such as `epicexcelsior/signet-demo`. The December 10–11 physical runs verified provider writes and Devnet confirmation. The complete OpenCode-initiated live run remains pending. [Current evidence](CONTEXT.md#active-stage-gate)
+Use one release task with a disposable repository such as `epicexcelsior/signet-demo`. The physical runs verified provider writes, Devnet confirmation, and an OpenCode-initiated Git push. [Current evidence](CONTEXT.md#active-stage-gate)
 
 1. Give the agent a small release change to commit in the sandbox. Submit a push intent through the Unix socket. [Live sandbox commands](#use-live-host-gateways)
 2. Read the push on the OLED and flip STOP while it is pending. Check the remote ref and the unsigned STOP observation. Re-arm, request approval for a fresh push, and compare the remote ref with the exact reviewed commit and the signed receipt. The scratch-remote STOP path is **LIVE ON SILICON**. [Physical STOP rehearsal](#check-physical-stop-over-usb)
@@ -48,6 +48,10 @@ Open the localhost URL printed by the server.
 
 Select **Run OpenCode Agent** and watch the activity trace. It names the current gateway request, the Kev check or reason for skipping it, and the signer decision. Open **Live terminal** in the Agent column to see the raw process stream. It follows the real child process output while it runs, with an 8 KiB cap per stream. Use **More tests & shell** to run a sandbox command and **Direct Bypass** to exercise the sandbox isolation probe. The isolation proof and host log appear under **How it works**. Text in the agent terminal is process output. Use the gateway trace, verified receipt and result link to confirm what occurred.
 
+For the live Git push, use the [complete startup and verification sequence](#prove-one-agent-push). The verifier reads GitHub before the agent starts, compares the reviewed commit with that starting SHA, verifies the pinned ALLOW receipt and audit checkpoint, and reads GitHub again. It rejects a no-op push and reports both SHAs. Avoid concurrent writers: the two reads alone do not identify which writer changed the branch. A later branch update makes the final check fail.
+
+For saved trusted dashboard snapshots, pass `--review PATH --result PATH --before-sha SHA` with the original playground and signer pin. The starting SHA is operator-provided evidence, not a fresh independent read. Old recordings without an OpenCode run ID also require `--allow-legacy-run-id` and cannot independently correlate the two snapshots to the same agent run. Dashboard snapshots, Kev service identity, and gateway-event records are host evidence, not signed attestations; protect their provenance and check the Kev terminal. The pinned receipt signs the action digest and decision.
+
 #### Demo Kev with Dabao
 
 Kev is optional model advice that can raise the requested tier. Dabao still applies policy and signs the physical decision.
@@ -66,7 +70,7 @@ Actual Kev-0.8B plus physical T2 approval released a GitHub push; the independen
 3. In **Smart (Kev)**, choose **Push GitHub** and open the Kev status link. Show the endpoint's assessment and requested tier. The model may keep the existing tier. Press **DENY** on the board, then show **Audit Chain** and the verified signed denial. The Git result remains blocked. In simulator mode the receipt belongs to the simulator.
 4. Switch to **Strict** and repeat the same push. **Kev off** and the same hardware review demonstrate that authorization works independently. If the model stalls during the demo, finish the active review and continue in Strict. Signet waits up to 1.5 seconds for a loopback Kev response before requiring review.
 
-Once the basic path is clear, **Run OpenCode Agent** shows the sandboxed workflow. Its default task reads the issue, commits a small change, requests a protected push, then requests a release webhook alert. Issue reads skip Kev; the protected actions carry separate approval decisions. Live terminal shows OpenCode output, and **How it works → Host log** shows Kev's normalized verdict or failure and the tier decision.
+Once the basic path is clear, **Run OpenCode Agent** shows the sandboxed workflow. Its default task reads the issue, commits a small change, and requests a protected push. It also requests a release webhook alert when a live webhook URL is configured. Without one, including in the scratch playground, the default task omits the alert. Issue reads skip Kev; the protected actions carry separate approval decisions. Live terminal shows OpenCode output, and **How it works → Host log** shows Kev's normalized verdict or failure and the tier decision. The standalone `run-opencode-demo` CLI retains its alert request in the default task; provide a custom prompt for GitHub-only runs.
 
 To see the last Kev assessment in a terminal while the USB dashboard is running:
 
@@ -119,6 +123,8 @@ Create `~/.config/signet-live.env` with a private editor and set mode `0600` usi
 | `SIGNET_SOLANA_RECIPIENT` | Optional default base58 recipient public key. |
 
 Only the trusted host loads this file. Keep credentials outside the playground, worktree and socket directory. The sandbox receives neither the file nor its environment. [Credential boundary](THREAT_MODEL.md#host-sandbox-and-privileged-gateways-milestone-1)
+
+For a GitHub-only Mission Control demo, set `SIGNET_GH_REPO` and `SIGNET_GH_PAT` in the private live configuration and omit `SIGNET_WEBHOOK_URL`. Follow the [startup and verification sequence](#prove-one-agent-push); the dashboard task omits the webhook alert.
 
 Use a nonempty disposable GitHub repository and a PAT for a live Git reset. Set `usb` and `pin` to the Dabao serial path and the trusted signer public key. Start with `--live --reset` to clone the configured repository into a fresh playground.
 
@@ -289,46 +295,22 @@ Check `curl -fsS http://127.0.0.1:8009/v1/models` for `kev-latest`. If Kev is of
 (cd ../kev && OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 uv run --locked --no-dev --extra serve python -m kev.serve --run jaredpalmer/kev-0.8b@v1.0 --device cpu --port 8009)
 ```
 
-From the Signet root, paste the entire block into one Bash shell. Keep that shell for the remaining commands. Open [Mission Control](http://127.0.0.1:8787) after startup. Confirm live GitHub synchronization and the disposable repository, select **Smart (Kev)**, then **Run OpenCode Agent**.
+Install Python 3 with PyCryptodomex and the GitHub CLI, authenticate `gh` for repository read access, and build `target/release/signet-proxy`. Configure `SIGNET_GH_REPO` and `SIGNET_GH_PAT` in the private live configuration; omit `SIGNET_WEBHOOK_URL` for a GitHub-only run. Stop any previous USB dashboard and use the correct device path and verified pin. From the Signet root, paste this block into one Bash shell. It starts Mission Control in the background and the verifier in the foreground, sharing the same playground and pin.
 
 ```bash
 proxy=./target/release/signet-proxy
 usb=/dev/ttyACM0
 pin=02a96c9621e9b07e640141563e477997edb8d25f6f65a4e968c92b2fb5fcf94a3b
 demo=$(mktemp -d /tmp/signet-saturday.XXXXXX)
-api=http://127.0.0.1:8787/api/state
 "$proxy" serve --usb "$usb" --expected-pubkey "$pin" --playground "$demo" \
   --port 8787 --live --kev-url http://127.0.0.1:8009 &
 dashboard=$!
 ```
 
-While the Git review is pending, capture its challenge ID and Kev response before any later call replaces them. Confirm the local Kev terminal served the request. Stop if this command fails or the displayed commit, branch or remote differs from the intended change.
+Open [Mission Control](http://127.0.0.1:8787). Confirm live GitHub synchronization and the disposable repository, select **Smart (Kev)**, and keep the dashboard idle. In the same Bash shell, start the verifier:
 
 ```bash
-curl -fsS "$api" | jq -e '
-  select(.mode=="usb" and .pending and .agent.active_call=="git-push"
-    and .live.github_synced and .live.gh_repo=="epicexcelsior/signet-demo"
-    and .kev.source=="KevLive" and .kev.floor=="T2")
-  | {id:.prompt.challenge_id, lines:.prompt.lines, kev:.kev}' > "$demo/review.json" &&
-  cat "$demo/review.json"
+python3 scripts/verify_demo.py --playground "$demo" --expected-pubkey "$pin"
 ```
 
-Scroll through each page on Dabao. For T2 hold OK. For T3 dial and confirm the two digits, then press OK again. DENY any subsequent alert. Wait for the agent to stop. Verify the approved Git challenge, the pinned chain and the independent GitHub ref in the same shell.
-
-```bash
-(
-  set -euo pipefail
-  id=$(jq -er .id "$demo/review.json")
-  sha=$(curl -fsS "$api" | jq -er --arg id "$id" '
-    select(.busy==false and .github.live and .github.branch=="main"
-      and .github.challenge_id==$id
-      and any(.audit.rows[]; .challenge_id==$id and .decision=="ALLOW"))
-    | .github.commit | select(test("^[0-9a-f]{40}$"))')
-  "$proxy" verify-log --db "$demo/audit.db" --expected-pubkey "$pin" --expected-min-rows 1
-  remote=$(gh api repos/epicexcelsior/signet-demo/commits/main --jq .sha)
-  test "$remote" = "$sha"
-  printf 'GitHub matched %s for %s\n' "$sha" "$id"
-)
-```
-
-Compare the full SHA with the review. Retain the challenge ID, SHA and verified audit head outside the playground. Stop the server with `kill "$dashboard"` when finished.
+Wait for the verifier to print the starting GitHub SHA and ask for **Run OpenCode Agent**; then select it. When the verifier captures the review, confirm the local Kev terminal served the request and compare the commit, branch and remote on Dabao. Scroll through each page. For T2 hold OK; for T3 dial and confirm the two digits, then press OK again. Deny any subsequent alert. Wait for the verifier to report the result, including both GitHub SHAs and the audit checkpoint. Stop the server with `kill "$dashboard"` when finished.

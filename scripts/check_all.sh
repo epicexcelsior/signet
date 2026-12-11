@@ -23,6 +23,7 @@ target/debug/signet-proxy serve --help >/dev/null
 
 echo '[5/8] Independent cryptographic verification'
 python3 -B scripts/verify_crypto_independent.py
+python3 -B scripts/test_verify_demo.py
 
 echo '[6/8] Berlin simulator demo (isolated temp dir; zero hardware OWC ticks)'
 TMP_DEMO_DIR="$(mktemp -d /tmp/signet-check-all-demo.XXXXXX)"

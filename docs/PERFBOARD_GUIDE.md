@@ -73,7 +73,7 @@ Canonical pinout source of truth: [docs/HARDWARE_PINOUT.md](HARDWARE_PINOUT.md) 
 | **OLED SPI2 (5)** | `PC0` (14), `PC1` (12), `PC2` (11), `PC3` (10), `PC12` (2) | OLED Pins **7 (`D0`)**, **8 (`D1`)**, **4 (`A0`)**, **15 (`CS`)**, **16 (`RST`)** | Leave OLED Pins 3, 5, 6, 9–14, 17–20 completely unconnected. |
 | **Step 3 Controls (3)** | `PC7` (9), `PB1` (29), `PB2` (31) | `OK` button diag leg A, `DENY` button diag leg A, Passive Piezo `+` (long leg) | Internal pull-ups on `PC7`/`PB1`; optional 100–220 Ω series resistor on `PB2`. |
 | **Step 4 Controls (3)** | `PC10` (5 / `BIO26`), `PC9` (6 / `BIO25`), `PC8` (7 / `BIO24`) | ALPS outer `A`, ALPS outer `B`, Red Toggle center pin | Flexible leads; closed to GND (`LOW`) = `ARMED`, open (`HIGH`) = `KILL_SWITCH`. |
-| **Sprint 2 Header (2)** | `PC11` (4), `PB3` (32) | S2 Exp Pin 1 (`PC11`), S2 Exp Pin 2 (`PB3`) | Unpopulated until Sprint 1 silicon gate passes. |
+| **Sprint 2 Header (2)** | `PC11` (4), `PB3` (32) | S2 Exp Pin 1 (`PC11`), S2 Exp Pin 2 (`PB3`) | Leave disconnected. [Dabao UART status](HARDWARE_PINOUT.md#expansion-header) |
 
 ---
 

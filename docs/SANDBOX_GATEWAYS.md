@@ -18,7 +18,7 @@ Live HTTPS requests use installed `curl` with its personal config disabled. Live
 
 ## Signet demo sequence
 
-Use one release task with a disposable repository such as `epicexcelsior/signet-demo`. The provider write and confirmation steps are **PENDING ON SILICON**. [Current evidence](CONTEXT.md#active-stage-gate)
+Use one release task with a disposable repository such as `epicexcelsior/signet-demo`. The December 10–11 physical runs verified provider writes and Devnet confirmation. The complete OpenCode-initiated live run remains pending. [Current evidence](CONTEXT.md#active-stage-gate)
 
 1. Give the agent a small release change to commit in the sandbox. Submit a push intent through the Unix socket. [Live sandbox commands](#use-live-host-gateways)
 2. Read the push on the OLED and flip STOP while it is pending. Check the remote ref and the unsigned STOP observation. Re-arm, request approval for a fresh push, and compare the remote ref with the exact reviewed commit and the signed receipt. The scratch-remote STOP path is **LIVE ON SILICON**. [Physical STOP rehearsal](#check-physical-stop-over-usb)
@@ -50,7 +50,7 @@ Select **Run OpenCode Agent** and watch the activity trace. It names the current
 
 #### Demo Kev with Dabao
 
-The original plan called for real model inference as optional advice. The host can raise the requested tier based on Kev's response. Dabao applies its own policy and signs the operator's decision.
+Kev is optional model advice that can raise the requested tier. Dabao still applies policy and signs the physical decision.
 
 | Dashboard status | What it proves |
 | --- | --- |
@@ -59,14 +59,14 @@ The original plan called for real model inference as optional advice. The host c
 | **Unavailable · Review required** | No usable model answer arrived within the request deadline. The host asks for at least T2 review and preserves any higher tier. |
 | **Kev off · Strict** | The host skipped Kev and used its baseline policy. |
 
-The first adapter tests used local rules and a loopback fixture. The bench later ran actual Kev-0.8B inference in both simulator and USB Mission Control. On USB, the model said `allow` and Signet kept the T2 review floor. Dabao signed the operator's approval, and an independent GitHub API read confirmed the reviewed commit reached `main`. [Bench evidence](LAB_LOG.md#2026-12-11--local-kev-with-usb-mission-control)
+Actual Kev-0.8B plus physical T2 approval released a GitHub push; the independent GitHub read matched. [Bench evidence](archive/LAB_LOG_BRINGUP_2026_12.md#2026-12-11--local-kev-with-usb-mission-control)
 
 1. Keep the [Kev checkout](https://github.com/jaredpalmer/kev#run-it-locally) in a regular project directory. In that checkout, run the command under **How it works → Kev demo commands → Start Kev**. Wait for Kev to listen on port 8009. The pinned 0.8B model downloads its weights on first use and retains them in the Hugging Face cache.
 2. From the Signet checkout, copy **Rehearse in simulator** or **Start with Dabao**. The latter uses `/dev/ttyACM0` and the script's default signer pin unless you set `SIGNET_EXPECTED_PUBKEY`. Finish any existing review and stop the previous USB dashboard before starting another. Restart the dashboard after rebuilding the binary so bubblewrap can mount the current executable. These commands exercise a scratch Git repository. The per-session playground contains disposable Git and receipt data. Kev's source and weights persist across sessions.
 3. In **Smart (Kev)**, choose **Push GitHub** and open the Kev status link. Show the endpoint's assessment and requested tier. The model may keep the existing tier. Press **DENY** on the board, then show **Audit Chain** and the verified signed denial. The Git result remains blocked. In simulator mode the receipt belongs to the simulator.
 4. Switch to **Strict** and repeat the same push. **Kev off** and the same hardware review demonstrate that authorization works independently. If the model stalls during the demo, finish the active review and continue in Strict. Signet waits up to 1.5 seconds for a loopback Kev response before requiring review.
 
-Once the basic path is clear, **Run OpenCode Agent** shows the sandboxed workflow. Its first gateway call reads the issue, which does not need Kev. The later protected push is the point where model advice appears. Live terminal shows OpenCode output, and **How it works → Host log** shows Kev's normalized verdict or failure and the tier decision.
+Once the basic path is clear, **Run OpenCode Agent** shows the sandboxed workflow. Its default task reads the issue, commits a small change, requests a protected push, then requests a release webhook alert. Issue reads skip Kev; the protected actions carry separate approval decisions. Live terminal shows OpenCode output, and **How it works → Host log** shows Kev's normalized verdict or failure and the tier decision.
 
 To see the last Kev assessment in a terminal while the USB dashboard is running:
 
@@ -75,9 +75,9 @@ curl -fsS http://127.0.0.1:8787/api/state |
   jq '.kev | {source, verdict: .reason, risk_percent, starting_tier: .floor, requested_tier: .tier}'
 ```
 
-`KevLive` marks a service response. For the verified live push, the model said `allow`, Signet displayed a normalized risk score of 49/100, and the tier stayed T2. The score measures assessed risk. Model confidence and the raw response are absent from this view.
+`KevLive` marks a service response. For the verified live push, the model said `allow`, Signet displayed a normalized risk score of 49/100, and the tier stayed T2. This is a risk score, not model confidence.
 
-For USB, use the already-wired Dabao running `signet --hw-all`. Stop other processes polling its USB serial port. Set `usb` to the Xous serial path and `pin` to the verified signer public key. Close the red toggle to arm and run `doctor`. [Signer and bench evidence](LAB_LOG.md#2026-12-09-pm--sprint-1-full-silicon-gate-passed-bench-all-smoke--signet---hw-all-over-usb-c)
+For USB, use the already-wired Dabao running `signet --hw-all`. Stop other processes polling its USB serial port. Set `usb` to the Xous serial path and `pin` to the verified signer public key. Close the red toggle to arm and run `doctor`. [Signer and bench evidence](archive/LAB_LOG_BRINGUP_2026_12.md#2026-12-09-pm--sprint-1-full-silicon-gate-passed-bench-all-smoke--signet---hw-all-over-usb-c)
 
 ```bash
 target/debug/signet-proxy doctor --usb "$usb"
@@ -89,9 +89,7 @@ Compare the amber display with Dabao while turning the dial and pressing OK or D
 
 Use `serve --live` to enable configured external gateways. Confirm provider effects in the **Result** column after approval. Webhook delivery shows the HTTPS host and accepted HTTP status. The destination URL stays in the private live configuration.
 
-The server binds to IPv4 loopback and embeds its assets. Starting or resetting the server replaces the dedicated playground’s keys, commits and audit history. A lifetime lock protects the playground from other writers. Finish or deny a pending action before resetting. USB review and input take place on Dabao. The host requires a trusted signer pin to authorize actions.
-
-`GET /api/state` returns the current snapshot. `GET /events` streams named `state`, `pipeline`, `log`, `tamper`, and `ui_tick` events with heartbeat comments when idle. Snapshots carry a server ID and monotonic revision. The browser rejects stale responses after a reconnect. Mutations require the matching localhost Host and, when present, Origin. The `/api/trigger/*`, `/api/reset`, `/api/tamper-check`, and `/api/sandbox/exec` routes serialize actions and return `409` if one is active. Only simulator mode accepts `/api/sim/input`. HTTP requests have a three-second read deadline and 32 KiB limit. Command output is capped at 8 KiB per stream. Slow event consumers are disconnected.
+The dashboard listens only on localhost. A playground lock permits one writer; finish or deny a pending action before resetting. Reset replaces its keys, commits and audit history. USB mode requires a trusted signer pin and accepts physical input only. [Dashboard boundaries](THREAT_MODEL.md#host-sandbox-and-privileged-gateways-milestone-1)
 
 ### Command-line sandbox
 
@@ -101,13 +99,9 @@ scripts/signet-run.sh --sim --non-interactive -- /bin/sh -c \
   'test ! -s .env && test -z "$(ls -A "$HOME/.ssh")" && pwd'
 ```
 
-The reset prints JSON containing remote path, remote HEAD SHA, work path, sender base58 public key, and socket directory. It creates a two-commit bare `main`, a cloned working tree with a divergent local commit, a dummy `.env`, private Ed25519 and simulator keys, a public sender sidecar, and an empty audit DB. The keys have mode `0600`; `sock/` has mode `0700` and contains only `gateway.sock` while the gateway runs.
+The default playground is `/tmp/signet-playground`. Reset creates scratch Git history, private fixture keys and an empty audit database. Use `--dir PATH` for reset and matching `--playground PATH` for the runner. `--reset` combines initialization with startup. Reset destroys prior disposable state and refuses unowned directories or symlinks.
 
-Use `--dir /tmp/my-signet-demo` for reset and `--playground /tmp/my-signet-demo` for sandbox. Reset refuses system paths, symlinks, and nonempty directories without its ownership marker. Reset and gateway lifetime use an exclusive lock; stop the gateway before resetting. An interrupted reset leaves a marked disposable directory that can be reset again. `--reset` combines reset with sandbox startup. Reset destroys the marked playground's prior demo keys, commits, and audit history.
-
-The runner starts an ephemeral host gateway if no socket is listening, then shuts it down and removes its socket when the sandbox command exits. `--socket /tmp/other-private-sock/gateway.sock` connects to an existing listener; its directory must be private to the current user and contain only that socket. A process already handling an approval can finish or time out before gateway shutdown completes.
-
-The OS is bound read-only. Because `/workspace` may not exist on the host, the runner creates an isolated root skeleton, rebinds the OS root entries read-only, and remounts the skeleton read-only after supplying mountpoints. It creates no host root directories and needs no overlayfs support. PID isolation prevents using a host process's `/proc` root to bypass the filesystem views. Home, `/tmp`, `/run`, and `/dev` are private. Network access is unshared. The writable host mounts are `work/` and `sock/`; temporary files within private tmpfs mounts are also writable.
+The runner starts an ephemeral gateway and removes its socket when the shell exits. `--socket PATH` selects an existing private listener. The agent sees `/workspace` and the gateway socket; credentials and provider clients stay on the host. [Isolation contract](THREAT_MODEL.md#host-sandbox-and-privileged-gateways-milestone-1)
 
 ## Use live host gateways
 
@@ -122,7 +116,7 @@ Create `~/.config/signet-live.env` with a private editor and set mode `0600` usi
 | `SIGNET_SOLANA_RPC` | Trusted HTTPS devnet RPC. Defaults to `https://api.devnet.solana.com`. Keep credential-bearing URLs in this file. |
 | `SIGNET_SOLANA_RECIPIENT` | Optional default base58 recipient public key. |
 
-The host runs the network clients outside `bwrap`. Bubblewrap clears the inherited environment and keeps the configured live env file and private keypair out of the sandbox. Its private home hides the default paths, and `/dev/null` masks configured secrets in other visible read-only mounts. Git receives the PAT-derived GitHub HTTPS Authorization header through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0`, and `GIT_CONFIG_VALUE_0` in the host Git child environment. The PAT never enters `.git/config` or argv. The host writes HTTPS URLs and headers, including the GitHub API token, to a temporary mode-`0600` curl config in a mode-`0700` directory. Curl receives the config path in argv. [Trust boundaries](THREAT_MODEL.md#host-sandbox-and-privileged-gateways-milestone-1)
+Only the trusted host loads this file. Keep credentials outside the playground, worktree and socket directory. The sandbox receives neither the file nor its environment. [Credential boundary](THREAT_MODEL.md#host-sandbox-and-privileged-gateways-milestone-1)
 
 Use a nonempty disposable GitHub repository and a PAT for a live Git reset. Set `usb` and `pin` to the Dabao serial path and the trusted signer public key. Start with `--live --reset` to clone the configured repository into a fresh playground.
 
@@ -163,7 +157,7 @@ The direct host CLI accepts `git-gate --repo PATH --remote PATH_OR_HTTPS_URL --b
 
 ## Check physical STOP over USB
 
-Use the already-wired Dabao running `signet --hw-all`. Identify its Xous USB port and the [previously recorded signer public key](LAB_LOG.md#2026-12-09-pm--sprint-1-full-silicon-gate-passed-bench-all-smoke--signet---hw-all-over-usb-c). Set `usb` and `pin` to those values. Close the red toggle to arm and run `doctor`. Continue once the OLED and heartbeat both report armed. This check uses a tool approval and consumes zero payment ticks.
+Use the already-wired Dabao running `signet --hw-all`. Identify its Xous USB port and the [previously recorded signer public key](archive/LAB_LOG_BRINGUP_2026_12.md#2026-12-09-pm--sprint-1-full-silicon-gate-passed-bench-all-smoke--signet---hw-all-over-usb-c). Set `usb` and `pin` to those values. Close the red toggle to arm and run `doctor`. Continue once the OLED and heartbeat both report armed. This check uses a tool approval and consumes zero payment ticks.
 
 ```bash
 proxy=./target/debug/signet-proxy
@@ -201,7 +195,7 @@ The result is JSON with `transaction_base64`, base58 `signature`, sender, recipi
 
 The direct host command is `solana-gate --asset SOL --amount 0.01 --to PUBKEY --keypair /tmp/signet-playground/secrets/solana-devnet.json --db /tmp/signet-playground/audit.db --sim-key-file /tmp/signet-playground/secrets/sim.key`. Before approval it reads only a sibling `.pub` sender sidecar; use `--sender PUBKEY` for another isolated keypair without a sidecar. The signer verifies that the loaded secret matches the approved sender. The secret file is opened only after approval verification and durable audit.
 
-Default cluster is `devnet`. Omitting `--blockhash` uses an offline placeholder. The Mission Control Solana button uses this offline path. The December 10 USB run verified real Dabao approval and offline signing with the host's Ed25519 key. [Bench evidence](LAB_LOG.md#2026-12-10--additional-usb-payment-and-solana-checks)
+Default cluster is `devnet`. Omitting `--blockhash` uses an offline placeholder. Mission Control without `--live` uses this offline path; `--live` enables configured external gateways. The December 10 USB run verified real Dabao approval and offline signing with the host's Ed25519 key. [Bench evidence](archive/LAB_LOG_BRINGUP_2026_12.md#2026-12-10--additional-usb-payment-and-solana-checks)
 
 ### First confirmed devnet transfer
 
@@ -218,7 +212,7 @@ Use a funded devnet signer and a separate recipient you control. Keep the signer
 3. Retain the result and open `explorer_url` to verify the amount and participants independently. Pass evidence includes `confirmation_status: confirmed` or `finalized` and the pinned Dabao receipt in the audit. `broadcast_status: submitted` records RPC acceptance. [Solana submission](https://solana.com/developers/docs/rpc/http/sendtransaction), [Solana confirmation](https://solana.com/developers/docs/rpc/http/getsignaturestatuses)
 4. Use a fresh request and physically deny it. Verify the signed denial and that the host emitted no signed Solana transaction or submission result. Keep both approval and denial evidence.
 
-Use `--live-devnet --keypair PATH` to use the direct devnet path without a live configuration file. Use `--rpc-url` only for public endpoints. When the transaction has already been signed and an RPC step fails, the direct CLI preserves the signed transaction, signature, explorer link, and `broadcast_error` in JSON before exiting nonzero. The sandbox client returns the same recovery fields. Look up the signature before requesting another approval. Confirmation of a transfer approved on Dabao is **PENDING ON SILICON**.
+Use `--live-devnet --keypair PATH` to use the direct devnet path without a live configuration file. Use `--rpc-url` only for public endpoints. When the transaction has already been signed and an RPC step fails, the direct CLI preserves the signed transaction, signature, explorer link, and `broadcast_error` in JSON before exiting nonzero. The sandbox client returns the same recovery fields. Look up the signature before requesting another approval. A physically approved 0.001 SOL transfer finalized on December 10. [Live transfer evidence](archive/LAB_LOG_BRINGUP_2026_12.md#2026-12-10--live-external-integrations-proof-on-physical-dabao-github-webhook-solana-devnet)
 
 ## Firewall an MCP server
 
@@ -229,11 +223,9 @@ target/debug/signet-proxy mcp-proxy \
   --non-interactive -- /path/to/trusted-mcp-server
 ```
 
-The proxy reads and writes newline-delimited JSON-RPC 2.0 on stdin/stdout. Diagnostic output stays on stderr. Each line in either direction is limited to 65,536 bytes. Denied, unsigned, expired, incorrectly signed, and disconnected approvals produce `-32001` with `SIGNET BLOCKED:`. JSON parse errors use `-32700`, invalid requests use `-32600`, and invalid params use `-32602`; invalid IDs become `null`. Valid notifications receive no response, including when their call is blocked or params are invalid. Blocked calls never reach upstream. Allowed calls preserve the original request line. `initialize`, `tools/list`, `ping`, notifications, and responses to server requests pass through. Unknown tools require T2; destructive/payment aliases require T3, including force pushes with Git global options. The read-only allowlist is in `mcp_proxy::classify_tool`.
+The proxy relays newline-delimited JSON-RPC in both directions. Blocked requests never reach upstream; allowed lines remain unchanged. Notifications receive no response. Unknown tools require T2 and destructive/payment aliases T3. Parse/shape/param errors use standard JSON-RPC codes; blocked requests use `-32001` with `SIGNET BLOCKED:`. Each direction is limited to 65,536 bytes per line; stderr carries diagnostics.
 
-The full canonical tool request is hashed into `action_hash`. Display summaries are capped at 384 UTF-8 bytes before display escaping and contain an explicit `... (truncated)` marker when shortened. This keeps large commands within Dabao's 4,096-byte challenge frame limit while preserving exact digest binding. A truncated display cannot show the complete tool arguments; inspect the complete request on the trusted host before approving such a call.
-
-The generic `proxy_streams` library API accepts independent `BufRead`/`Write` streams and relays both directions concurrently; both inputs must reach EOF, so socket callers must arrange upstream shutdown on agent disconnect. The subprocess CLI polls input and upstream output, queues approved writes without blocking on server backpressure, and stops waiting for agent input on upstream EOF, process exit, or malformed output. It reports unsuccessful upstream exit status and preserves an earlier stream error. On agent EOF it drains queued writes, closes upstream stdin, and allows two seconds for shutdown before terminating the server. Use a trusted upstream server with restricted filesystem roots; the firewall cannot establish what a tool implementation does internally.
+The action digest covers the complete canonical tool request. Summaries truncate after 384 UTF-8 bytes with an explicit marker; inspect full arguments on the trusted host before approval. Trust the upstream tool implementation and restrict its roots. The subprocess drains pending writes and gives upstream two seconds to exit on agent EOF. [Firewall boundary](THREAT_MODEL.md#host-sandbox-and-privileged-gateways-milestone-1)
 
 ## Verify the result
 
@@ -249,3 +241,83 @@ bash -n scripts/signet-run.sh
 ```
 
 `verify-log` covers the signed receipt chain. Host-observed failures and read-only pass-through decisions are in the separate `gateway_events` table and are not hardware-authenticated. A consumed challenge cannot be executed again against the same retained database; after an uncertain or failed execution, request fresh approval rather than replaying a receipt.
+
+## Saturday silicon check
+
+Use the verified USB breadboard and the recorded HMV91R signer pin. Stop all serial clients. Keep the ESP32 disconnected. Use the existing private live configuration for the disposable `epicexcelsior/signet-demo` repository. The test can publish a commit to that repository. Deny the separate alert prompt. No payment is needed.
+
+### Flash and test fresh starts
+
+With BAOCHIP unmounted, press RESET to enter boot1 if needed. Confirm the BAOCHIP volume is present. In Bash at the Signet root, run the full paired update. Keep USB connected.
+
+```bash
+CARGO_NET_OFFLINE=true ./scripts/flash_dabao.sh signet --hw-all --full
+```
+
+Wait for the helper to finish syncing and confirm unmount. If BAOCHIP remounts, sync and unmount again. Only then press PROG. Confirm Bit appears and close the toggle to ARMED. With OLED telemetry running, test 20 fresh processes without retries.
+
+```bash
+proxy=./target/release/signet-proxy
+usb=/dev/ttyACM0
+pin=02a96c9621e9b07e640141563e477997edb8d25f6f65a4e968c92b2fb5fcf94a3b
+(
+  set -e
+  lsusb -d 1d50:6197
+  for i in {1..20}; do
+    printf '%02d ' "$i"
+    "$proxy" doctor --usb "$usb" --timeout-ms 3000
+  done
+  echo '20/20 armed'
+)
+```
+
+Stop on any timeout, missing display, disarmed reading or unexpected spend change. A heartbeat does not verify the signer or prove rejection of a second process. Keep the separate [keystore bench check](../scripts/patches/README.md) open until measured.
+
+### Prove one agent push
+
+In another terminal from the Signet root, start the existing Kev checkout and wait for port 8009.
+
+```bash
+(cd ../kev && OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 uv run --locked --no-dev --extra serve python -m kev.serve --run jaredpalmer/kev-0.8b@v1.0 --device cpu --port 8009)
+```
+
+Back in the first shell, use a fresh playground. Open [Mission Control](http://127.0.0.1:8787) after startup. Confirm live GitHub synchronization and the disposable repository, select **Smart (Kev)**, then **Run OpenCode Agent**.
+
+```bash
+demo=$(mktemp -d /tmp/signet-saturday.XXXXXX)
+api=http://127.0.0.1:8787/api/state
+"$proxy" serve --usb "$usb" --expected-pubkey "$pin" --playground "$demo" \
+  --port 8787 --live --kev-url http://127.0.0.1:8009 &
+dashboard=$!
+```
+
+While the Git review is pending, capture its challenge ID and Kev response before any later call replaces them. Confirm the local Kev terminal served the request. Stop if this command fails or the displayed commit, branch or remote differs from the intended change.
+
+```bash
+curl -fsS "$api" | jq -e '
+  select(.mode=="usb" and .pending and .agent.active_call=="git-push"
+    and .live.github_synced and .live.gh_repo=="epicexcelsior/signet-demo"
+    and .kev.source=="KevLive" and .kev.floor=="T2")
+  | {id:.prompt.challenge_id, lines:.prompt.lines, kev:.kev}' > "$demo/review.json" &&
+  cat "$demo/review.json"
+```
+
+Scroll through each page on Dabao. For T2 hold OK. For T3 dial and confirm the two digits, then press OK again. DENY any subsequent alert. Wait for the agent to stop. Verify the approved Git challenge, the pinned chain and the independent GitHub ref in the same shell.
+
+```bash
+(
+  set -euo pipefail
+  id=$(jq -er .id "$demo/review.json")
+  sha=$(curl -fsS "$api" | jq -er --arg id "$id" '
+    select(.busy==false and .github.live and .github.branch=="main"
+      and .github.challenge_id==$id
+      and any(.audit.rows[]; .challenge_id==$id and .decision=="ALLOW"))
+    | .github.commit | select(test("^[0-9a-f]{40}$"))')
+  "$proxy" verify-log --db "$demo/audit.db" --expected-pubkey "$pin" --expected-min-rows 1
+  remote=$(gh api repos/epicexcelsior/signet-demo/commits/main --jq .sha)
+  test "$remote" = "$sha"
+  printf 'GitHub matched %s for %s\n' "$sha" "$id"
+)
+```
+
+Compare the full SHA with the review. Retain the challenge ID, SHA and verified audit head outside the playground. Stop the server with `kill "$dashboard"` when finished.

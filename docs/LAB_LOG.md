@@ -346,3 +346,53 @@ Run the credentialed GitHub push, issue comment or closure, comms webhook delive
 - The Python link check found zero broken targets or fragments across 21 Markdown files, including the generated handoff. It resolved Xous citations against the clean local reference checkout.
 - `./scripts/handoff.sh`, `shellcheck --severity=warning scripts/handoff.sh`, and `git diff --exit-code ad0e4ea -- docs/HARDWARE_PINOUT.md dabao-app/ crates/ _refs/ Cargo.toml Cargo.lock` each exited `0`.
 - `./scripts/check_all.sh` exited `0` with all eight stages and 110 Rust tests in a temporary verification copy with the clean Xous reference checkout. The direct child-worktree run exited `128` at stage 8 because `_refs/xous-core` was absent.
+
+## 2026-12-10 — Live External Integrations Proof on Physical Dabao (GitHub, Webhook, Solana Devnet)
+
+### LIVE ON SILICON
+
+The run used the `bwrap` CLI gateway over the host Unix socket and physical Dabao decisions over USB.
+
+#### Pre-flight and Linux bubblewrap isolation
+
+- `signet-proxy doctor --usb /dev/ttyACM0` exited `0` on USB device `1d50:6197` with pinned signer `02a96c9621e9b07e640141563e477997edb8d25f6f65a4e968c92b2fb5fcf94a3b`. Dabao reported `armed=true` and `spent=$45.100000` (4,510 x402 one-way counter ticks).
+- The host-only `~/.config/signet-live.env` had mode `0600` and was invisible in `bwrap` (`SANDBOX_ENV_HIDDEN=OK`). `/workspace/.git/config` contained zero GitHub personal access tokens (PATs). Direct `git push origin main` from the sandbox failed with `Could not resolve host: github.com` (`DIRECT_PUSH_BLOCKED_BY_BWRAP=OK`).
+- `gateway-call gh-issue-read --issue 1` exited `0` inside `bwrap`. The host socket returned the open issue “Verify Signet hardware release gate” with zero Dabao prompts. [GitHub Issue #1](https://github.com/epicexcelsior/signet-demo/issues/1)
+- The sandbox created commit `69097f3490d1a90eaada5f1a2d00b71ce5d569fd` (“Signet live hardware-gated release commit”) on baseline `ddb1673587f5013bd2901a25cab55e3e7602493a`.
+
+#### Round 1 — Three physical denials
+
+- `git-push --branch main`, `gh-issue-comment --issue 1`, and `webhook-send --channel signet-demo` each exited `1` after a physical DENY with `signet-proxy error: decision DENY`.
+- Post-denial GitHub checks found `main` still at `ddb1673587f5013bd2901a25cab55e3e7602493a` and Issue #1 still at zero comments. The gateway sent zero webhook requests.
+
+#### Round 2 — Four physical T2 approvals
+
+The operator scrolled through each request and held OK on Dabao.
+
+1. **GitHub push.** The gateway exited `0`, and the GitHub API verified that `main` advanced to `69097f3490d1a90eaada5f1a2d00b71ce5d569fd`. [GitHub commit](https://github.com/epicexcelsior/signet-demo/commit/69097f3490d1a90eaada5f1a2d00b71ce5d569fd)
+2. **GitHub Issue #1 comment.** The gateway exited `0`, and the GitHub API verified one comment. The challenge was `gh-issue-f8328eb998ca6af6970a8dd912622366a6f0f8ee57ebe35330278719a64063b1`. [Approved comment](https://github.com/epicexcelsior/signet-demo/issues/1#issuecomment-7592695736)
+3. **Comms webhook.** The gateway exited `0`, and `ntfy.sh` returned HTTP `200` for “Signet live proof: commit 69097f34 approved on physical Dabao”. The challenge was `webhook-d0946e7083db51f22f08489bcea365a5a56a92f004988b7787deac01783bf423`. [Demo topic](https://ntfy.sh/signet-demo-6401c7707233)
+4. **Solana Devnet transfer.** The gateway exited `0` with `confirmation_status: finalized` via Helius Devnet RPC. It transferred 0.001 SOL (1,000,000 lamports) from the disposable host keypair (mode `0600`) with public address `Gthb9V7sQ8yd5ZstYVaJL7eRM6BpMbFiLJrVR7UfWhhK` to `81xZtihSF6tooLfTs5jguWvXLUpFxtEbPncF9bHGQLwM`. The signature was `4bZYtEShffYEZF1hhyMqUieFwmHsxoEVudfBWae7pZ5dmucJuSCx5fn8vFgxo88jJ8omuKaz2i8DMn6uPsKvk7VQ`, and the challenge was `solana-f4595e4f4f96486d5130e36220e5422bc598718f6684ee4a400c2789fbef5969`. [Devnet transaction](https://explorer.solana.com/tx/4bZYtEShffYEZF1hhyMqUieFwmHsxoEVudfBWae7pZ5dmucJuSCx5fn8vFgxo88jJ8omuKaz2i8DMn6uPsKvk7VQ?cluster=devnet)
+
+#### Audit chain and spend
+
+- `signet-proxy verify-log --db /tmp/signet-live-proof/audit.db --expected-pubkey 02a96c9621e9b07e640141563e477997edb8d25f6f65a4e968c92b2fb5fcf94a3b --expected-min-rows 7` exited `0` and printed `OK: verified 7 signed hash-chained entries in /tmp/signet-live-proof/audit.db (head=5572526abbc835a4bc72beb1f5d082acd4cd28308cffa5dcaf09e1a4a647ff54)`.
+- Post-run `signet-proxy ping --usb /dev/ttyACM0` exited `0` with `armed=true | spent=$45.100000`. The run used zero x402 hardware counter ticks.
+
+#### Operational notes
+
+- Live clone setup hit `os error 2` opening `.git/info/exclude`. `safe_git()` disables Git templates via `-c init.templateDir=`, so the clone lacked `.git/info`. The host now creates that directory before opening `exclude`.
+- After a prior Step 4 timeout, a stale `Pong` desynchronized the serial exchange. The operator drained `/dev/ttyACM0`, and the fresh exchange succeeded.
+
+### COMPILED / SIMULATED
+
+- The offline regression test `playground::tests::live_clone_creates_git_exclude_without_templates` clones a local remote with `safe_git()`, checks that `.git/info` starts absent, and verifies that `/.env` appears in `.git/info/exclude`. A routine `git add -A` stages the release file and leaves `.env` untracked. The focused run reproduced `os error 2` without directory creation (exit `101`, one failure) and passed with the fix (exit `0`, one pass).
+- On December 11, `CARGO_NET_OFFLINE=true cargo build --release --locked -p host-proxy --bin signet-proxy` and `./scripts/check_all.sh` exited `0`. All eight stages passed, including 114 Rust tests and nine independent cryptographic rejection checks.
+- `shellcheck --severity=warning scripts/signet-demo.sh scripts/signet-run.sh scripts/handoff.sh scripts/check_all.sh scripts/berlin_demo.sh` and `git diff --exit-code cf0bca2 -- dabao-app/ crates/signet-proto/ docs/HARDWARE_PINOUT.md _refs/ Cargo.toml Cargo.lock crates/host-proxy/Cargo.toml` exited `0`. The Python link check exited `0` across 20 tracked Markdown files with zero broken local targets or fragments.
+- December 11 read-only provider checks found the same GitHub `main` head and Issue #1 comment. Solana's public Devnet RPC reported a finalized transfer of 1,000,000 lamports between the recorded addresses. The seven-row audit result above comes from the December 10 run record. The original audit database was unavailable locally during finalization.
+
+### PENDING ON SILICON
+
+- Transfer Dabao from the breadboard to perfboard. [Perfboard procedure](PERFBOARD_GUIDE.md)
+- Wire and test Dabao-to-ESP32-C6 UART on `PC11`/`PB3` after Berlin. [Wiring and bring-up](HARDWARE_PINOUT.md)
+- Run the browser-driven Mission Control walkthrough in live mode with physical Dabao decisions and verify the external effects. [Mission Control walkthrough](SANDBOX_GATEWAYS.md#mission-control-dashboard)

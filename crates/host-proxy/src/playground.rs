@@ -230,22 +230,7 @@ fn sync_live_worktree_locked(dir: &Path, repo: &str, pat: &str) -> Result<String
                 "playground@signet.invalid",
             ],
         )?;
-        let env = clone.join(".env");
-        match fs::symlink_metadata(&env) {
-            Ok(meta) if meta.is_file() => (),
-            Ok(_) => {
-                return Err("live Git workspace .env must be a regular file for masking".into())
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => write_secret(&env, DUMMY_ENV)?,
-            Err(e) => return Err(e.to_string()),
-        }
-        // Keep the synthetic mask target out of routine 'git add -A' commits.
-        OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(clone.join(".git/info/exclude"))
-            .and_then(|mut file| file.write_all(b"\n/.env\n"))
-            .map_err(|e| e.to_string())?;
+        prepare_live_clone_env(&clone)?;
         let previous = stage.join("previous");
         if work.exists() {
             fs::rename(&work, &previous).map_err(|e| e.to_string())?;
@@ -267,6 +252,26 @@ fn sync_live_worktree_locked(dir: &Path, repo: &str, pat: &str) -> Result<String
         let _ = fs::remove_dir_all(&stage);
     }
     result
+}
+
+fn prepare_live_clone_env(clone: &Path) -> Result<(), String> {
+    let env = clone.join(".env");
+    match fs::symlink_metadata(&env) {
+        Ok(meta) if meta.is_file() => (),
+        Ok(_) => return Err("live Git workspace .env must be a regular file for masking".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => write_secret(&env, DUMMY_ENV)?,
+        Err(e) => return Err(e.to_string()),
+    }
+    // Keep the synthetic mask target out of routine 'git add -A' commits.
+    // safe_git() disables init.templateDir, so .git/info may not exist yet.
+    let git_info = clone.join(".git/info");
+    fs::create_dir_all(&git_info).map_err(|e| e.to_string())?;
+    OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(git_info.join("exclude"))
+        .and_then(|mut file| file.write_all(b"\n/.env\n"))
+        .map_err(|e| e.to_string())
 }
 
 fn reset_owned_playground(dir: &Path) -> Result<PlaygroundSummary, String> {
@@ -345,4 +350,41 @@ fn reset_owned_playground(dir: &Path) -> Result<PlaygroundSummary, String> {
         solana_sender: sender,
         socket_dir: dir.join("sock"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TestDirectory(PathBuf);
+
+    impl Drop for TestDirectory {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn live_clone_creates_git_exclude_without_templates() {
+        let root =
+            std::env::temp_dir().join(format!("signet-live-clone-{:032x}", rand::random::<u128>()));
+        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        let root = TestDirectory(root);
+        git(&root.0, &["init", "--bare", "remote.git"]).unwrap();
+        git(&root.0, &["clone", "remote.git", "work"]).unwrap();
+
+        let clone = root.0.join("work");
+        assert!(!clone.join(".git/info").exists());
+        prepare_live_clone_env(&clone).unwrap();
+
+        let exclude = fs::read_to_string(clone.join(".git/info/exclude")).unwrap();
+        assert!(exclude.lines().any(|line| line == "/.env"));
+        assert!(clone.join(".env").is_file());
+        fs::write(clone.join("release.txt"), "demo release\n").unwrap();
+        git(&clone, &["add", "-A"]).unwrap();
+        assert_eq!(
+            git(&clone, &["diff", "--cached", "--name-only"]).unwrap(),
+            "release.txt"
+        );
+    }
 }

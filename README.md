@@ -5,7 +5,7 @@
 3. Review the request on the CrossBar Dabao OLED. Use the rotary encoder and buttons to approve or deny. Flip the hardware STOP switch to block a pending request.
 4. The gateway verifies Dabao's secp256k1 signature and records the receipt in a hash-chained audit log before executing an approved request. An unsigned STOP blocks execution and is recorded as a host observation.
 
-**COMPILED / SIMULATED** covers the live gateway builds and local approval and isolation tests. **LIVE ON SILICON** covers Dabao's December 9–10 USB runs with a scratch Git remote, signed x402 fixture decisions, STOP, and approval for offline Solana signing. **PENDING ON SILICON** covers a credentialed GitHub push, issue write, webhook delivery, and confirmed Devnet transfer with physical Dabao decisions. [Current proof and next run](docs/CONTEXT.md)
+**LIVE ON SILICON** covers signed x402 fixture decisions, physical STOP on a scratch Git push, and the December 10 `bwrap` CLI run with a GitHub push, issue read and comment, `ntfy.sh` delivery, and a finalized 0.001 SOL Devnet transfer. **COMPILED / SIMULATED** covers host builds and local approval and isolation tests. **PENDING ON SILICON** covers the browser-driven live integrations walkthrough, perfboard transfer, and Dabao-to-ESP32-C6 UART. [Current proof and next run](docs/CONTEXT.md)
 
 ## Live demo
 

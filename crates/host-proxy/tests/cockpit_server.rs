@@ -1267,3 +1267,115 @@ fn cockpit_loads_redacted_connectors_and_streams_usb_ui_ticks() {
     peer.join().unwrap();
     let _ = fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn usb_review_finishes_before_next_idle_heartbeat() {
+    use host_proxy::crypto::LocalSigner;
+    use host_proxy::transport::{MockTuiTransport, SignetTransport, TuiDriver};
+    use host_proxy::x402::ALLOWLISTED_RECIPIENT;
+    use signet_proto::{AllowedRecipient, PolicyConfig, WireFrame};
+    use std::os::fd::{AsRawFd, FromRawFd};
+    let fd = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+    assert!(fd >= 0);
+    assert_eq!(unsafe { libc::grantpt(fd) }, 0);
+    assert_eq!(unsafe { libc::unlockpt(fd) }, 0);
+    let master = unsafe { fs::File::from_raw_fd(fd) };
+    let mut name = [0i8; 128];
+    assert_eq!(
+        unsafe { libc::ptsname_r(fd, name.as_mut_ptr(), name.len()) },
+        0
+    );
+    let path = unsafe { std::ffi::CStr::from_ptr(name.as_ptr()) }
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let _slave = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    let _keep_master = master.try_clone().unwrap();
+    let signer = LocalSigner::from_bytes(&[0x11; 32]).unwrap();
+    let pin = signer.pubkey_compressed();
+    let (observed, timing) = std::sync::mpsc::channel();
+    let peer = thread::spawn(move || {
+        let mut reader = BufReader::new(master);
+        let mut device = MockTuiTransport::with_signer(
+            PolicyConfig {
+                allowlist: vec![AllowedRecipient::base_usdc(ALLOWLISTED_RECIPIENT)],
+                ..PolicyConfig::default()
+            },
+            signer,
+            TuiDriver::scripted(vec![], None),
+        );
+        for _ in 0..2 {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert!(matches!(
+                serde_json::from_str::<WireFrame>(&line).unwrap(),
+                WireFrame::Ping(_)
+            ));
+            writeln!(
+                reader.get_mut(),
+                "{}",
+                serde_json::to_string(&WireFrame::Pong(device.ping().unwrap())).unwrap()
+            )
+            .unwrap();
+        }
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let WireFrame::Challenge(req) = serde_json::from_str(&line).unwrap() else {
+            panic!("expected challenge")
+        };
+        thread::sleep(Duration::from_millis(1_200));
+        let receipt = device.request_approval(&req).unwrap();
+        writeln!(
+            reader.get_mut(),
+            "{}",
+            serde_json::to_string(&WireFrame::Receipt(receipt)).unwrap()
+        )
+        .unwrap();
+        let mut poll = libc::pollfd {
+            fd: reader.get_ref().as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let early = unsafe { libc::poll(&mut poll, 1, 400) } > 0;
+        observed.send(early).unwrap();
+        if !early {
+            writeln!(reader.get_mut(), "{}", json!({"frame":"ui_tick","v":1,"state":"idle","armed":false,"scroll_idx":0,"scroll_total":0,"anim_frame":0})).unwrap();
+            assert_eq!(
+                unsafe { libc::poll(&mut poll, 1, 2_000) },
+                1,
+                "idle heartbeat did not resume"
+            );
+        }
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert!(matches!(
+            serde_json::from_str::<WireFrame>(&line).unwrap(),
+            WireFrame::Ping(_)
+        ));
+        device.policy_mut().set_armed(false);
+        writeln!(
+            reader.get_mut(),
+            "{}",
+            serde_json::to_string(&WireFrame::Pong(device.ping().unwrap())).unwrap()
+        )
+        .unwrap();
+    });
+    let f = Fixture::with_config(CockpitConfig {
+        usb: Some(path),
+        expected_pubkey: Some(pin),
+        ..CockpitConfig::default()
+    });
+    f.trigger("x402-quote");
+    assert!(
+        !timing.recv_timeout(Duration::from_secs(5)).unwrap(),
+        "heartbeat was sent immediately after review"
+    );
+    let state = f.wait(|state| state["busy"] == false && state["armed"] == false);
+    assert_eq!(state["receipt"]["decision"], "ALLOW");
+    assert_eq!(state["device_state"], "KILL_SWITCH");
+    peer.join().unwrap();
+}

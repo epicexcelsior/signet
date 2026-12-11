@@ -467,6 +467,19 @@ impl Drop for CockpitServerHandle {
     }
 }
 
+fn cockpit_kev_config(url: &str) -> Result<KevConfig, String> {
+    kev_triage::validate_kev_url(url)?;
+    let mut config = KevConfig {
+        url: Some(url.to_string()),
+        ..KevConfig::default()
+    };
+    // Validated plain HTTP endpoints are restricted to IPv4 loopback.
+    if url.starts_with("http://") {
+        config.timeout = Duration::from_secs(4);
+    }
+    Ok(config)
+}
+
 pub fn spawn_cockpit_server(config: CockpitConfig) -> Result<CockpitServerHandle, String> {
     if let Some(pin) = &config.expected_pubkey {
         k256::ecdsa::VerifyingKey::from_sec1_bytes(pin)
@@ -502,17 +515,13 @@ pub fn spawn_cockpit_server(config: CockpitConfig) -> Result<CockpitServerHandle
     let kev_client = config
         .kev_url
         .as_ref()
-        .map(|url| {
-            KevClient::new(KevConfig {
-                url: Some(url.clone()),
-                ..KevConfig::default()
-            })
-        })
+        .map(|url| KevClient::new(cockpit_kev_config(url)?))
         .transpose()?;
     let (connectors_summary, connectors_status, connectors_warning) =
         load_cockpit_connectors(config.connectors_path.as_deref(), live.is_some());
     let (mut backend, mode, armed, spent) = if let Some(path) = config.usb {
-        let mut usb = UsbSerialTransport::new(path);
+        // Keep the descriptor opened by the initial heartbeat for the worker.
+        let mut usb = UsbSerialTransport::new(path).with_ui_tick_sink(Arc::new(|_| {}));
         usb.expected_pubkey = config.expected_pubkey;
         let pong = usb.ping()?;
         (
@@ -625,6 +634,9 @@ pub fn spawn_cockpit_server(config: CockpitConfig) -> Result<CockpitServerHandle
             while !observing.stop.load(Ordering::SeqCst) {
                 thread::sleep(Duration::from_millis(25));
                 if observing.state.lock().unwrap().busy {
+                    // A review can outlast the idle interval. Give the device
+                    // time to resume telemetry before the next heartbeat.
+                    next_ping = Instant::now() + HEARTBEAT;
                     continue;
                 }
                 if Instant::now() < next_ping {
@@ -900,7 +912,18 @@ impl SignetTransport for BrowserTransport<'_> {
                 if let Some(prompt) = state.prompt.take() {
                     state.last_prompt = prompt.view();
                 }
+                if let Err(e) = &result {
+                    state.device_connected = false;
+                    state.armed = false;
+                    state.clear_usb_display();
+                    state.latch_stop();
+                    state.log(format!("USB review failed: {e}"));
+                }
                 if let Ok(receipt) = &result {
+                    if receipt.decision == signet_proto::Decision::KillSwitch {
+                        state.armed = false;
+                        state.latch_stop();
+                    }
                     let verified = record_receipt(&mut state, &req, receipt, usb.expected_pubkey());
                     if state.opencode_stopped() && receipt.decision == signet_proto::Decision::Allow
                     {
@@ -1626,6 +1649,11 @@ exec /run/signet/bin/opencode run --standalone --auto --format json "$1""#;
             )
         })();
         let mut state = shared.state.lock().unwrap();
+        // Only a completed device exchange defers the heartbeat. Unrelated
+        // gateway traffic must not keep an idle connection alive.
+        if state.receipt["challenge_id"] != previous_receipt {
+            next_ping = Instant::now() + HEARTBEAT;
+        }
         state.agent["active_call"] = Value::Null;
         stopped |= !state.armed
             || state.opencode_stopped()
@@ -2612,22 +2640,6 @@ fn route_post(req: Request, shared: &Arc<Shared>, engine: Arc<Mutex<Engine>>) ->
                 state.agent["message"] = json!(opencode_failure(error));
             }
         }
-        // USB ping is serialized with review; never interleave NDJSON exchanges.
-        if let Backend::Usb(usb) = &mut engine.backend {
-            match usb.ping() {
-                Ok(pong) => {
-                    let mut state = s.state.lock().unwrap();
-                    state.update_usb_status(&pong);
-                }
-                Err(e) => {
-                    let mut state = s.state.lock().unwrap();
-                    state.device_connected = false;
-                    state.armed = false;
-                    state.clear_usb_display();
-                    state.log(format!("Heartbeat failed: {e}"));
-                }
-            }
-        }
         let audit = read_audit(&engine.dir, engine.backend.pin());
         let head = playground::git(
             &engine.dir.join("remote.git"),
@@ -2714,6 +2726,22 @@ fn route_post(req: Request, shared: &Arc<Shared>, engine: Arc<Mutex<Engine>>) ->
 mod tests {
     use super::*;
     use signet_proto::{Decision, FrictionStatus, RiskTier};
+
+    #[test]
+    fn cockpit_kev_deadline_is_extended_only_for_valid_loopback_http() {
+        for url in ["http://127.0.0.1:8009", "http://localhost:8009/"] {
+            assert_eq!(
+                cockpit_kev_config(url).unwrap().timeout,
+                Duration::from_secs(4)
+            );
+        }
+        assert_eq!(
+            cockpit_kev_config("https://example.com").unwrap().timeout,
+            KevConfig::default().timeout
+        );
+        assert!(cockpit_kev_config("http://example.com:8009").is_err());
+        assert!(cockpit_kev_config("http://127.0.0.1:8009/path").is_err());
+    }
 
     #[test]
     fn opencode_task_requests_webhook_only_with_configured_destination() {

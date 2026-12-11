@@ -4,7 +4,7 @@ Use this runbook to rehearse approvals with disposable state below `/tmp`, or to
 
 ## Prerequisites
 
-Use Linux with Git, bubblewrap, and the workspace's Rust toolchain. Install bubblewrap with `sudo apt install bubblewrap`, `sudo dnf install bubblewrap`, or `sudo pacman -S bubblewrap`. Kernel namespaces must be available. Offline verification also requires Python 3 and Node.js; dashboard JavaScript regressions use Node's built-in VM/assert modules with no npm packages. The dashboard server itself does not require Node.js.
+Use Linux with Git, bubblewrap, and the workspace's Rust toolchain. Install bubblewrap with `sudo apt install bubblewrap`, `sudo dnf install bubblewrap`, or `sudo pacman -S bubblewrap`. Kernel namespaces must be available. Offline verification also requires Python 3 with `pycryptodomex` and `ecdsa`, plus Node.js. Dashboard JavaScript regressions use Node's built-in VM/assert modules with no npm packages. The dashboard server itself does not require Node.js.
 
 Build the CLI using the locked, cached dependencies:
 
@@ -68,7 +68,7 @@ Actual Kev-0.8B plus physical T2 approval released a GitHub push; the independen
 1. Keep the [Kev checkout](https://github.com/jaredpalmer/kev#run-it-locally) in a regular project directory. In that checkout, run the command under **How it works → Kev demo commands → Start Kev**. Wait for Kev to listen on port 8009. The pinned 0.8B model downloads its weights on first use and retains them in the Hugging Face cache.
 2. From the Signet checkout, copy **Rehearse in simulator** or **Start with Dabao**. The latter uses `/dev/ttyACM0` and the script's default signer pin unless you set `SIGNET_EXPECTED_PUBKEY`. Finish any existing review and stop the previous USB dashboard before starting another. Restart the dashboard after rebuilding the binary so bubblewrap can mount the current executable. These commands exercise a scratch Git repository. The per-session playground contains disposable Git and receipt data. Kev's source and weights persist across sessions.
 3. In **Smart (Kev)**, choose **Push GitHub** and open the Kev status link. Show the endpoint's assessment and requested tier. The model may keep the existing tier. Press **DENY** on the board, then show **Audit Chain** and the verified signed denial. The Git result remains blocked. In simulator mode the receipt belongs to the simulator.
-4. Switch to **Strict** and repeat the same push. **Kev off** and the same hardware review demonstrate that authorization works independently. If the model stalls during the demo, finish the active review and continue in Strict. Signet waits up to 1.5 seconds for a loopback Kev response before requiring review.
+4. Switch to **Strict** and repeat the same push. **Kev off** and the same hardware review demonstrate that authorization works independently. If the model stalls during the demo, finish the active review and continue in Strict. Mission Control waits up to 4 seconds for a loopback HTTP Kev response before requiring review; HTTPS and other callers retain the 1.5-second default.
 
 Once the basic path is clear, **Run OpenCode Agent** shows the sandboxed workflow. Its default task reads the issue, commits a small change, and requests a protected push. It also requests a release webhook alert when a live webhook URL is configured. Without one, including in the scratch playground, the default task omits the alert. Issue reads skip Kev; the protected actions carry separate approval decisions. Live terminal shows OpenCode output, and **How it works → Host log** shows Kev's normalized verdict or failure and the tier decision. The standalone `run-opencode-demo` CLI retains its alert request in the default task; provide a custom prompt for GitHub-only runs.
 
@@ -262,7 +262,7 @@ With BAOCHIP unmounted, press RESET to enter boot1 if needed. Confirm the BAOCHI
 CARGO_NET_OFFLINE=true ./scripts/flash_dabao.sh signet --hw-all --full
 ```
 
-Wait for the helper to finish syncing and confirm unmount. If BAOCHIP remounts, sync and unmount again. Only then press PROG. Confirm Bit appears and close the toggle to ARMED. With OLED telemetry running, test 20 fresh processes without retries.
+Wait for the helper to finish syncing and confirm unmount. If BAOCHIP remounts, sync and unmount again. Only then press PROG. Confirm Bit appears and close the toggle to ARMED. With OLED telemetry running, test 20 fresh processes without retries. Allow about 45 seconds. Each fresh Linux Xous connection drains pending input for 2.2 seconds within the 3-second deadline. Mission Control keeps its server connection open.
 
 ```bash
 (
@@ -295,7 +295,7 @@ Check `curl -fsS http://127.0.0.1:8009/v1/models` for `kev-latest`. If Kev is of
 (cd ../kev && OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 uv run --locked --no-dev --extra serve python -m kev.serve --run jaredpalmer/kev-0.8b@v1.0 --device cpu --port 8009)
 ```
 
-Install Python 3 with PyCryptodomex and the GitHub CLI, authenticate `gh` for repository read access, and build `target/release/signet-proxy`. Configure `SIGNET_GH_REPO` and `SIGNET_GH_PAT` in the private live configuration; omit `SIGNET_WEBHOOK_URL` for a GitHub-only run. Stop any previous USB dashboard and use the correct device path and verified pin. From the Signet root, paste this block into one Bash shell. It starts Mission Control in the background and the verifier in the foreground, sharing the same playground and pin.
+Install Python 3 with PyCryptodomex and the GitHub CLI, authenticate `gh` for repository read access, and build `target/release/signet-proxy`. Configure `SIGNET_GH_REPO` and `SIGNET_GH_PAT` in the private live configuration; omit `SIGNET_WEBHOOK_URL` for a GitHub-only run. Stop any previous USB dashboard and use the correct device path and verified pin. From the Signet root, paste this block into one Bash shell. It starts Mission Control in the background. The verifier below uses the same playground and pin.
 
 ```bash
 proxy=./target/release/signet-proxy

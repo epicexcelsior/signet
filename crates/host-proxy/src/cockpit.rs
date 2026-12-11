@@ -65,6 +65,183 @@ impl Default for CockpitConfig {
     }
 }
 
+fn bit_sprites() -> Value {
+    const IDLE: [[u32; 32]; 4] = [
+        [
+            0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00010000, 0x00038000, 0x0006c000,
+            0x000c6000, 0x00183000, 0x00301800, 0x007ffc00, 0x00fffe00, 0x01e7cf00, 0x03e7cf80,
+            0x07ffffc0, 0x0fffffe0, 0x18010030, 0x0c010060, 0x060100c0, 0x03010180, 0x01810300,
+            0x00c10600, 0x00610c00, 0x00311800, 0x00193000, 0x000d6000, 0x0007c000, 0x00038000,
+            0x00010000, 0x00000000, 0x00000000, 0x00000000,
+        ],
+        [
+            0x00000000, 0x00000000, 0x00000000, 0x00010000, 0x00038000, 0x0006c000, 0x000c6000,
+            0x00183000, 0x00301800, 0x007ffc00, 0x00fffe00, 0x01e7cf00, 0x03e7cf80, 0x07ffffc0,
+            0x0fffffe0, 0x18010030, 0x0c010060, 0x060100c0, 0x03010180, 0x01810300, 0x00c10600,
+            0x00610c00, 0x00311800, 0x00193000, 0x000d6000, 0x0007c000, 0x00038000, 0x00010000,
+            0x00000000, 0x00000000, 0x00000000, 0x00000000,
+        ],
+        [
+            0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00010000, 0x00038000, 0x0006c000,
+            0x000c6000, 0x00183000, 0x00301800, 0x007ffc00, 0x00fffe00, 0x01e7cf00, 0x03e7cf80,
+            0x07ffffc0, 0x0fffffe0, 0x18010030, 0x0c010060, 0x060100c0, 0x03010180, 0x01810300,
+            0x00c10600, 0x00610c00, 0x00311800, 0x00193000, 0x000d6000, 0x0007c000, 0x00038000,
+            0x00010000, 0x00000000, 0x00000000, 0x00000000,
+        ],
+        [
+            0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00010000, 0x00038000,
+            0x0006c000, 0x000c6000, 0x00183000, 0x00301800, 0x007ffc00, 0x00fffe00, 0x01e7cf00,
+            0x03e7cf80, 0x07ffffc0, 0x0fffffe0, 0x18010030, 0x0c010060, 0x060100c0, 0x03010180,
+            0x01810300, 0x00c10600, 0x00610c00, 0x00311800, 0x00193000, 0x000d6000, 0x0007c000,
+            0x00038000, 0x00010000, 0x00000000, 0x00000000,
+        ],
+    ];
+    const REVIEW: [[u32; 32]; 4] = [
+        [
+            0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00010000, 0x00038000, 0x0006c000,
+            0x000c6000, 0x00183000, 0x00301800, 0x007ffc00, 0x00fffe00, 0x01e7cf00, 0x03e7cf80,
+            0x07ffffc0, 0x0fffffe0, 0x18010030, 0x0c010060, 0x060100c0, 0x03010180, 0x01810300,
+            0x00c10600, 0x00610c00, 0x00311800, 0x00193000, 0x000d6000, 0x0007c000, 0x00038000,
+            0x00010000, 0x02000000, 0x00000000, 0x00000000,
+        ],
+        [
+            0x00000000, 0x00000000, 0x00000000, 0x00010000, 0x00038000, 0x0006c000, 0x000c6000,
+            0x00183000, 0x00301800, 0x007ffc00, 0x00fffe00, 0x01e7cf00, 0x03e7cf80, 0x07ffffc0,
+            0x0fffffe0, 0x18010030, 0x0c010060, 0x060100c0, 0x03010180, 0x01810300, 0x00c10600,
+            0x00610c00, 0x00311800, 0x00193000, 0x000d6000, 0x0007c000, 0x00038000, 0x00010000,
+            0x00000000, 0x03f80000, 0x00000000, 0x00000000,
+        ],
+        [
+            0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00010000, 0x00038000, 0x0006c000,
+            0x000c6000, 0x00183000, 0x00301800, 0x007ffc00, 0x00fffe00, 0x01e7cf00, 0x03e7cf80,
+            0x07ffffc0, 0x0fffffe0, 0x18010030, 0x0c010060, 0x060100c0, 0x03010180, 0x01810300,
+            0x00c10600, 0x00610c00, 0x00311800, 0x00193000, 0x000d6000, 0x0007c000, 0x00038000,
+            0x00010000, 0x03ffe000, 0x00000000, 0x00000000,
+        ],
+        [
+            0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00010000, 0x00038000,
+            0x0006c000, 0x000c6000, 0x00183000, 0x00301800, 0x007ffc00, 0x00fffe00, 0x01e7cf00,
+            0x03e7cf80, 0x07ffffc0, 0x0fffffe0, 0x18010030, 0x0c010060, 0x060100c0, 0x03010180,
+            0x01810300, 0x00c10600, 0x00610c00, 0x00311800, 0x00193000, 0x000d6000, 0x0007c000,
+            0x00038000, 0x03ffff80, 0x00000000, 0x00000000,
+        ],
+    ];
+    const T3_ESCALATION: [[u32; 32]; 2] = [
+        [
+            0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00010018, 0x30038018, 0x3006c000,
+            0x000c6000, 0x00183000, 0x00301800, 0x007ffc00, 0x00fffe00, 0x01e7cf08, 0x03e7cf88,
+            0x07ffffc8, 0x0fffffe0, 0x18010030, 0x0c010068, 0x060100c0, 0x03010180, 0x01810300,
+            0x00c10600, 0x00610c00, 0x00311800, 0x00193000, 0x000d6000, 0x3007c000, 0x3003800c,
+            0x0001000c, 0x00000000, 0x00000000, 0x00000000,
+        ],
+        [
+            0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00010000, 0x00038000, 0x0006c000,
+            0x000c6000, 0x00183000, 0x00301800, 0x007ffc00, 0x00fffe00, 0x01e7cf08, 0x03e7cf88,
+            0x07ffffc8, 0x0fffffe0, 0x18010030, 0x0c010068, 0x060100c0, 0x03010180, 0x01810300,
+            0x00c10600, 0x00610c00, 0x00311800, 0x00193000, 0x000d6000, 0x0007c000, 0x00038000,
+            0x00010000, 0x00000000, 0x00000000, 0x00000000,
+        ],
+    ];
+    const APPROVED: [[u32; 32]; 4] = [
+        [
+            0x00000000, 0x00000000, 0x00000000, 0x10000000, 0x38010000, 0x10038000, 0x0006c000,
+            0x000c6000, 0x00183000, 0x00301800, 0x007ffc00, 0x00fffe00, 0x01e7cf00, 0x03e7cf80,
+            0x07ffffc0, 0x0fffffe0, 0x18010030, 0x0c010060, 0x060100c0, 0x03010180, 0x01810300,
+            0x00c10600, 0x00610c00, 0x00311800, 0x00193020, 0x000d6070, 0x0007c020, 0x00038000,
+            0x00010000, 0x00000000, 0x00000000, 0x00000000,
+        ],
+        [
+            0x00000000, 0x00000000, 0x00000000, 0x08010000, 0x1c038000, 0x0806c000, 0x000c6000,
+            0x00183000, 0x00301800, 0x007ffc00, 0x00fffe00, 0x01e7cf00, 0x03e7cf80, 0x07ffffc0,
+            0x0fffffe0, 0x18010030, 0x0c010060, 0x060100c0, 0x03010180, 0x01810300, 0x00c10600,
+            0x00610c00, 0x00311800, 0x00193000, 0x000d6040, 0x0007c0e0, 0x00038040, 0x00010000,
+            0x00000000, 0x00000000, 0x00000000, 0x00000000,
+        ],
+        [
+            0x00000000, 0x00000000, 0x00000000, 0x04000000, 0x0e010000, 0x04038000, 0x0006c000,
+            0x000c6000, 0x00183000, 0x00301800, 0x007ffc00, 0x00fffe00, 0x01e7cf00, 0x03e7cf80,
+            0x07ffffc0, 0x0fffffe0, 0x18010030, 0x0c010060, 0x060100c0, 0x03010180, 0x01810300,
+            0x00c10600, 0x00610c00, 0x00311800, 0x00193080, 0x000d61c0, 0x0007c080, 0x00038000,
+            0x00010000, 0x00000000, 0x00000000, 0x00000000,
+        ],
+        [
+            0x00000000, 0x00000000, 0x00000000, 0x02000000, 0x07000000, 0x02010000, 0x00038000,
+            0x0006c000, 0x000c6000, 0x00183000, 0x00301800, 0x007ffc00, 0x00fffe00, 0x01e7cf00,
+            0x03e7cf80, 0x07ffffc0, 0x0fffffe0, 0x18010030, 0x0c010060, 0x060100c0, 0x03010180,
+            0x01810300, 0x00c10600, 0x00610c00, 0x00311900, 0x00193380, 0x000d6100, 0x0007c000,
+            0x00038000, 0x00010000, 0x00000000, 0x00000000,
+        ],
+    ];
+    const DENIED: [[u32; 32]; 3] = [
+        [
+            0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00010000, 0x00038000, 0x0006c000,
+            0x000c6000, 0x00183000, 0x00301800, 0x007ffc00, 0x00fffe00, 0x01ffff00, 0x03e7cf80,
+            0x07ffffc0, 0x0fffffe0, 0x18010030, 0x0c010060, 0x060100c0, 0x03010180, 0x01810300,
+            0x00cfe600, 0x00610c00, 0x00311800, 0x00193000, 0x000d6000, 0x0007c000, 0x00038000,
+            0x00010000, 0x00000000, 0x00000000, 0x00000000,
+        ],
+        [
+            0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00010000, 0x00038000, 0x0006c000,
+            0x000c6000, 0x00183000, 0x00301800, 0x007ffc00, 0x00fffe00, 0x01ffff00, 0x03e7cf80,
+            0x07ffffc0, 0x0fffffe0, 0x18010030, 0x0c010060, 0x060100c0, 0x03010180, 0x01810300,
+            0x00dff600, 0x00610c00, 0x00311800, 0x00193000, 0x000d6000, 0x0007c000, 0x00038000,
+            0x00010000, 0x00000000, 0x00000000, 0x00000000,
+        ],
+        [
+            0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00010000, 0x00038000, 0x0006c000,
+            0x000c6000, 0x00183000, 0x00301800, 0x007ffc00, 0x00fffe00, 0x01ffff00, 0x03e7cf80,
+            0x07ffffc0, 0x0fffffe0, 0x18010030, 0x0c010060, 0x060100c0, 0x03010180, 0x01810300,
+            0x00fffe00, 0x00610c00, 0x00311800, 0x00193000, 0x000d6000, 0x0007c000, 0x00038000,
+            0x00010000, 0x00000000, 0x00000000, 0x00000000,
+        ],
+    ];
+    const STOPPED: [[u32; 32]; 2] = [
+        [
+            0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00010000, 0x00038000, 0x0006c000,
+            0x000c6000, 0x00183000, 0x00301800, 0x007ffc00, 0x00fffe00, 0x01e7cf00, 0x03e7cf80,
+            0x07ffffc0, 0x0fffffe0, 0x18010030, 0x0c010060, 0x060100c0, 0x03010180, 0x01810300,
+            0x00c10600, 0x00610c00, 0x00311800, 0x00193000, 0x000d6000, 0x0007c000, 0x00038000,
+            0x00010000, 0x01ffff80, 0x01ffff80, 0x00000000,
+        ],
+        [
+            0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00010000, 0x00038000, 0x0006c000,
+            0x000c6000, 0x00183000, 0x00301800, 0x007ffc00, 0x00fffe00, 0x01e7cf00, 0x03e7cf80,
+            0x07ffffc0, 0x0fffffe0, 0x18010030, 0x0c010060, 0x060100c0, 0x03010180, 0x01810300,
+            0x00c10600, 0x00610c00, 0x00311800, 0x00193000, 0x000d6000, 0x0007c000, 0x00038000,
+            0x00010000, 0x01ffff80, 0x01ffff80, 0x00000000,
+        ],
+    ];
+    json!({"idle":IDLE,"review":REVIEW,"t3_escalation":T3_ESCALATION,"approved":APPROVED,"denied":DENIED,"stopped":STOPPED})
+}
+
+fn standby_kev() -> Value {
+    json!({"status":"standby","risk_percent":0,"tier":"T0","reason":"No active escalation"})
+}
+
+fn mcp_snippets() -> Value {
+    // Public, inert templates only: never copy credentials, environment or local config.
+    let args = json!([
+        "mcp-proxy",
+        "--usb",
+        "/dev/ttyACM0",
+        "--expected-pubkey",
+        "REPLACE_WITH_DABAO_PUBLIC_KEY",
+        "--db",
+        "/tmp/signet-mcp-audit.db",
+        "--",
+        "/absolute/path/to/trusted-mcp-server"
+    ]);
+    let server = json!({"command":"signet-proxy","args":args});
+    let mut command = vec![json!("signet-proxy")];
+    command.extend(args.as_array().unwrap().iter().cloned());
+    json!({
+        "opencode":{"mcp":{"servers":{"signet":{"type":"local","command":command}}}},
+        "claude":{"mcpServers":{"signet":server}},
+        "cursor":{"mcpServers":{"signet":server}},
+        "codex":{"mcp_servers":{"signet":server}}
+    })
+}
+
 struct Prompt {
     request: ChallengeRequest,
     lines: Vec<String>,
@@ -143,6 +320,10 @@ struct State {
     device_connected: bool,
     armed: bool,
     spent: u64,
+    ui_tick: Value,
+    policy_mode: &'static str,
+    kev: Value,
+    connectors: Value,
     busy: bool,
     prompt: Option<Prompt>,
     last_prompt: Value,
@@ -175,7 +356,8 @@ impl State {
             .and_then(|url| live_env::https_host(url).ok());
         let solana_rpc_host = live.and_then(|config| live_env::https_host(&config.solana_rpc).ok());
         let mut snapshot = json!({"server_id":self.server_id,"mode":self.mode,"armed":self.armed,"busy":self.busy,
-            "device_connected":self.device_connected,
+            "device_connected":self.device_connected,"ui_tick":self.ui_tick,
+            "policy_mode":self.policy_mode,"kev":self.kev,"connectors":self.connectors,
             "pending":self.prompt.is_some(),"revision":self.revision,
             "device_state": if !self.device_connected {"USB LINK UNAVAILABLE"} else if !self.armed {"KILL_SWITCH"} else if self.prompt.is_some() && self.mode == "usb" {"WAITING FOR DABAO RESPONSE"} else if self.prompt.is_some() {"WAITING FOR PHYSICAL DIAL"} else {"ARMED"},
             "cumulative_spent_micro_usdc":self.spent,"owc_ticks":self.spent.div_ceil(10_000),
@@ -369,6 +551,10 @@ pub fn spawn_cockpit_server(config: CockpitConfig) -> Result<CockpitServerHandle
             device_connected: true,
             armed,
             spent,
+            ui_tick: Value::Null,
+            policy_mode: "strict",
+            kev: standby_kev(),
+            connectors: json!([]),
             busy: false,
             prompt: None,
             last_prompt: Value::Null,
@@ -550,6 +736,12 @@ impl SignetTransport for BrowserTransport<'_> {
                         session: Some(session),
                         cancelled_by_stop: false,
                     });
+                    if state.policy_mode == "lease_kev"
+                        && v.effective_tier == signet_proto::RiskTier::T3
+                    {
+                        state.kev = json!({"status":"escalating","risk_percent":91,"tier":"T3",
+                            "reason":"Demo host risk heuristic: device policy requires T3 review; no lease bypass"});
+                    }
                     state.pipeline = ["pass", "pass", "pass", "active", "active"];
                     state.publish("pipeline");
                     self.shared.changed.notify_all();
@@ -1495,6 +1687,22 @@ fn handle_connection(
         let _ = respond(&mut stream, 200, "application/json", &body);
         return;
     }
+    if req.method == "GET" && req.path == "/api/sprites" {
+        let _ = respond(
+            &mut stream,
+            200,
+            "application/json",
+            &bit_sprites().to_string(),
+        );
+        return;
+    }
+    if req.method == "GET" && req.path == "/api/connectors" {
+        let state = shared.state.lock().unwrap();
+        let body = json!({"connectors":state.connectors,"mcp_snippets":mcp_snippets(),
+            "configuration_status":"No connectors loaded. Use a wrapper template above."});
+        let _ = respond(&mut stream, 200, "application/json", &body.to_string());
+        return;
+    }
     let (code, mut body) = if req.method == "POST" {
         route_post(req, &shared, engine)
     } else {
@@ -1562,6 +1770,89 @@ struct Input {
     armed: Option<bool>,
 }
 fn route_post(req: Request, shared: &Arc<Shared>, engine: Arc<Mutex<Engine>>) -> (u16, Value) {
+    if req.path == "/api/mode" {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Mode {
+            policy_mode: String,
+        }
+        let mode = match serde_json::from_slice::<Mode>(&req.body) {
+            Ok(mode) => match mode.policy_mode.as_str() {
+                "strict" => "strict",
+                "lease_kev" => "lease_kev",
+                _ => {
+                    return (
+                        400,
+                        json!({"error":"policy_mode must be strict or lease_kev"}),
+                    )
+                }
+            },
+            Err(_) => {
+                return (
+                    400,
+                    json!({"error":"expected only policy_mode: strict or lease_kev"}),
+                )
+            }
+        };
+        let mut state = shared.state.lock().unwrap();
+        if state.busy {
+            return (
+                409,
+                json!({"error":"finish or deny the active action before changing mode"}),
+            );
+        }
+        state.policy_mode = mode;
+        state.kev = standby_kev();
+        state.log(format!("Display mode: {mode}; all protected actions still require device policy and a verified receipt"));
+        state.publish("state");
+        return (200, state.snapshot());
+    }
+    if req.path == "/api/usb/reconnect" {
+        // Never queue a serial exchange behind an approval or race a new action.
+        let Ok(mut engine) = engine.try_lock() else {
+            return (409, json!({"error":"device engine is busy"}));
+        };
+        {
+            let state = shared.state.lock().unwrap();
+            if state.busy {
+                return (
+                    409,
+                    json!({"error":"finish or deny the active action before reconnecting"}),
+                );
+            }
+        }
+        let result = match &mut engine.backend {
+            Backend::Sim(_) => {
+                let mut state = shared.state.lock().unwrap();
+                state.log("Simulator link active".into());
+                state.publish("state");
+                return (200, state.snapshot());
+            }
+            // ping opens/configures the tty and tcflush(TCIFLUSH) precedes Ping.
+            Backend::Usb(usb) => usb.ping(),
+        };
+        let mut state = shared.state.lock().unwrap();
+        let code = match result {
+            Ok(pong) => {
+                state.device_connected = true;
+                state.armed = pong.armed;
+                state.spent = pong.cumulative_spent_micro_usdc;
+                state.error = None;
+                state.log("Dabao USB reconnected: fresh Ping/Pong verified".into());
+                200
+            }
+            Err(error) => {
+                state.device_connected = false;
+                state.armed = false;
+                let error = state.redact(format!("USB reconnect failed: {error}"));
+                state.error = Some(error.clone());
+                state.log(error);
+                503
+            }
+        };
+        state.publish("state");
+        return (code, state.snapshot());
+    }
     if req.path == "/api/sim/input" {
         if shared.state.lock().unwrap().mode != "sim" {
             return (
@@ -1647,6 +1938,7 @@ fn route_post(req: Request, shared: &Arc<Shared>, engine: Arc<Mutex<Engine>>) ->
             );
         }
         state.busy = true;
+        state.kev = standby_kev();
         state.error = None;
         if matches!(
             known_trigger,
@@ -1699,6 +1991,8 @@ fn route_post(req: Request, shared: &Arc<Shared>, engine: Arc<Mutex<Engine>>) ->
                     state.armed = true;
                     state.spent = 0;
                 }
+                state.ui_tick = Value::Null;
+                state.kev = standby_kev();
                 state.prompt = None;
                 state.last_prompt = Value::Null;
                 state.receipt = Value::Null;

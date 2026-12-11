@@ -1180,8 +1180,11 @@ fn cockpit_loads_redacted_connectors_and_streams_usb_ui_ticks() {
     let running = Arc::new(AtomicBool::new(true));
     let active = running.clone();
     let device = master.try_clone().unwrap();
+    let (observed, heartbeat) = std::sync::mpsc::channel();
+    let (resume, release) = std::sync::mpsc::channel();
     let peer = thread::spawn(move || {
         let mut reader = BufReader::new(device);
+        let mut pings = 0;
         while active.load(Ordering::SeqCst) {
             let mut poll = libc::pollfd {
                 fd: reader.get_ref().as_raw_fd(),
@@ -1194,6 +1197,12 @@ fn cockpit_loads_redacted_connectors_and_streams_usb_ui_ticks() {
             let mut line = String::new();
             if reader.read_line(&mut line).unwrap() == 0 {
                 break;
+            }
+            pings += 1;
+            if pings == 2 {
+                // Hold the idle heartbeat after the initial startup Ping.
+                observed.send(()).unwrap();
+                release.recv_timeout(Duration::from_secs(2)).unwrap();
             }
             let tick = json!({
                 "frame": "ui_tick",
@@ -1234,8 +1243,17 @@ fn cockpit_loads_redacted_connectors_and_streams_usb_ui_ticks() {
     assert_eq!(list[0]["host"], "hooks.example.test");
     assert!(!inventory.to_string().contains("SIGNET_DEPLOY_TOKEN"));
 
-    // Trigger reconnect so the peer emits an interleaved ui_tick + pong.
-    let refreshed = f.post("/api/usb/reconnect", json!({}));
+    // Background serial work must not look like a competing operator. The
+    // reconnect reserves the action slot before it waits for the idle Pong.
+    heartbeat.recv_timeout(Duration::from_secs(4)).unwrap();
+    let refreshed = thread::scope(|scope| {
+        let reconnect = scope.spawn(|| f.post("/api/usb/reconnect", json!({})));
+        f.wait(|state| state["busy"] == true);
+        assert_eq!(f.request("POST", "/api/usb/reconnect", json!({})).0, 409);
+        resume.send(()).unwrap();
+        reconnect.join().unwrap()
+    });
+    assert_eq!(refreshed["busy"], false);
     assert_eq!(refreshed["ui_tick"]["frame"], "ui_tick");
     assert_eq!(refreshed["ui_tick"]["state"], "review");
     assert_eq!(refreshed["ui_tick"]["scroll_idx"], 2);

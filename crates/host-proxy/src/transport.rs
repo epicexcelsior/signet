@@ -714,7 +714,11 @@ impl UsbSerialTransport {
                 .write(true)
                 .custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK)
                 .open(&self.device_path)
-                .map_err(|e| format!("open failed: {e}"))?;
+                .map_err(|e| {
+                    format!(
+                        "open failed for reading/writing: {e}; check the cable and dialout group access"
+                    )
+                })?;
             configure_serial(&file).map_err(|e| format!("configure failed: {e}"))?;
             Ok::<_, String>(SerialLink {
                 file,
@@ -981,6 +985,11 @@ fn read_line_deadline(
 ) -> io::Result<Vec<u8>> {
     let mut chunk = [0; 512];
     loop {
+        // A telemetry flood can keep complete lines in the userspace buffer.
+        // Honor the same exchange deadline even when poll() is unnecessary.
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "serial timeout"));
+        }
         if let Some(newline) = rx_buf.iter().position(|byte| *byte == b'\n') {
             let line_len = newline + 1;
             if line_len > MAX_FRAME_BYTES {
@@ -1133,6 +1142,17 @@ mod tests {
         let rendered = String::from_utf8(out).unwrap();
         assert!(rendered.contains("�[31m�"));
         assert!(!rendered.contains("\x1b[31m"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn buffered_frame_cannot_outlive_exchange_deadline() {
+        let mut serial = File::open("/dev/null").unwrap();
+        let mut pending = b"{\"frame\":\"pong\"}\n".to_vec();
+        let deadline = Instant::now() - Duration::from_millis(1);
+        let error = read_line_deadline(&mut serial, &mut pending, deadline).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(!pending.is_empty());
     }
 
     #[cfg(target_os = "linux")]

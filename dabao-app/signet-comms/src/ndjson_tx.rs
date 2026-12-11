@@ -1,5 +1,25 @@
 //! Whole-line TX ownership and bounded USB backpressure, independent of Xous.
-use std::sync::Mutex;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Mutex,
+};
+
+#[derive(Default)]
+pub struct LineTx {
+    writing: Mutex<()>,
+    pending: Mutex<Vec<u8>>,
+    replies_waiting: AtomicUsize,
+}
+
+// Register before waiting on the writer. Mutex fairness is not guaranteed, so
+// telemetry must yield explicitly at the next complete NDJSON frame boundary.
+struct ReplyWaiting<'a>(&'a AtomicUsize);
+
+impl Drop for ReplyWaiting<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 // On Dabao's high-speed CDC endpoint, back-to-back full 512-byte packets
 // duplicated bytes and eventually stalled the serial link on silicon. Pace
@@ -14,23 +34,30 @@ pub trait SerialTx {
     fn sleep_ms(&self, ms: usize) -> Result<(), ()>;
 }
 
-pub fn send_line(
-    serial: &impl SerialTx,
-    bytes: &[u8],
-    tx: &Mutex<()>,
-    pending: &Mutex<Vec<u8>>,
-    telemetry: bool,
-) -> bool {
-    // Telemetry never waits behind a receipt. The guard owns all whole-line writes.
-    let guard = if telemetry {
-        tx.try_lock().ok()
+pub fn send_line(serial: &impl SerialTx, bytes: &[u8], tx: &LineTx, telemetry: bool) -> bool {
+    let _reply_waiting = if telemetry {
+        if tx.replies_waiting.load(Ordering::SeqCst) != 0 {
+            return false;
+        }
+        None
     } else {
-        tx.lock().ok()
+        tx.replies_waiting.fetch_add(1, Ordering::SeqCst);
+        Some(ReplyWaiting(&tx.replies_waiting))
+    };
+    // The guard owns the complete line, including any previous partial tail.
+    let guard = if telemetry {
+        tx.writing.try_lock().ok()
+    } else {
+        tx.writing.lock().ok()
     };
     let Some(_guard) = guard else {
         return false;
     };
-    let Ok(mut pending) = pending.lock() else {
+    // A reply may have registered between the first check and try_lock().
+    if telemetry && tx.replies_waiting.load(Ordering::SeqCst) != 0 {
+        return false;
+    }
+    let Ok(mut pending) = tx.pending.lock() else {
         return false;
     };
     if !serial.configured() {
@@ -129,10 +156,7 @@ pub fn send_line(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        collections::VecDeque,
-        sync::atomic::{AtomicU64, Ordering},
-    };
+    use std::{collections::VecDeque, sync::atomic::AtomicU64};
 
     struct Fake {
         bytes: Mutex<Vec<u8>>,
@@ -186,13 +210,12 @@ mod tests {
     #[test]
     fn concurrent_short_writes_never_interleave_lines() {
         let serial = Fake::new(&[]);
-        let tx = Mutex::new(());
-        let pending = Mutex::new(Vec::new());
+        let tx = LineTx::default();
         let a = b"{\"frame\":\"pong\"}\n";
         let b = b"{\"frame\":\"receipt\"}\n";
         std::thread::scope(|s| {
-            s.spawn(|| assert!(send_line(&serial, a, &tx, &pending, false)));
-            s.spawn(|| assert!(send_line(&serial, b, &tx, &pending, false)));
+            s.spawn(|| assert!(send_line(&serial, a, &tx, false)));
+            s.spawn(|| assert!(send_line(&serial, b, &tx, false)));
         });
         let bytes = serial.bytes.lock().unwrap();
         assert!(
@@ -204,38 +227,59 @@ mod tests {
     #[test]
     fn telemetry_drops_on_lock_contention_without_writing() {
         let serial = Fake::new(&[]);
-        let tx = Mutex::new(());
-        let _guard = tx.lock().unwrap();
-        assert!(!send_line(
-            &serial,
-            b"tick\n",
-            &tx,
-            &Mutex::new(Vec::new()),
-            true
-        ));
+        let tx = LineTx::default();
+        let _guard = tx.writing.lock().unwrap();
+        assert!(!send_line(&serial, b"tick\n", &tx, true));
         assert!(serial.bytes.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn announced_reply_prevents_telemetry_from_claiming_free_writer() {
+        let serial = Fake::new(&[]);
+        let tx = LineTx::default();
+        tx.replies_waiting.store(1, Ordering::SeqCst);
+        assert!(!send_line(&serial, b"tick\n", &tx, true));
+        assert!(serial.bytes.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn waiting_reply_blocks_new_telemetry_at_frame_boundary() {
+        let serial = Fake::new(&[]);
+        let tx = LineTx::default();
+        let guard = tx.writing.lock().unwrap();
+        std::thread::scope(|scope| {
+            let reply = scope.spawn(|| send_line(&serial, b"pong\n", &tx, false));
+            // Wait for the reply's explicit announcement, not scheduler timing.
+            while tx.replies_waiting.load(Ordering::SeqCst) == 0 {
+                std::thread::yield_now();
+            }
+            assert!(!send_line(&serial, b"tick\n", &tx, true));
+            drop(guard);
+            assert!(reply.join().unwrap());
+        });
+        assert_eq!(*serial.bytes.lock().unwrap(), b"pong\n");
+        assert_eq!(tx.replies_waiting.load(Ordering::SeqCst), 0);
+        assert!(send_line(&serial, b"tick\n", &tx, true));
     }
 
     #[test]
     fn started_telemetry_finishes_whole_line_before_next_receipt() {
         let serial = Fake::new(&[2, 0, 0, 0]);
-        let tx = Mutex::new(());
-        let pending = Mutex::new(Vec::new());
-        assert!(send_line(&serial, b"tick\n", &tx, &pending, true));
-        assert!(send_line(&serial, b"receipt\n", &tx, &pending, false));
+        let tx = LineTx::default();
+        assert!(send_line(&serial, b"tick\n", &tx, true));
+        assert!(send_line(&serial, b"receipt\n", &tx, false));
         assert_eq!(*serial.bytes.lock().unwrap(), b"tick\nreceipt\n");
-        assert!(pending.lock().unwrap().is_empty());
+        assert!(tx.pending.lock().unwrap().is_empty());
     }
 
     #[test]
     fn full_frame_telemetry_and_pong_use_paced_short_writes() {
         let serial = Fake::new(&[usize::MAX; 32]);
-        let tx = Mutex::new(());
-        let pending = Mutex::new(Vec::new());
+        let tx = LineTx::default();
         let mut frame = vec![b'x'; 2243];
         frame.push(b'\n');
-        assert!(send_line(&serial, &frame, &tx, &pending, true));
-        assert!(send_line(&serial, b"pong\n", &tx, &pending, false));
+        assert!(send_line(&serial, &frame, &tx, true));
+        assert!(send_line(&serial, b"pong\n", &tx, false));
         assert_eq!(
             *serial.bytes.lock().unwrap(),
             [frame.as_slice(), b"pong\n"].concat()
@@ -250,24 +294,17 @@ mod tests {
     #[test]
     fn telemetry_drops_before_first_byte_on_backpressure() {
         let serial = Fake::new(&[0, 0, 0, 0]);
-        let tx = Mutex::new(());
-        let pending = Mutex::new(Vec::new());
-        assert!(!send_line(&serial, b"tick\n", &tx, &pending, true));
+        let tx = LineTx::default();
+        assert!(!send_line(&serial, b"tick\n", &tx, true));
         assert!(serial.bytes.lock().unwrap().is_empty());
-        assert!(pending.lock().unwrap().is_empty());
+        assert!(tx.pending.lock().unwrap().is_empty());
     }
 
     #[test]
     fn disconnected_usb_is_not_written() {
         let mut serial = Fake::new(&[]);
         serial.configured = false;
-        assert!(!send_line(
-            &serial,
-            b"tick\n",
-            &Mutex::new(()),
-            &Mutex::new(Vec::new()),
-            true
-        ));
+        assert!(!send_line(&serial, b"tick\n", &LineTx::default(), true));
         assert!(serial.bytes.lock().unwrap().is_empty());
     }
 }

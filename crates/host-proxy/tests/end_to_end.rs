@@ -1352,6 +1352,68 @@ mod usb_pty {
     }
 
     #[test]
+    fn doctor_survives_25_fresh_opens_under_duplex_framebuffer_flood() {
+        let pty = Pty::open();
+        let mut settings = terminal_settings(&pty.slave);
+        unsafe { libc::cfmakeraw(&mut settings) };
+        assert_eq!(
+            unsafe { libc::tcsetattr(pty.slave.as_raw_fd(), libc::TCSANOW, &settings) },
+            0
+        );
+        // A separate writer injects reverse traffic. Doctor itself must only
+        // transmit a Ping. The peer sends whole lines, never inserting a Pong
+        // in the middle of a framebuffer.
+        let mut reverse = pty.slave.try_clone().unwrap();
+        let peer = pty.start_peer(move |peer| {
+            let frame = json!({
+                "frame": "ui_tick", "v": 1, "state": "idle", "armed": true,
+                "scroll_idx": 0, "scroll_total": 0, "anim_frame": 0,
+                "oled_frame": "ac".repeat(1024)
+            });
+            let tick = format!("{frame}\n");
+            let mut replies = 0;
+            let mut ticks = 0;
+            while replies < 25 {
+                peer.write(tick.as_bytes());
+                reverse.write_all(tick.as_bytes()).unwrap();
+                loop {
+                    match peer.receive() {
+                        WireFrame::UiTick(frame) => {
+                            assert_eq!(frame.oled_frame.unwrap().len(), 2048);
+                            ticks += 1;
+                            break;
+                        }
+                        WireFrame::Ping(ping) => {
+                            assert_eq!(ping.v, PROTOCOL_VERSION);
+                            replies += 1;
+                            for _ in 0..4 {
+                                peer.write(tick.as_bytes());
+                            }
+                            let mut status = pong();
+                            status.device_ts_ms = replies;
+                            peer.send(WireFrame::Pong(status));
+                        }
+                        _ => panic!("unexpected host request"),
+                    }
+                }
+            }
+            assert!(ticks >= 25);
+        });
+        for cycle in 1..=25 {
+            let output = doctor(&pty.path);
+            assert!(output.status.success(), "cycle {cycle}: {output:?}");
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            assert!(
+                stdout
+                    .trim_end()
+                    .ends_with(&format!("device_ts_ms={cycle}")),
+                "{stdout}"
+            );
+        }
+        peer.join().unwrap();
+    }
+
+    #[test]
     fn doctor_cli_reports_armed_budget_without_requesting_approval() {
         let pty = Pty::open();
         let peer = pty.start_peer(|peer| {
@@ -1367,8 +1429,8 @@ mod usb_pty {
             "non-sysfs/PTY",
             "armed=true",
             "spent=$0.050000 (50000 micro-USDC)",
-            "owc_ticks_used=5/100",
-            "remaining $0.05 T0 runs=19",
+            "owc_ticks_used=5/500",
+            "remaining $0.05 T0 runs=99",
             "device_ts_ms=42",
         ] {
             assert!(stdout.contains(expected), "{stdout}");
@@ -1436,11 +1498,13 @@ mod usb_pty {
     #[test]
     fn doctor_cli_warns_at_three_remaining_runs_and_saturates_over_cap() {
         for (spent, expected_ticks, remaining, expect_warn) in [
-            (1, 1, 19, false),
-            (50_001, 6, 18, false),
-            (850_000, 85, 3, true),
-            (950_001, 96, 0, true),
-            (1_010_000, 101, 0, true),
+            (1, 1, 99, false),
+            (50_001, 6, 98, false),
+            (1_000_000, 100, 80, false),
+            (4_800_000, 480, 4, false),
+            (4_850_000, 485, 3, true),
+            (4_950_001, 496, 0, true),
+            (5_010_000, 501, 0, true),
             (u64::MAX, u64::MAX.div_ceil(10_000), 0, true),
         ] {
             let pty = Pty::open();
@@ -1454,7 +1518,7 @@ mod usb_pty {
             assert_eq!(output.status.code(), Some(0), "{output:?}");
             let stdout = String::from_utf8(output.stdout).unwrap();
             assert!(
-                stdout.contains(&format!("owc_ticks_used={expected_ticks}/100")),
+                stdout.contains(&format!("owc_ticks_used={expected_ticks}/500")),
                 "{stdout}"
             );
             assert!(

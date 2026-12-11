@@ -10,7 +10,7 @@ use signet_proto::{
     bit_sprites::BitAnimState, UiTick, WireFrame, HEARTBEAT_TIMEOUT_MS, MAX_FRAME_BYTES,
     OWC_QUANTUM_MICRO_USDC, PROTOCOL_VERSION,
 };
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use usb_bao1x::{UsbDeviceState, UsbHid};
 use xous_ipc::Buffer;
 
@@ -40,8 +40,7 @@ fn send_ndjson_line(
     usb: &UsbHid,
     tt: &ticktimer::Ticktimer,
     frame: &WireFrame,
-    tx: &Mutex<()>,
-    pending: &Mutex<Vec<u8>>,
+    tx: &ndjson_tx::LineTx,
     telemetry: bool,
 ) -> bool {
     let Ok(mut bytes) = serde_json::to_vec(frame) else {
@@ -52,10 +51,10 @@ fn send_ndjson_line(
     }
     bytes.push(b'\n');
 
-    ndjson_tx::send_line(&UsbTx { usb, tt }, &bytes, tx, pending, telemetry)
+    ndjson_tx::send_line(&UsbTx { usb, tt }, &bytes, tx, telemetry)
 }
 
-fn telemetry_loop(sid: xous::SID, tx: Arc<Mutex<()>>, pending: Arc<Mutex<Vec<u8>>>) {
+fn telemetry_loop(sid: xous::SID, tx: Arc<ndjson_tx::LineTx>) {
     let tt = ticktimer::Ticktimer::new().expect("telemetry ticktimer");
     let usb = UsbHid::new();
     loop {
@@ -116,7 +115,7 @@ fn telemetry_loop(sid: xous::SID, tx: Arc<Mutex<()>>, pending: Arc<Mutex<Vec<u8>
             deny_pressed: observation.has_buttons.then_some(observation.deny_pressed),
         });
         // Drops before byte 0 on backpressure; once started, finishes the line.
-        let _ = send_ndjson_line(&usb, &tt, &frame, &tx, &pending, true);
+        let _ = send_ndjson_line(&usb, &tt, &frame, &tx, true);
     }
 }
 
@@ -155,10 +154,9 @@ fn main() -> ! {
     let telemetry_sid = xns
         .register_name(SERVER_NAME_SIGNET_UI_TELEMETRY, Some(1))
         .expect("signet-comms: telemetry registration failed");
-    let tx = Arc::new(Mutex::new(()));
-    let pending = Arc::new(Mutex::new(Vec::new()));
-    let (telemetry_tx, telemetry_pending) = (Arc::clone(&tx), Arc::clone(&pending));
-    std::thread::spawn(move || telemetry_loop(telemetry_sid, telemetry_tx, telemetry_pending));
+    let tx = Arc::new(ndjson_tx::LineTx::default());
+    let telemetry_tx = Arc::clone(&tx);
+    std::thread::spawn(move || telemetry_loop(telemetry_sid, telemetry_tx));
     #[cfg(feature = "board-dabao")]
     {
         signet_oled::wait_for_hal();
@@ -223,14 +221,7 @@ fn main() -> ! {
                     let sent = forward_to_vault(vault_cid, VaultOpcode::Ping, &line_buf, 0)
                         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
                         .is_some_and(|pong| {
-                            send_ndjson_line(
-                                &usb,
-                                &tt,
-                                &WireFrame::Pong(pong),
-                                &tx,
-                                &pending,
-                                false,
-                            )
+                            send_ndjson_line(&usb, &tt, &WireFrame::Pong(pong), &tx, false)
                         });
                     last_host_activity_ms = sent.then_some(now_ms);
                 }
@@ -245,14 +236,7 @@ fn main() -> ! {
                         )
                         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
                         .is_some_and(|receipt| {
-                            send_ndjson_line(
-                                &usb,
-                                &tt,
-                                &WireFrame::Receipt(receipt),
-                                &tx,
-                                &pending,
-                                false,
-                            )
+                            send_ndjson_line(&usb, &tt, &WireFrame::Receipt(receipt), &tx, false)
                         });
                         if !sent {
                             last_host_activity_ms = None;

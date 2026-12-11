@@ -279,19 +279,10 @@ fn cmd_ping(device: String, timeout_ms: u64) -> Result<(), String> {
 }
 
 fn cmd_doctor(device: String, timeout_ms: u64) -> Result<(), String> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK);
-    }
-    // Opening without writing checks the caller's actual access, including ACLs.
-    let access = options.open(&device).map_err(|e| {
-        format!("FAIL-CLOSED: cannot open USB path '{device}' for reading/writing: {e}; check the USB data cable and device path, and your dialout group permissions.")
-    })?;
-    drop(access);
+    use signet_proto::{oled_scene::DEMO_CAP_MICRO_USDC, OWC_QUANTUM_MICRO_USDC};
 
+    // Inspect sysfs without toggling CDC line state. The heartbeat opens the
+    // device once and checks actual read/write access on that same descriptor.
     #[cfg(target_os = "linux")]
     {
         use host_proxy::transport::{detect_boot1_hint_from_sysfs, usb_identity_from_sysfs};
@@ -315,12 +306,13 @@ fn cmd_doctor(device: String, timeout_ms: u64) -> Result<(), String> {
         .with_timeout_ms(timeout_ms)
         .ping()?;
     let spent = pong.cumulative_spent_micro_usdc;
-    let ticks = spent.div_ceil(10_000);
-    // Conservative remaining autonomous $0.05 (50,000 micro-USDC) runs under the $1.00 cap.
-    let remaining_budget = 1_000_000u64.saturating_sub(spent);
-    let remaining_runs = (remaining_budget / 50_000) as u32;
+    // A v1 Pong carries spend but no policy epoch. This is a projection for
+    // the paired demo firmware. The vault enforces the actual policy.
+    let ticks = spent.div_ceil(OWC_QUANTUM_MICRO_USDC);
+    let cap_ticks = DEMO_CAP_MICRO_USDC / OWC_QUANTUM_MICRO_USDC;
+    let remaining_runs = DEMO_CAP_MICRO_USDC.saturating_sub(spent) / 50_000;
     println!(
-        "Dabao doctor: armed={} | spent=${}.{:06} ({} micro-USDC) | owc_ticks_used={}/100 | remaining $0.05 T0 runs={} | device_ts_ms={}",
+        "Dabao doctor: armed={} | spent=${}.{:06} ({} micro-USDC) | demo cap estimate | owc_ticks_used={}/{cap_ticks} | remaining $0.05 T0 runs={} | device_ts_ms={}",
         pong.armed,
         spent / 1_000_000,
         spent % 1_000_000,
@@ -333,7 +325,7 @@ fn cmd_doctor(device: String, timeout_ms: u64) -> Result<(), String> {
         return Err("FAIL-CLOSED: Dabao is disarmed (red PC8 toggle open); close the red toggle to ARMED and re-run doctor.".into());
     }
     if remaining_runs <= 3 {
-        eprintln!("WARNING: only {remaining_runs} autonomous $0.05 T0 runs remain before the 100-tick cap.");
+        eprintln!("WARNING: only {remaining_runs} autonomous $0.05 T0 runs remain before the {cap_ticks}-tick demo cap.");
     }
     Ok(())
 }

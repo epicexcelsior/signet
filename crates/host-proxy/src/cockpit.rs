@@ -2338,22 +2338,24 @@ fn route_post(req: Request, shared: &Arc<Shared>, engine: Arc<Mutex<Engine>>) ->
         return (200, state.snapshot());
     }
     if req.path == "/api/usb/reconnect" {
-        // Never queue a serial exchange behind an approval or race a new action.
-        let Ok(mut engine) = engine.try_lock() else {
-            return (409, json!({"error":"device engine is busy"}));
-        };
+        // Reserve the operator action before waiting for an idle telemetry
+        // read or heartbeat. Never hold state while the USB callback needs it.
         {
-            let state = shared.state.lock().unwrap();
+            let mut state = shared.state.lock().unwrap();
             if state.busy {
                 return (
                     409,
                     json!({"error":"finish or deny the active action before reconnecting"}),
                 );
             }
+            state.busy = true;
+            state.action = None;
         }
+        let mut engine = engine.lock().unwrap();
         let result = match &mut engine.backend {
             Backend::Sim(_) => {
                 let mut state = shared.state.lock().unwrap();
+                state.busy = false;
                 state.log("Simulator link active".into());
                 state.publish("state");
                 return (200, state.snapshot());
@@ -2365,6 +2367,7 @@ fn route_post(req: Request, shared: &Arc<Shared>, engine: Arc<Mutex<Engine>>) ->
             }
         };
         let mut state = shared.state.lock().unwrap();
+        state.busy = false;
         let code = match result {
             Ok(pong) => {
                 state.update_usb_status(&pong);

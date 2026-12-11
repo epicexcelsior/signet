@@ -8,6 +8,11 @@ license = "MIT OR Apache-2.0"
 # Deliberately isolated from the host/protocol workspace and its lockfile.
 [workspace]
 
+[features]
+default = []
+# Experimental byte relay; diagnostic loopback remains the default image.
+uart-relay = []
+
 [dependencies]
 esp-hal = { version = "=1.1.1", features = ["esp32c6", "unstable"] }
 esp-radio = { version = "=0.18.0", features = ["esp32c6", "ble", "unstable"] }

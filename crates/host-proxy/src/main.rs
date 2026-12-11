@@ -8,6 +8,7 @@ use signet_proto::{
 };
 
 use host_proxy::audit::AuditLog;
+use host_proxy::ble_transport::BleTransport;
 use host_proxy::claude_hook::{handle_claude_pre_tool_use, ClaudeHookInput, ClaudeHookOutput};
 use host_proxy::crypto::{verify_receipt, LocalSigner};
 use host_proxy::live_env::{self, LiveConfig};
@@ -25,6 +26,9 @@ use host_proxy::x402::{
     about = "Signet host proxy for Dabao approvals, sandbox gateways, and x402 payments"
 )]
 struct Cli {
+    /// Use the untrusted ESP32-C6 BLE bridge at this BlueZ address.
+    #[arg(long, global = true, value_name = "ADDRESS")]
+    ble: Option<String>,
     #[command(subcommand)]
     command: Commands,
 }
@@ -65,8 +69,8 @@ enum Commands {
         /// Use physical Dabao USB-CDC serial path instead of MockTuiTransport.
         #[arg(long, value_name = "PATH")]
         usb: Option<String>,
-        /// Hex-encoded SEC1 signer public key to pin for the USB device.
-        #[arg(long, requires = "usb", value_name = "HEX")]
+        /// Hex-encoded SEC1 signer public key to pin for USB or BLE (required for BLE).
+        #[arg(long, value_name = "HEX")]
         expected_pubkey: Option<String>,
         /// Path to a 32-byte secp256k1 simulator key file (simulator mode only).
         #[arg(long, conflicts_with = "usb", value_name = "PATH")]
@@ -90,8 +94,8 @@ enum Commands {
         /// Use physical Dabao USB-CDC serial path instead of MockTuiTransport.
         #[arg(long, value_name = "PATH")]
         usb: Option<String>,
-        /// Hex-encoded SEC1 signer public key to pin for the USB device.
-        #[arg(long, requires = "usb", value_name = "HEX")]
+        /// Hex-encoded SEC1 signer public key to pin for USB or BLE (required for BLE).
+        #[arg(long, value_name = "HEX")]
         expected_pubkey: Option<String>,
         /// Path to a 32-byte secp256k1 simulator key file (simulator mode only).
         #[arg(long, conflicts_with = "usb", value_name = "PATH")]
@@ -100,17 +104,17 @@ enum Commands {
         #[arg(long)]
         interactive: bool,
     },
-    /// Check the live Dabao USB-CDC link.
+    /// Check the Dabao USB-CDC or BLE link.
     Ping {
-        #[arg(long, value_name = "PATH")]
-        usb: String,
+        #[arg(long, required_unless_present = "ble", value_name = "PATH")]
+        usb: Option<String>,
         #[arg(long, default_value_t = HEARTBEAT_TIMEOUT_MS)]
         timeout_ms: u64,
     },
-    /// Diagnose USB readiness and the autonomous T0 budget using only a heartbeat (zero OWC ticks).
+    /// Diagnose link readiness and the autonomous T0 budget using only a heartbeat (zero OWC ticks).
     Doctor {
-        #[arg(long, value_name = "PATH")]
-        usb: String,
+        #[arg(long, required_unless_present = "ble", value_name = "PATH")]
+        usb: Option<String>,
         #[arg(long, default_value_t = HEARTBEAT_TIMEOUT_MS)]
         timeout_ms: u64,
     },
@@ -144,6 +148,19 @@ fn default_policy_config() -> PolicyConfig {
 
 fn main() {
     let cli = Cli::parse();
+    let ble = cli.ble;
+    if ble.is_some()
+        && !matches!(
+            &cli.command,
+            Commands::Ping { .. }
+                | Commands::Doctor { .. }
+                | Commands::HookClaude { .. }
+                | Commands::DemoX402 { .. }
+        )
+    {
+        eprintln!("signet-proxy error: --ble supports ping, doctor, hook-claude and demo-x402");
+        std::process::exit(1);
+    }
     let res = match cli.command {
         Commands::Serve {
             port,
@@ -184,7 +201,7 @@ fn main() {
             sim_key_file,
             non_interactive,
         } => {
-            cmd_hook_claude(db, usb, expected_pubkey, sim_key_file, non_interactive);
+            cmd_hook_claude(db, usb, ble, expected_pubkey, sim_key_file, non_interactive);
             return;
         }
         Commands::MockX402 {
@@ -198,9 +215,9 @@ fn main() {
             expected_pubkey,
             sim_key_file,
             interactive,
-        } => cmd_demo_x402(db, usb, expected_pubkey, sim_key_file, interactive),
-        Commands::Ping { usb, timeout_ms } => cmd_ping(usb, timeout_ms),
-        Commands::Doctor { usb, timeout_ms } => cmd_doctor(usb, timeout_ms),
+        } => cmd_demo_x402(db, usb, ble, expected_pubkey, sim_key_file, interactive),
+        Commands::Ping { usb, timeout_ms } => cmd_ping(usb, ble, timeout_ms),
+        Commands::Doctor { usb, timeout_ms } => cmd_doctor(usb, ble, timeout_ms),
         Commands::Sim { db } => cmd_sim(db),
         Commands::VerifyLog {
             db,
@@ -219,11 +236,12 @@ fn main() {
 fn cmd_hook_claude(
     db: PathBuf,
     usb: Option<String>,
+    ble: Option<String>,
     expected_pubkey: Option<String>,
     sim_key_file: Option<PathBuf>,
     non_interactive: bool,
 ) {
-    let output = read_claude_hook(db, usb, expected_pubkey, sim_key_file, non_interactive)
+    let output = read_claude_hook(db, usb, ble, expected_pubkey, sim_key_file, non_interactive)
         .unwrap_or_else(|err| ClaudeHookOutput::fail_closed(&err));
     let json = serde_json::to_string(&output).unwrap_or_else(|_| {
         r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"SIGNET FAIL-CLOSED: cannot encode hook response"}}"#.into()
@@ -234,6 +252,7 @@ fn cmd_hook_claude(
 fn read_claude_hook(
     db: PathBuf,
     usb: Option<String>,
+    ble: Option<String>,
     expected_pubkey: Option<String>,
     sim_key_file: Option<PathBuf>,
     non_interactive: bool,
@@ -246,9 +265,10 @@ fn read_claude_hook(
         serde_json::from_str(&stdin_buf).map_err(|e| format!("invalid Claude hook JSON: {e}"))?;
     let audit = AuditLog::open(&db)?;
 
-    let (output, _receipt) = if let Some(dev) = usb {
-        let mut transport = usb_transport(dev, expected_pubkey)?;
-        handle_claude_pre_tool_use(&input, &mut transport, &audit)?
+    let (output, _receipt) = if let Some(mut transport) =
+        physical_transport(usb, ble, expected_pubkey, sim_key_file.is_some())?
+    {
+        handle_claude_pre_tool_use(&input, transport.as_mut(), &audit)?
     } else {
         let driver = if non_interactive {
             TuiDriver::scripted(vec![FrictionInput::PressDeny], None)
@@ -263,10 +283,8 @@ fn read_claude_hook(
     Ok(output)
 }
 
-fn cmd_ping(device: String, timeout_ms: u64) -> Result<(), String> {
-    let pong = UsbSerialTransport::new(device)
-        .with_timeout_ms(timeout_ms)
-        .ping()?;
+fn cmd_ping(usb: Option<String>, ble: Option<String>, timeout_ms: u64) -> Result<(), String> {
+    let pong = link_ping(usb, ble, timeout_ms)?;
     let spent = pong.cumulative_spent_micro_usdc;
     println!(
         "OK: Dabao alive | armed={} | spent=${}.{:06} | device_ts_ms={}",
@@ -278,17 +296,17 @@ fn cmd_ping(device: String, timeout_ms: u64) -> Result<(), String> {
     Ok(())
 }
 
-fn cmd_doctor(device: String, timeout_ms: u64) -> Result<(), String> {
+fn cmd_doctor(usb: Option<String>, ble: Option<String>, timeout_ms: u64) -> Result<(), String> {
     use signet_proto::{oled_scene::DEMO_CAP_MICRO_USDC, OWC_QUANTUM_MICRO_USDC};
 
     // Inspect sysfs without toggling CDC line state. The heartbeat opens the
     // device once and checks actual read/write access on that same descriptor.
     #[cfg(target_os = "linux")]
-    {
+    if let Some(device) = usb.as_deref() {
         use host_proxy::transport::{detect_boot1_hint_from_sysfs, usb_identity_from_sysfs};
         use std::path::Path;
         let sysfs = Path::new("/sys/class/tty");
-        let path = Path::new(&device);
+        let path = Path::new(device);
         if let Some(hint) = detect_boot1_hint_from_sysfs(sysfs, path) {
             return Err(format!("FAIL-CLOSED: {hint}"));
         }
@@ -301,10 +319,7 @@ fn cmd_doctor(device: String, timeout_ms: u64) -> Result<(), String> {
             ),
         }
     }
-
-    let pong = UsbSerialTransport::new(device)
-        .with_timeout_ms(timeout_ms)
-        .ping()?;
+    let pong = link_ping(usb, ble, timeout_ms)?;
     let spent = pong.cumulative_spent_micro_usdc;
     // A v1 Pong carries spend but no policy epoch. This is a projection for
     // the paired demo firmware. The vault enforces the actual policy.
@@ -330,6 +345,46 @@ fn cmd_doctor(device: String, timeout_ms: u64) -> Result<(), String> {
     Ok(())
 }
 
+fn link_ping(
+    usb: Option<String>,
+    ble: Option<String>,
+    timeout_ms: u64,
+) -> Result<signet_proto::HeartbeatPong, String> {
+    match (usb, ble) {
+        (None, Some(address)) => BleTransport::new(address)
+            .with_timeout_ms(timeout_ms)
+            .ping(),
+        (Some(device), None) => UsbSerialTransport::new(device)
+            .with_timeout_ms(timeout_ms)
+            .ping(),
+        _ => Err("choose exactly one of --usb PATH or --ble ADDRESS".into()),
+    }
+}
+
+fn physical_transport(
+    usb: Option<String>,
+    ble: Option<String>,
+    expected_pubkey: Option<String>,
+    has_sim_key: bool,
+) -> Result<Option<Box<dyn SignetTransport>>, String> {
+    match (usb, ble) {
+        (Some(_), Some(_)) => Err("--usb and --ble are mutually exclusive".into()),
+        (_, Some(_)) if has_sim_key => Err("--sim-key-file cannot be used with --ble".into()),
+        (None, Some(address)) => {
+            let pin = parse_optional_pubkey(expected_pubkey)?
+                .ok_or("BLE approvals require --expected-pubkey HEX")?;
+            Ok(Some(Box::new(
+                BleTransport::new(address).with_expected_pubkey(pin),
+            )))
+        }
+        (Some(device), None) => Ok(Some(Box::new(usb_transport(device, expected_pubkey)?))),
+        (None, None) if expected_pubkey.is_some() => {
+            Err("--expected-pubkey requires --usb or --ble".into())
+        }
+        (None, None) => Ok(None),
+    }
+}
+
 fn usb_transport(
     device: String,
     expected_pubkey: Option<String>,
@@ -344,13 +399,16 @@ fn usb_transport(
 fn cmd_demo_x402(
     db: PathBuf,
     usb: Option<String>,
+    ble: Option<String>,
     expected_pubkey: Option<String>,
     sim_key_file: Option<PathBuf>,
     interactive: bool,
 ) -> Result<(), String> {
     let audit = AuditLog::open(&db)?;
-    if let Some(device) = usb {
-        return run_x402_demo(&mut usb_transport(device, expected_pubkey)?, &audit);
+    if let Some(mut transport) =
+        physical_transport(usb, ble, expected_pubkey, sim_key_file.is_some())?
+    {
+        return run_x402_demo(transport.as_mut(), &audit);
     }
     let driver = if interactive {
         TuiDriver::Interactive

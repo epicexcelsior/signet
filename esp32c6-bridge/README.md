@@ -16,8 +16,8 @@ Standalone bare-metal Rust (`#![no_std]`) BLE 5 GATT radio bridge for Signet Spr
 
 | Characteristic | UUID | Properties | Contract |
 |---|---|---|---|
-| **RX** | `8e7f1a10-b2c3-4d5e-9f60-7369676e0002` | `write`, `write-without-response` | Chunked UTF-8 NDJSON input (`<= ATT_MTU - 3`, max single write `252` B; ATT Long Writes rejected with `REQUEST_NOT_SUPPORTED`). Reassembled into lines up to `4096` B including `\n`. |
-| **TX** | `8e7f1a10-b2c3-4d5e-9f60-7369676e0003` | `read`, `notify` | Diagnostic NDJSON replies chunked into `<= 20`-byte notifications so every ATT MTU (`>= 23`) receives complete `\n`-terminated frames. Cleared on disconnect. |
+| **RX** | `8e7f1a10-b2c3-4d5e-9f60-7369676e0002` | `write`, `write-without-response` | Chunked UTF-8 NDJSON input (`<= ATT_MTU - 3`, max single write `248` B; ATT Long Writes rejected with `REQUEST_NOT_SUPPORTED`). Reassembled into lines up to `4096` B including `\n`. |
+| **TX** | `8e7f1a10-b2c3-4d5e-9f60-7369676e0003` | `read`, `notify` | Diagnostic replies use `<= 20`-byte notifications. The opt-in UART relay uses negotiated `ATT_MTU - 3`, up to `248` bytes. Cleared on disconnect. |
 | **Banner / Status** | `8e7f1a10-b2c3-4d5e-9f60-7369676e0004` | `read` | Static UTF-8 trust-boundary string: `UNTRUSTED RADIO BRIDGE — ZERO KEYS ON ESP32-C6`. |
 
 ### Current Stub Mode (Pre-Wiring)
@@ -30,9 +30,39 @@ Until post-Berlin physical UART wiring to Dabao's reserved 3.3V header pins (`PC
 
 Lines exceeding `4096` bytes emit `{"bridge":"esp32c6-live","status":"error","error":"frame_exceeds_4096_bytes","zero_keys":true}` once at LF and recover cleanly on the next line.
 
+### Optional UART Relay (Compiled; Pending on Silicon)
+
+`cargo build --release --locked --features uart-relay` builds an experimental UART1 relay instead of diagnostic object replies. The default build still uses diagnostic loopback and does not initialize UART. Both images negotiate a maximum ATT MTU of **251**: the pinned `trouble-host` packet pool has 255 bytes and subtracts the four-byte L2CAP header (`trouble-host-0.6.0/src/host.rs`, `ConnectionManager::new`).
+
+The opt-in image uses **115200 baud, 8 data bits, no parity, 1 stop bit**, with no flow control. Its candidate wiring is C6 **GPIO6 TX → Dabao PB3 RX** and C6 **GPIO7 RX ← Dabao PC11 TX**, plus shared GND and **3.3V logic**. Verify that GPIO6 and GPIO7 are exposed and unused on the exact C6 board before wiring. This build has not been flashed or tested with a UART peer.
+
+Both directions independently assemble at most 4096 bytes including LF. Complete UTF-8 object lines retain their original bytes, whitespace and CRLF; the bridge does not reserialize or sign them. Invalid BLE lines receive diagnostic errors and are never forwarded. Malformed, oversized or hardware-error UART input ends the BLE connection. Disconnect clears both line assemblers, the TX characteristic and the immediately available UART FIFO. A pending Dabao review can outlive a radio connection; host challenge binding and the required signer pin reject stale replies. The relay has bounded buffers and no hardware flow control: sustained unsolicited UART traffic can overflow the hardware FIFO and fail closed. Continuous OLED telemetry throughput is unverified.
+
+**Dabao integration is blocked and remains absent.** Two focused reference checks found:
+
+1. `_refs/dabao/docs/pinout/pins.csv` assigns PC11 to BIO27/QSPI1CLK/SDCLK and PB3 to BIO3/PWM1.3. Neither pin exposes a native UART alternate function. Mapping the existing UDMA UART driver onto these pins would be incorrect.
+2. `_refs/xous-core/libs/bao1x-api/src/bio.rs` and `dabao-app/encoder-switch-smoke/src/controls.rs` support separate resource claims and additive pin mapping, but `_refs/` contains no verified BIO UART implementation. The encoder already owns Core0/FIFO0. A new UART would need separate BIO cores/FIFOs, timed TX/RX programs, error handling and a demonstrated Xous FIFO service budget at 11,520 bytes/s (one byte about every 87 μs). Those guarantees have not been established.
+
+There is no `hw-ble-uart` Dabao feature or placeholder driver. Do not select or wire a Dabao relay image until the BIO UART has been implemented and simulated alongside the encoder. USB remains the verified Dabao transport.
+
+### Linux Host Transport (Tested with a Mock Radio)
+
+The host's `BleTransport` uses a persistent isolated `python3 -I` subprocess with Bleak/BlueZ. Install Bleak in the Python environment selected by `PATH`; no package is installed at runtime. The subprocess receives only `PATH` and, when configured, `DBUS_SYSTEM_BUS_ADDRESS`. It checks this GATT service and banner, subscribes before transmitting, and writes conservative 20-byte chunks. Host reads and writes have deadlines and a 4096-byte wire bound. Timeout, disconnect, malformed data or helper failure kills and reaps the helper; a fresh operation creates a fresh connection.
+
+```bash
+target/debug/signet-proxy --ble AA:BB:CC:DD:EE:FF ping
+target/debug/signet-proxy --ble AA:BB:CC:DD:EE:FF doctor
+target/debug/signet-proxy --ble AA:BB:CC:DD:EE:FF hook-claude \
+  --expected-pubkey "$SIGNET_DABAO_PUBKEY" --db /tmp/signet-ble-audit.db
+```
+
+`--ble` supports `ping`, `doctor`, `hook-claude` and `demo-x402`; it is mutually exclusive with USB. Approvals require `--expected-pubkey` and verify the receipt signature, pin, challenge ID, action digest, requested tier and host expiry. A Pong is unauthenticated liveness information and supplies no signer identity or approval authority. The diagnostic loopback firmware cannot satisfy a Signet Ping or approval. No end-to-end BLE/Dabao receipt has been obtained.
+
+Run the seven subprocess/mock-GATT transport checks with `cargo test -p host-proxy --locked ble_transport::tests`. They exercise the actual helper protocol, fragmented replies, pinned receipt acceptance, pin substitution, foreign challenge binding, unsigned/forged receipts, malformed/oversized frames, disconnect and timeout cleanup.
+
 ## Build, Unit Test, Flash & Live BLE Verification
 
-1. **Run pure-Rust host framing unit tests (6 tests):**
+1. **Run pure-Rust host framing and relay unit tests (9 tests):**
    ```bash
    rustc --test esp32c6-bridge/src/framing.rs -o /tmp/test_c6_framing && /tmp/test_c6_framing && rm -f /tmp/test_c6_framing
    ```

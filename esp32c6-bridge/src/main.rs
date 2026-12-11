@@ -6,12 +6,16 @@ mod framing;
 use core::fmt::Write;
 use embassy_executor::Spawner;
 use embassy_futures::select::{select, Either};
+#[cfg(feature = "uart-relay")]
+use esp_hal::uart::{Config as UartConfig, DataBits, Parity, StopBits, Uart};
 use esp_hal::{
     clock::CpuClock, interrupt::software::SoftwareInterruptControl, timer::timg::TimerGroup,
 };
 use esp_println::println;
 use esp_radio::ble::controller::BleConnector;
-use framing::{notification_chunks, FrameEvent, LineFramer};
+#[cfg(not(feature = "uart-relay"))]
+use framing::notification_chunks;
+use framing::{FrameEvent, LineFramer};
 use heapless::{String, Vec};
 use trouble_host::att::{AttClient, AttReq};
 use trouble_host::prelude::*;
@@ -19,8 +23,8 @@ use trouble_host::prelude::*;
 const NAME: &str = "SIGNET-BLE";
 // Keep identical to the `banner` characteristic attribute literal below.
 const BANNER: &str = "UNTRUSTED RADIO BRIDGE — ZERO KEYS ON ESP32-C6";
-// Covers negotiated ATT_MTU up to 255 (max single ATT write payload = ATT_MTU - 3 = 252).
-const MAX_RX_WRITE_BYTES: usize = 252;
+// trouble-host's 255-byte L2CAP pool subtracts its four-byte header: ATT_MTU=251.
+const MAX_RX_WRITE_BYTES: usize = 248;
 
 // UUID family: service ...0001; RX ...0002; TX ...0003; banner ...0004.
 #[gatt_server]
@@ -37,7 +41,7 @@ struct BridgeService {
     )]
     rx: Vec<u8, MAX_RX_WRITE_BYTES>,
     #[characteristic(uuid = "8e7f1a10-b2c3-4d5e-9f60-7369676e0003", read, notify)]
-    tx: Vec<u8, 20>,
+    tx: Vec<u8, MAX_RX_WRITE_BYTES>,
     #[characteristic(
         uuid = "8e7f1a10-b2c3-4d5e-9f60-7369676e0004",
         read,
@@ -69,6 +73,26 @@ async fn main(_spawner: Spawner) {
     let timer = TimerGroup::new(p.TIMG0);
     let interrupts = SoftwareInterruptControl::new(p.SW_INTERRUPT);
     esp_rtos::start(timer.timer0, interrupts.software_interrupt0);
+    #[cfg(feature = "uart-relay")]
+    println!("MODE UART RELAY | UART1 GPIO6 TX / GPIO7 RX | 115200 8N1 3.3V");
+    #[cfg(not(feature = "uart-relay"))]
+    println!("MODE DIAGNOSTIC LOOPBACK | no UART traffic");
+
+    #[cfg(feature = "uart-relay")]
+    let mut uart = match Uart::new(
+        p.UART1,
+        UartConfig::default()
+            .with_baudrate(115_200)
+            .with_data_bits(DataBits::_8)
+            .with_parity(Parity::None)
+            .with_stop_bits(StopBits::_1),
+    ) {
+        Ok(uart) => uart.with_tx(p.GPIO6).with_rx(p.GPIO7).into_async(),
+        Err(error) => {
+            println!("FATAL UART initialization: {:?}", error);
+            stopped().await
+        }
+    };
 
     let connector = match BleConnector::new(p.BT, Default::default()) {
         Ok(connector) => connector,
@@ -105,7 +129,17 @@ async fn main(_spawner: Spawner) {
         }
     };
     println!("SIGNET-BLE GATT server ready | {}", BANNER);
-    match select(runner.run(), peripheral_loop(&mut peripheral, &server)).await {
+    match select(
+        runner.run(),
+        peripheral_loop(
+            &mut peripheral,
+            &server,
+            #[cfg(feature = "uart-relay")]
+            &mut uart,
+        ),
+    )
+    .await
+    {
         Either::First(result) => println!("FATAL BLE controller stopped: {:?}", result),
         Either::Second(()) => println!("FATAL peripheral stopped"),
     }
@@ -115,6 +149,7 @@ async fn main(_spawner: Spawner) {
 async fn peripheral_loop<'a, C: Controller>(
     peripheral: &mut Peripheral<'a, C, DefaultPacketPool>,
     server: &Server<'a>,
+    #[cfg(feature = "uart-relay")] uart: &mut Uart<'_, esp_hal::Async>,
 ) {
     let mut advertisement = [0u8; 31];
     let len = match AdStructure::encode_slice(
@@ -180,7 +215,15 @@ async fn peripheral_loop<'a, C: Controller>(
             }
         };
         println!("SIGNET-BLE connected");
-        if let Err(error) = serve_connection(server, &connection, &mut seq).await {
+        if let Err(error) = serve_connection(
+            server,
+            &connection,
+            &mut seq,
+            #[cfg(feature = "uart-relay")]
+            uart,
+        )
+        .await
+        {
             println!("Connection ended with GATT error: {:?}", error);
             if connection.raw().is_connected() {
                 connection.raw().disconnect();
@@ -194,8 +237,25 @@ async fn peripheral_loop<'a, C: Controller>(
                 }
             }
         }
-        // Clear TX characteristic value so no reply fragment lingers across clients.
+        // Clear attribute values so no request/reply fragment crosses clients.
+        let _ = server.set(&server.bridge.rx, &Vec::new());
         let _ = server.set(&server.bridge.tx, &Vec::new());
+        #[cfg(feature = "uart-relay")]
+        {
+            // Discard hardware FIFO bytes as well as both line assemblers. A
+            // delayed vault reply is still untrusted and must match a fresh ID.
+            let mut discard = [0; 128];
+            for _ in 0..32 {
+                match uart.read_buffered(&mut discard) {
+                    Ok(0) => break,
+                    Ok(_) => {}
+                    Err(error) => {
+                        println!("UART discard error: {:?}", error);
+                        break;
+                    }
+                }
+            }
+        }
         // serve_connection owns and clears the framer; dropping this connection
         // releases its resources before immediately returning to advertising.
         println!("SIGNET-BLE disconnected; RX/TX cleared; restarting advertising");
@@ -206,12 +266,43 @@ async fn serve_connection(
     server: &Server<'_>,
     connection: &GattConnection<'_, '_, DefaultPacketPool>,
     seq: &mut u64,
+    #[cfg(feature = "uart-relay")] uart: &mut Uart<'_, esp_hal::Async>,
 ) -> Result<(), Error> {
     let mut framer = LineFramer::new();
+    #[cfg(feature = "uart-relay")]
+    let mut uart_framer = LineFramer::new();
+    #[cfg(feature = "uart-relay")]
+    let mut uart_bytes = [0; 128];
     loop {
-        match connection.next().await {
+        #[cfg(feature = "uart-relay")]
+        let next = match select(connection.next(), uart.read_async(&mut uart_bytes)).await {
+            Either::First(event) => event,
+            Either::Second(result) => {
+                let count = result.map_err(|error| {
+                    println!("UART receive error: {:?}", error);
+                    Error::InvalidValue
+                })?;
+                for byte in &uart_bytes[..count] {
+                    if let Some(event) = uart_framer.push(*byte) {
+                        if !matches!(event, FrameEvent::Object { .. }) {
+                            println!("UART dropped malformed/oversized frame: {:?}", event);
+                            return Err(Error::InvalidValue);
+                        }
+                        if let Some(bytes) = uart_framer.frame_bytes() {
+                            notify_frame(server, connection, bytes).await?;
+                        }
+                    }
+                }
+                continue;
+            }
+        };
+        #[cfg(not(feature = "uart-relay"))]
+        let next = connection.next().await;
+        match next {
             GattConnectionEvent::Disconnected { reason } => {
                 framer.reset();
+                #[cfg(feature = "uart-relay")]
+                uart_framer.reset();
                 println!("Disconnect reason: {:?}", reason);
                 return Ok(());
             }
@@ -250,6 +341,28 @@ async fn serve_connection(
                         break;
                     }
                     if let Some(event) = framer.push(byte) {
+                        #[cfg(feature = "uart-relay")]
+                        if matches!(event, FrameEvent::Object { .. }) {
+                            if let Some(mut bytes) = framer.frame_bytes() {
+                                while !bytes.is_empty() {
+                                    if !connection.raw().is_connected() {
+                                        return Ok(());
+                                    }
+                                    let count = uart
+                                        .write_async(&bytes[..bytes.len().min(64)])
+                                        .await
+                                        .map_err(|error| {
+                                            println!("UART send error: {:?}", error);
+                                            Error::InvalidValue
+                                        })?;
+                                    if count == 0 {
+                                        return Err(Error::InvalidValue);
+                                    }
+                                    bytes = &bytes[count..];
+                                }
+                            }
+                            continue;
+                        }
                         let mut reply: String<384> = String::new();
                         match event {
                             FrameEvent::Object { rx_bytes, checksum } => {
@@ -260,17 +373,34 @@ async fn serve_connection(
                             FrameEvent::Overflow => reply.push_str("{\"bridge\":\"esp32c6-live\",\"status\":\"error\",\"error\":\"frame_exceeds_4096_bytes\",\"zero_keys\":true}\n").map_err(|_| Error::OutOfMemory)?,
                             FrameEvent::InvalidObject => reply.push_str("{\"bridge\":\"esp32c6-live\",\"status\":\"error\",\"error\":\"invalid_utf8_object_framing\",\"zero_keys\":true}\n").map_err(|_| Error::OutOfMemory)?,
                         }
-                        for chunk in notification_chunks(reply.as_bytes()) {
-                            if !connection.raw().is_connected() {
-                                break;
-                            }
-                            let value = Vec::from_slice(chunk).map_err(|_| Error::OutOfMemory)?;
-                            server.bridge.tx.notify(connection, &value).await?;
-                        }
+                        notify_frame(server, connection, reply.as_bytes()).await?;
                     }
                 }
             }
             _ => {}
         }
     }
+}
+
+async fn notify_frame(
+    server: &Server<'_>,
+    connection: &GattConnection<'_, '_, DefaultPacketPool>,
+    bytes: &[u8],
+) -> Result<(), Error> {
+    #[cfg(feature = "uart-relay")]
+    let chunks = bytes.chunks(
+        (connection.raw().att_mtu() as usize)
+            .saturating_sub(3)
+            .clamp(20, MAX_RX_WRITE_BYTES),
+    );
+    #[cfg(not(feature = "uart-relay"))]
+    let chunks = notification_chunks(bytes);
+    for chunk in chunks {
+        if !connection.raw().is_connected() {
+            break;
+        }
+        let value = Vec::from_slice(chunk).map_err(|_| Error::OutOfMemory)?;
+        server.bridge.tx.notify(connection, &value).await?;
+    }
+    Ok(())
 }

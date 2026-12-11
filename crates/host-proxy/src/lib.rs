@@ -1,4 +1,5 @@
 pub mod audit;
+pub mod ble_transport;
 pub mod claude_hook;
 pub mod cockpit;
 pub mod connectors;

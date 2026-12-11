@@ -2,6 +2,7 @@
 //! This diagnostic bridge checks UTF-8 and object delimiters, not the v1 schema.
 
 pub const MAX_FRAME_BYTES: usize = 4096;
+#[cfg_attr(feature = "uart-relay", allow(dead_code))]
 pub const NOTIFY_BYTES: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,6 +16,7 @@ pub struct LineFramer {
     bytes: [u8; MAX_FRAME_BYTES],
     len: usize,
     dropping: bool,
+    ready: bool,
 }
 
 impl Default for LineFramer {
@@ -29,6 +31,7 @@ impl LineFramer {
             bytes: [0; MAX_FRAME_BYTES],
             len: 0,
             dropping: false,
+            ready: false,
         }
     }
 
@@ -37,11 +40,22 @@ impl LineFramer {
         self.bytes.fill(0);
         self.len = 0;
         self.dropping = false;
+        self.ready = false;
+    }
+
+    /// Original complete wire bytes, valid until the next push/reset. The radio
+    /// does not normalize or interpret the approval payload.
+    #[cfg_attr(not(any(test, feature = "uart-relay")), allow(dead_code))]
+    pub fn frame_bytes(&self) -> Option<&[u8]> {
+        self.ready.then_some(&self.bytes[..self.len])
     }
 
     /// Emit at most one event per byte, including multiple lines in one write.
     /// Overflow emits once, at LF, after discarding the entire oversized line.
     pub fn push(&mut self, byte: u8) -> Option<FrameEvent> {
+        if self.ready {
+            self.reset();
+        }
         if byte == b'\n' {
             let result = if self.dropping {
                 FrameEvent::Overflow
@@ -58,7 +72,13 @@ impl LineFramer {
                     _ => FrameEvent::InvalidObject,
                 }
             };
-            self.reset();
+            if matches!(result, FrameEvent::Object { .. }) {
+                self.bytes[self.len] = b'\n';
+                self.len += 1;
+                self.ready = true;
+            } else {
+                self.reset();
+            }
             return Some(result);
         }
         if !self.dropping {
@@ -75,6 +95,7 @@ impl LineFramer {
 }
 
 /// Conservative ATT default: every chunk fits MTU 23, even after MTU exchange.
+#[cfg_attr(feature = "uart-relay", allow(dead_code))]
 pub fn notification_chunks(frame: &[u8]) -> core::slice::Chunks<'_, u8> {
     frame.chunks(NOTIFY_BYTES)
 }
@@ -177,5 +198,49 @@ mod tests {
             assert_eq!(chunks.concat(), frame);
         }
         assert_eq!(notification_chunks(b"").count(), 0);
+    }
+
+    #[test]
+    fn relay_preserves_original_bytes_across_every_split() {
+        let line = b" {\"frame\":\"ping\",\"v\":1,\"ts_ms\":42} \r\n";
+        for split in 0..=line.len() {
+            let mut framer = LineFramer::new();
+            for byte in line[..split].iter().chain(&line[split..]) {
+                if framer.push(*byte).is_some() {
+                    assert_eq!(framer.frame_bytes(), Some(line.as_slice()));
+                }
+            }
+            framer.reset();
+            assert_eq!(framer.frame_bytes(), None);
+        }
+    }
+
+    #[test]
+    fn relay_directions_do_not_mix_partial_frames() {
+        let mut to_uart = LineFramer::new();
+        let mut to_ble = LineFramer::new();
+        feed(&mut to_uart, b"{\"request\":");
+        feed(&mut to_ble, b"{\"reply\":1}\n");
+        assert_eq!(to_ble.frame_bytes(), Some(b"{\"reply\":1}\n".as_slice()));
+        assert_eq!(to_uart.frame_bytes(), None);
+        feed(&mut to_uart, b"2}\n");
+        assert_eq!(to_uart.frame_bytes(), Some(b"{\"request\":2}\n".as_slice()));
+    }
+
+    #[test]
+    fn relay_exact_limit_and_overflow_recovery_never_forward_a_partial_line() {
+        let mut frame = std::vec![b' '; MAX_FRAME_BYTES];
+        frame[0] = b'{';
+        frame[MAX_FRAME_BYTES - 2] = b'}';
+        frame[MAX_FRAME_BYTES - 1] = b'\n';
+        let mut framer = LineFramer::new();
+        feed(&mut framer, &frame);
+        assert_eq!(framer.frame_bytes(), Some(frame.as_slice()));
+        feed(&mut framer, &std::vec![b'x'; MAX_FRAME_BYTES]);
+        assert_eq!(framer.frame_bytes(), None);
+        assert_eq!(framer.push(b'\n'), Some(FrameEvent::Overflow));
+        assert_eq!(framer.frame_bytes(), None);
+        feed(&mut framer, b"{}\n");
+        assert_eq!(framer.frame_bytes(), Some(b"{}\n".as_slice()));
     }
 }

@@ -1092,3 +1092,117 @@ fn usb_reconnect_flushes_stale_pong_refreshes_hardware_and_fails_closed() {
         .unwrap()
         .contains("USB reconnect failed"));
 }
+
+#[test]
+fn cockpit_loads_redacted_connectors_and_streams_usb_ui_ticks() {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "signet-cockpit-conn-{}-{:016x}",
+        std::process::id(),
+        rand::random::<u64>()
+    ));
+    fs::create_dir_all(&tmp_dir).unwrap();
+    let conn_path = tmp_dir.join("connectors.toml");
+    fs::write(
+        &conn_path,
+        concat!(
+            "[[connector]]\n",
+            "name = \"deploy_hook\"\n",
+            "method = \"POST\"\n",
+            "url = \"https://hooks.example.test/deploy\"\n",
+            "auth_header = \"Authorization\"\n",
+            "auth_header_env = \"SIGNET_DEPLOY_TOKEN\"\n",
+            "min_tier = \"T2\"\n",
+            "description = \"Production deploy hook\"\n",
+        ),
+    )
+    .unwrap();
+
+    let fd = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+    assert!(fd >= 0);
+    let master = unsafe { fs::File::from_raw_fd(fd) };
+    assert_eq!(unsafe { libc::grantpt(fd) }, 0);
+    assert_eq!(unsafe { libc::unlockpt(fd) }, 0);
+    let mut name = [0i8; 128];
+    assert_eq!(
+        unsafe { libc::ptsname_r(fd, name.as_mut_ptr(), name.len()) },
+        0
+    );
+    let path = unsafe { std::ffi::CStr::from_ptr(name.as_ptr()) }
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let _slave = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    let running = Arc::new(AtomicBool::new(true));
+    let active = running.clone();
+    let device = master.try_clone().unwrap();
+    let peer = thread::spawn(move || {
+        let mut reader = BufReader::new(device);
+        while active.load(Ordering::SeqCst) {
+            let mut poll = libc::pollfd {
+                fd: reader.get_ref().as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            if unsafe { libc::poll(&mut poll, 1, 50) } <= 0 {
+                continue;
+            }
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap() == 0 {
+                break;
+            }
+            let tick = json!({
+                "frame": "ui_tick",
+                "v": 1,
+                "state": "review",
+                "scroll_idx": 2,
+                "scroll_total": 3,
+                "armed": true,
+                "anim_frame": 1,
+                "dial_delta": 1,
+                "spent_micro_usdc": 50_000
+            });
+            let pong = json!({
+                "frame": "pong",
+                "v": 1,
+                "armed": true,
+                "cumulative_spent_micro_usdc": 50_000,
+                "device_ts_ms": 100
+            });
+            writeln!(reader.get_mut(), "{tick}\n{pong}").unwrap();
+        }
+    });
+
+    let f = Fixture::with_config(CockpitConfig {
+        usb: Some(path),
+        connectors_path: Some(conn_path),
+        ..CockpitConfig::default()
+    });
+    let (code, _, inventory) = f.request("GET", "/api/connectors", Value::Null);
+    assert_eq!(code, 200);
+    let list = inventory["connectors"].as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["name"], "deploy_hook");
+    assert_eq!(list[0]["host"], "hooks.example.test");
+    assert!(!inventory.to_string().contains("SIGNET_DEPLOY_TOKEN"));
+
+    // Trigger reconnect so the peer emits an interleaved ui_tick + pong.
+    let refreshed = f.post("/api/usb/reconnect", json!({}));
+    assert_eq!(refreshed["ui_tick"]["frame"], "ui_tick");
+    assert_eq!(refreshed["ui_tick"]["state"], "review");
+    assert_eq!(refreshed["ui_tick"]["scroll_idx"], 2);
+    assert_eq!(refreshed["ui_tick"]["scroll_total"], 3);
+
+    running.store(false, Ordering::SeqCst);
+    peer.join().unwrap();
+    let _ = fs::remove_dir_all(&tmp_dir);
+}

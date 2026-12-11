@@ -49,6 +49,12 @@ enum Commands {
         /// Load live configuration from an alternate private host file.
         #[arg(long, value_name = "PATH")]
         live_env: Option<PathBuf>,
+        /// Optional Kev one-way escalation URL (e.g. http://127.0.0.1:8009).
+        #[arg(long, value_name = "URL")]
+        kev_url: Option<String>,
+        /// Optional declarative connectors.toml file for read-only display in Mission Control.
+        #[arg(long, value_name = "PATH")]
+        connectors: Option<PathBuf>,
     },
     #[command(flatten)]
     Gateways(Box<host_proxy::gateway_cli::GatewayCommands>),
@@ -147,6 +153,8 @@ fn main() {
             playground,
             live,
             live_env,
+            kev_url,
+            connectors,
         } => parse_optional_pubkey(expected_pubkey).and_then(|pin| {
             let (live, live_config_path) = if live || live_env.is_some() {
                 let path = live_env::config_path(live_env.as_deref())?;
@@ -162,6 +170,8 @@ fn main() {
                     expected_pubkey: pin,
                     live,
                     live_config_path,
+                    kev_url,
+                    connectors_path: connectors,
                 })?;
             println!("Signet Mission Control: http://{}", server.addr);
             server.run()

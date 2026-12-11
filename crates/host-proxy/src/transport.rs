@@ -1,8 +1,10 @@
 use std::collections::VecDeque;
+use std::fmt;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
 #[cfg(target_os = "linux")]
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[cfg(unix)]
@@ -20,7 +22,7 @@ use signet_proto::HeartbeatPing;
 use signet_proto::{
     canonical_receipt_digest, signing_digest, ActionKind, ChallengeRequest, Decision,
     EscalationReason, FrictionInput, FrictionSession, FrictionStatus, HeartbeatPong, PolicyConfig,
-    PolicyRejection, PolicyState, RiskTier, SignedReceipt, WireFrame, HEARTBEAT_TIMEOUT_MS,
+    PolicyRejection, PolicyState, RiskTier, SignedReceipt, UiTick, WireFrame, HEARTBEAT_TIMEOUT_MS,
     MAX_FRAME_BYTES, PROTOCOL_VERSION,
 };
 
@@ -524,13 +526,29 @@ fn truncate(s: &str, max_chars: usize) -> String {
     }
 }
 
+/// Callback invoked whenever an additive `ui_tick` telemetry frame arrives over USB-CDC.
+pub type UiTickSink = Arc<dyn Fn(UiTick) + Send + Sync>;
+
 /// NDJSON over a Unix USB-CDC device such as `/dev/ttyACM0`.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct UsbSerialTransport {
     pub device_path: String,
     pub timeout_ms: u64,
     pub approval_timeout_ms: u64,
     pub expected_pubkey: Option<Vec<u8>>,
+    pub ui_tick_sink: Option<UiTickSink>,
+}
+
+impl fmt::Debug for UsbSerialTransport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UsbSerialTransport")
+            .field("device_path", &self.device_path)
+            .field("timeout_ms", &self.timeout_ms)
+            .field("approval_timeout_ms", &self.approval_timeout_ms)
+            .field("expected_pubkey", &self.expected_pubkey)
+            .field("has_ui_tick_sink", &self.ui_tick_sink.is_some())
+            .finish()
+    }
 }
 
 /// Read the USB parent identity through Linux's tty device symlink.
@@ -572,6 +590,7 @@ impl UsbSerialTransport {
             timeout_ms: HEARTBEAT_TIMEOUT_MS,
             approval_timeout_ms: 65_000,
             expected_pubkey: None,
+            ui_tick_sink: None,
         }
     }
 
@@ -583,6 +602,44 @@ impl UsbSerialTransport {
     pub fn with_timeout_ms(mut self, timeout_ms: u64) -> Self {
         self.timeout_ms = timeout_ms;
         self
+    }
+
+    pub fn with_ui_tick_sink(mut self, sink: UiTickSink) -> Self {
+        self.ui_tick_sink = Some(sink);
+        self
+    }
+
+    /// Observe any idle `ui_tick` frames arriving within `wait_ms` without flushing or transmitting.
+    #[cfg(unix)]
+    pub fn drain_ui_ticks(&self, wait_ms: u64) -> Result<usize, String> {
+        self.with_serial(|serial| {
+            let deadline = Instant::now()
+                .checked_add(Duration::from_millis(wait_ms))
+                .ok_or("serial timeout is too large")?;
+            let mut rx_buf = Vec::new();
+            let mut seen = 0usize;
+            loop {
+                let line = match read_line_deadline(serial, &mut rx_buf, deadline) {
+                    Ok(line) => line,
+                    Err(e) if e.kind() == io::ErrorKind::TimedOut => break,
+                    Err(e) => return Err(format!("read failed: {e}")),
+                };
+                if let Ok(text) = std::str::from_utf8(&line) {
+                    if let Ok(WireFrame::UiTick(tick)) = Self::decode_ndjson_frame(text) {
+                        if let Some(sink) = &self.ui_tick_sink {
+                            sink(tick);
+                        }
+                        seen += 1;
+                    }
+                }
+            }
+            Ok(seen)
+        })
+    }
+
+    #[cfg(not(unix))]
+    pub fn drain_ui_ticks(&self, _wait_ms: u64) -> Result<usize, String> {
+        Ok(0)
     }
 
     pub fn encode_ndjson_frame(frame: &WireFrame) -> Result<Vec<u8>, String> {
@@ -621,6 +678,7 @@ impl UsbSerialTransport {
             WireFrame::Pong(pong) => pong.v,
             WireFrame::Challenge(challenge) => challenge.v,
             WireFrame::Receipt(receipt) => receipt.v,
+            WireFrame::UiTick(tick) => tick.v,
         };
         if version != PROTOCOL_VERSION {
             return Err(format!("unsupported frame protocol version {version}"));
@@ -662,7 +720,9 @@ impl UsbSerialTransport {
             v: PROTOCOL_VERSION,
             ts_ms: now_ms(),
         });
-        let WireFrame::Pong(pong) = exchange_serial_frame(serial, &ping, self.timeout_ms)? else {
+        let WireFrame::Pong(pong) =
+            exchange_serial_frame(serial, &ping, self.timeout_ms, self.ui_tick_sink.as_deref())?
+        else {
             return Err("expected a Pong frame".into());
         };
         Ok(pong)
@@ -695,8 +755,12 @@ impl SignetTransport for UsbSerialTransport {
                 .min(self.approval_timeout_ms)
                 .max(self.timeout_ms);
             let challenge = WireFrame::Challenge(req.clone());
-            let WireFrame::Receipt(receipt) =
-                exchange_serial_frame(serial, &challenge, timeout_ms)?
+            let WireFrame::Receipt(receipt) = exchange_serial_frame(
+                serial,
+                &challenge,
+                timeout_ms,
+                self.ui_tick_sink.as_deref(),
+            )?
             else {
                 return Err("expected a Receipt frame".into());
             };
@@ -742,6 +806,7 @@ fn exchange_serial_frame(
     serial: &mut File,
     frame: &WireFrame,
     timeout_ms: u64,
+    ui_tick_sink: Option<&(dyn Fn(UiTick) + Send + Sync)>,
 ) -> Result<WireFrame, String> {
     let request = UsbSerialTransport::encode_ndjson_frame(frame)?;
     let deadline = Instant::now()
@@ -752,9 +817,20 @@ fn exchange_serial_frame(
         return Err(format!("drain failed: {}", io::Error::last_os_error()));
     }
     write_all_deadline(serial, &request, deadline).map_err(|e| format!("write failed: {e}"))?;
-    let line = read_line_deadline(serial, deadline).map_err(|e| format!("read failed: {e}"))?;
-    let line = std::str::from_utf8(&line).map_err(|e| format!("invalid frame UTF-8: {e}"))?;
-    UsbSerialTransport::decode_ndjson_frame(line)
+    let mut rx_buf = Vec::new();
+    loop {
+        let line = read_line_deadline(serial, &mut rx_buf, deadline)
+            .map_err(|e| format!("read failed: {e}"))?;
+        let line = std::str::from_utf8(&line).map_err(|e| format!("invalid frame UTF-8: {e}"))?;
+        match UsbSerialTransport::decode_ndjson_frame(line)? {
+            WireFrame::UiTick(tick) => {
+                if let Some(sink) = ui_tick_sink {
+                    sink(tick);
+                }
+            }
+            other => return Ok(other),
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -830,10 +906,31 @@ fn write_all_deadline(serial: &mut File, mut request: &[u8], deadline: Instant) 
 }
 
 #[cfg(unix)]
-fn read_line_deadline(serial: &mut File, deadline: Instant) -> io::Result<Vec<u8>> {
-    let mut line = Vec::new();
+fn read_line_deadline(
+    serial: &mut File,
+    rx_buf: &mut Vec<u8>,
+    deadline: Instant,
+) -> io::Result<Vec<u8>> {
     let mut chunk = [0; 512];
     loop {
+        if let Some(newline) = rx_buf.iter().position(|byte| *byte == b'\n') {
+            let line_len = newline + 1;
+            if line_len > MAX_FRAME_BYTES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "incoming frame exceeds MAX_FRAME_BYTES",
+                ));
+            }
+            let rest = rx_buf.split_off(line_len);
+            let line = std::mem::replace(rx_buf, rest);
+            return Ok(line);
+        }
+        if rx_buf.len() >= MAX_FRAME_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "incoming frame exceeds MAX_FRAME_BYTES",
+            ));
+        }
         wait_for_serial(serial, libc::POLLIN, deadline)?;
         let count = match serial.read(&mut chunk) {
             Ok(0) => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "serial EOF")),
@@ -848,18 +945,12 @@ fn read_line_deadline(serial: &mut File, deadline: Instant) -> io::Result<Vec<u8
             }
             Err(error) => return Err(error),
         };
-        let newline = chunk[..count].iter().position(|byte| *byte == b'\n');
-        let line_bytes = newline.map_or(count, |index| index + 1);
-        let length = line.len() + line_bytes;
-        if length > MAX_FRAME_BYTES || (newline.is_none() && length == MAX_FRAME_BYTES) {
+        rx_buf.extend_from_slice(&chunk[..count]);
+        if !rx_buf.contains(&b'\n') && rx_buf.len() >= MAX_FRAME_BYTES {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "incoming frame exceeds MAX_FRAME_BYTES",
             ));
-        }
-        line.extend_from_slice(&chunk[..line_bytes]);
-        if newline.is_some() {
-            return Ok(line);
         }
     }
 }
@@ -974,5 +1065,71 @@ mod tests {
         let rendered = String::from_utf8(out).unwrap();
         assert!(rendered.contains("�[31m�"));
         assert!(!rendered.contains("\x1b[31m"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn usb_serial_forwards_interleaved_ui_ticks_without_dropping_pong() {
+        use std::os::fd::FromRawFd;
+        use std::sync::Mutex;
+
+        let fd = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+        assert!(fd >= 0);
+        let master = unsafe { File::from_raw_fd(fd) };
+        assert_eq!(unsafe { libc::grantpt(fd) }, 0);
+        assert_eq!(unsafe { libc::unlockpt(fd) }, 0);
+        let mut name = [0i8; 128];
+        assert_eq!(
+            unsafe { libc::ptsname_r(fd, name.as_mut_ptr(), name.len()) },
+            0
+        );
+        let slave_path = unsafe { std::ffi::CStr::from_ptr(name.as_ptr()) }
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let _keep_slave = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&slave_path)
+            .unwrap();
+
+        let peer_master = master.try_clone().unwrap();
+        let peer = std::thread::spawn(move || {
+            let mut reader = BufReader::new(peer_master.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let mut writer = peer_master;
+            let combined = concat!(
+                r#"{"frame":"ui_tick","v":1,"state":"review","scroll_idx":1,"scroll_total":3,"armed":true,"anim_frame":2,"dial_delta":1}"#,
+                "\n",
+                r#"{"frame":"ui_tick","v":1,"state":"t3_escalation","scroll_idx":2,"scroll_total":3,"armed":true,"anim_frame":1,"dial_delta":1}"#,
+                "\n",
+                r#"{"frame":"pong","v":1,"armed":true,"cumulative_spent_micro_usdc":50000,"device_ts_ms":99}"#,
+                "\n"
+            );
+            writer.write_all(combined.as_bytes()).unwrap();
+            writer.flush().unwrap();
+        });
+
+        let seen = Arc::new(Mutex::new(Vec::<UiTick>::new()));
+        let seen_sink = seen.clone();
+        let mut transport = UsbSerialTransport::new(slave_path)
+            .with_timeout_ms(2_000)
+            .with_ui_tick_sink(Arc::new(move |tick| {
+                seen_sink.lock().unwrap().push(tick);
+            }));
+
+        let pong = transport.ping().unwrap();
+        peer.join().unwrap();
+        drop(master);
+
+        assert!(pong.armed);
+        assert_eq!(pong.cumulative_spent_micro_usdc, 50_000);
+        let ticks = seen.lock().unwrap();
+        assert_eq!(ticks.len(), 2);
+        assert_eq!(ticks[0].state, "review");
+        assert_eq!(ticks[0].scroll_idx, 1);
+        assert_eq!(ticks[1].state, "t3_escalation");
+        assert_eq!(ticks[1].scroll_idx, 2);
     }
 }

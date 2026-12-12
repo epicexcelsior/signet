@@ -4,7 +4,7 @@ Signet is a physical approval firewall for sandboxed AI agents. The agent has no
 
 ## Active Stage Gate
 
-[December 12–14 bench card](LAB_WEEKEND.md) · [Preparation evidence](LAB_LOG.md#december-12-lab-preparation). Keep the wired image stable through the carrier transfer. Test the loose controls at lid thickness first and leave the C6 disconnected.
+**Desk-only through Sunday.** Review the local 39.5-second cut and the source package from the working wired prototype. Keep the release local until approved. The submission can use the recorded board evidence while lab access and the permanent build are pending. [Review card](LAB_WEEKEND.md) · [Film and software checks](LAB_LOG.md#december-12-desk-submission-checks)
 
 **LIVE ON SILICON / EXTERNALLY VERIFIED · December 12.** OpenCode in bubblewrap → local Kev advice → physical Dabao T2 approval → exact GitHub commit → verified audit. The next bench gate is a distinct-caller keystore test on an identified image pair. [Live run](LAB_LOG.md#december-12-live-opencode-push) · [Demo](DEMO.md) · [Reproduce](SANDBOX_GATEWAYS.md#prove-one-agent-push)
 
@@ -12,8 +12,8 @@ Signet is a physical approval firewall for sandboxed AI agents. The agent has no
 |---|---|
 | **LIVE ON SILICON / EXTERNALLY VERIFIED** | December 10 GitHub push, issue read/comment, public disposable ntfy delivery and finalized 0.001 SOL Devnet transfer; three DENY cases blocked writes. December 11 actual local Kev-0.8B advice plus physical T2 approval released a dashboard-triggered GitHub push, independently checked through GitHub’s API. [Verified baseline](LAB_LOG.md#verified-baseline-december-911-2026) |
 | **LIVE ON SILICON** | OLED, dial, buttons, piezo, STOP, pinned secp256k1 receipts, x402 fixture signing/accounting and audit tamper rejection. Fresh USB opens passed 20/20 with idle gaps and 20/20 back-to-back. [USB and STOP evidence](LAB_LOG.md#december-12-usb-and-stop) |
-| **COMPILED / SIMULATED** | Host firewall/sandbox checks, framebuffer rendering and reply priority; Linux duplex PTY regression verifies 25/25 fresh doctor cycles under OLED traffic. Paired-image ACL implementation protects app key 140 and counter 129 for PID 9. [Freeze checks](LAB_LOG.md#december-11-freeze-checks) · [Patch scope and commands](../scripts/patches/README.md) |
-| **PENDING ON SILICON** | Full paired ACL/USB flash and caller-denial test; perfboard transfer and enclosure fit. [Saturday check](SANDBOX_GATEWAYS.md#saturday-silicon-check) |
+| **COMPILED / SIMULATED** | The desk check reran the host suite and verified the recorded receipt. Baochip BIO RTL reproduced the checked-in dial firmware’s detent and bounce behavior. The paired-image ACL checks cover app key 140 and counter 129 for PID 9. [Desk checks](LAB_LOG.md#december-12-desk-submission-checks) · [Patch scope and commands](../scripts/patches/README.md) |
+| **PENDING ON SILICON** | Denial to a distinct Xous caller on a matched image pair remains the next bench proof. The perfboard transfer and enclosure fit are deferred. [Physical acceptance](LAB_LOG.md#next-physical-evidence) |
 
 Use the wired `signet --hw-all` build over USB-C. ESP32-C6 standalone BLE loopback is proven separately; host BLE and relay features are opt-in. The PC11/PB3 header lacks native UART and has no existing BIO UART implementation, so `hw-ble-uart` remains deferred. [Bridge boundary](../esp32c6-bridge/README.md)
 

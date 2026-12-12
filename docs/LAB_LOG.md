@@ -47,16 +47,22 @@ The [local rehearsal](SANDBOX_GATEWAYS.md#rehearse-locally-with-physical-review)
 - **LIVE ON SILICON.** An immediate post-review heartbeat timed out after both rejections. The rebuilt dashboard retained its initial descriptor and resumed regular heartbeat cadence after review. Local Kev timed out on the next scratch push and policy retained T2. Physical DENY yielded a pinned signed rejection (`verify-log`, exit `0`), unchanged branch and a healthy connection. The CPU model then measured 2.54 seconds cold and 0.57–1.07 seconds warm. Mission Control now permits up to four seconds for local HTTP inference. A fresh simulator request reached real Kev and retained T3.
 - **COMPILED / SIMULATED.** `CARGO_NET_OFFLINE=true cargo build --release --locked -p host-proxy --bin signet-proxy` and `CARGO_NET_OFFLINE=true ./scripts/check_all.sh` exited `0`. All eight stages passed, including 165 Rust tests, five live verifier tests and seven HAL startup barriers. Regression coverage includes stale startup data, post-review heartbeat timing, no-op Git pushes, receipt tampering and OpenCode actions with and without a configured webhook.
 
-## Next physical evidence
-
-**PENDING ON SILICON.** Confirm matched-image boot and denial to a distinct Xous caller, then retest the wired assembly after transfer to perfboard. [Acceptance procedure](SANDBOX_GATEWAYS.md#saturday-silicon-check)
-
 ## December 12 lab preparation
 
-**COMPILED / SIMULATED.** [Bench card](LAB_WEEKEND.md) for the socketed transfer. No device writes or new external actions.
+**COMPILED / SIMULATED.** Prepared the bench procedure for a socketed carrier. [Deferred hardware work](LAB_WEEKEND.md#deferred-hardware-work)
 
 - `CARGO_NET_OFFLINE=true ./scripts/check_all.sh` exited 0, including 165 Rust tests, five demo verifier tests, formatting, Clippy, simulated approvals, rejection and tamper checks. `cargo test --locked -p host-proxy --test end_to_end` passed 30 tests (exit 0, also included in the workspace total). `python3 -B scripts/verify_crypto_independent.py --opencode-receipt` verified the recorded approval and rejected a different commit (exit 0).
 - The [C6 offline commands](../esp32c6-bridge/README.md) built both locked firmware variants and passed nine framing tests (exit 0). The scanner regression command exited 1 before the fix and 0 after (two tests). A name arriving before the service UUID now leaves discovery active. `cargo test --offline -p host-proxy --locked ble_transport::tests` passed seven tests (exit 0).
 - [OpenSCAD exports and dimensions](../cad/VALIDATION.md#2026-12-12--control-coupon) passed (exit 0). Python CSV comparison of the two mirrored header maps against `_refs/dabao/docs/pinout/pins.csv` matched all 64 entries (exit 0). Rendered the [identity studies](brand/studies.svg) with CairoSVG and inspected all three marks.
 
 **PENDING ON SILICON.** Distinct-caller keystore rejection, printed fit, carrier continuity, post-transfer USB controls and STOP, and a fresh standalone C6 check. No Dabao radio link exists.
+
+## December 12 desk submission checks
+
+- **COMPILED / SIMULATED.** After receipt verifier commit `ff7751e`, `./scripts/check_all.sh` exited 0 with 165 Rust tests, five receipt tests and five demo verifier tests. With an empty `uv` cache, `uv run --script scripts/verify_crypto_independent.py --opencode-receipt` exited 0. With `--try-commit`, the recorded SHA passed (exit 0), a SHA of 40 zeroes failed signature verification (exit 1), and `abc123` failed input validation (exit 2). [Recorded SHA and receipt](#december-12-live-opencode-push)
+- **COMPILED / SIMULATED.** At `cdee5cc`, `./bio/quad_encoder/run_rtl.sh` ran both 34,000-cycle BIO simulations and exited 0. Both drained `+1, +1, −1` with no Core 0 trap. The four-sample run first wrote at 17.825 µs after the input settled at 17.314 µs. The one-sample control wrote early at 16.820 µs. A fresh run reproduced the SVG byte for byte (`cmp`, exit 0). The pinned Zig 0.15.2 build reproduced the 274-byte Dabao firmware (`cmp`, exit 0). [Waveform](../bio/quad_encoder/quad_encoder.svg) · [Commands and pins](../bio/quad_encoder/README.md#reproducing-build--rtl-simulation)
+- **LIVE ON SILICON / RECORDED.** The local 39.5-second `Signet-physical-proof.mp4` pairs a December 11 camera take of the physical OLED and OK hold with December 12 recorded OpenCode approval and a separate local STOP test. The cut shows the STOP result through captured USB telemetry. The export contact sheet was visually checked. FFprobe read 1920 × 1080 H.264, 24 fps and 948 frames. A full `ffmpeg -v error -xerror -i Signet-physical-proof.mp4 -f null -` decode exited 0. Local `Edit-notes.md` records each source interval and the export checksum. [Review card](LAB_WEEKEND.md) · [December 12 STOP evidence](#december-12-usb-and-stop)
+
+## Next physical evidence
+
+**PENDING ON SILICON.** Confirm matched-image boot, verify that a distinct Xous caller cannot fetch app key 140 or advance counter 129, and repeat the USB checks after the update. Start with the working breadboard when lab access resumes. The enclosure and perfboard checks follow separately. [Paired-image acceptance](../scripts/patches/README.md) · [USB checks](SANDBOX_GATEWAYS.md#flash-and-test-fresh-starts) · [Deferred hardware work](LAB_WEEKEND.md#deferred-hardware-work)

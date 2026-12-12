@@ -8,9 +8,10 @@ Submit by **Tuesday, December 15, 2026 at 21:00 ET** (**Wednesday, December 16 a
 
 **Completed — December 12, 2026:** one continuous sandboxed OpenCode → local Kev → physical Dabao T2 ALLOW → live GitHub push, with the exact commit independently verified. The [public signed receipt](evidence/opencode_github_receipt.json) can be checked offline; the [recorded demo](DEMO.md) replays the captured hardware telemetry. The later webhook request was blocked by missing configuration. [Exact GitHub commit](https://github.com/epicexcelsior/signet-demo/commit/5bc8aebf7274a38911f44124d1f818fb3616d2ae)
 
-1. Review the local submission cut and public source package, then publish only with explicit authorization. The 2:12 telemetry cut includes the approval and a separate local STOP test. [Demo and optional filming script](DEMO.md)
-2. Verify denial to a distinct Xous caller on the identified matched image pair. Repeat the [successful USB tests](LAB_LOG.md#december-12-usb-and-stop) after any firmware update. [Paired-image bench checks](../scripts/patches/README.md)
-3. Transfer the circuit to perfboard, rerun the bench checks and test enclosure fit. [Secret audit](SECRET_AUDIT.md) · [Perfboard](PERFBOARD_GUIDE.md) · [Enclosure](../cad/README.md)
+1. Review the local 39.5-second submission cut and candidate source package from the wired prototype. Proceed with publication and submission only after explicit approval. [Review card](LAB_WEEKEND.md) · [Secret audit](SECRET_AUDIT.md)
+2. When lab access resumes, verify denial to a distinct Xous caller on an identified matched image pair. Repeat the USB checks after any firmware update. [Next physical evidence](LAB_LOG.md#next-physical-evidence) · [Paired-image procedure](../scripts/patches/README.md)
+
+The submission uses the breadboard proof. Enclosure measurements, printing and perfboard transfer can resume as separate lab work. [Deferred hardware work](LAB_WEEKEND.md#deferred-hardware-work)
 
 ## Next — LMU SWH, December 16, 2026 → January 17, 2027
 

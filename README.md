@@ -1,43 +1,58 @@
 # Signet
 
-AI agents can push code, send messages and spend money. An injected instruction can fool a software prompt. **Signet puts approval on a $10-class CrossBar Dabao desk switch.** Turn the dial to review the exact action on the OLED. Hold OK, press DENY or flip STOP.
+**Signet keeps protected credentials outside the AI agent’s sandbox and puts higher-risk writes behind a CrossBar Dabao.** For a T2 Git push, turn the dial through every OLED page and hold OK. Review shows the repository, branch and exact commit. Press DENY to reject the request or flip STOP to cancel a pending review.
 
-**On December 12, OpenCode pushed a real GitHub commit with Dabao’s approval.** Local Kev advised allow. Signet still required physical review. GitHub’s API independently confirmed the exact commit shown on the board. [GitHub change](https://github.com/epicexcelsior/signet-demo/commit/5bc8aebf7274a38911f44124d1f818fb3616d2ae) · [Demo](docs/DEMO.md) · [Bench evidence](docs/LAB_LOG.md#december-12-live-opencode-push)
+<img src="docs/hardware_photos/review.jpg" width="500" alt="Wired Dabao prototype with its OLED on T2 review page 5 of 5, showing Hold OK or Deny">
 
-OpenCode runs in a Linux sandbox without GitHub credentials. A trusted host gateway checks the board’s pinned signature and the exact action before writing to GitHub. Kev can raise the review tier. Only Dabao can sign the approval. [Trust boundaries](docs/THREAT_MODEL.md)
+*December 11 camera still. Page 5 of 5 from a separate dashboard-triggered review. [December 11 GitHub commit](https://github.com/epicexcelsior/signet-demo/commit/aa0bf3c9c383e2958914e40ec55812ea5d1b1722)*
+
+On December 12 (CET), sandboxed OpenCode read Issue #1, prepared a commit and requested a push. Kev, a local risk assessment model, advised allow. Signet retained T2 review and Dabao signed ALLOW. The trusted gateway verified the board’s pinned key and pushed the exact commit that GitHub’s API then confirmed. [GitHub commit](https://github.com/epicexcelsior/signet-demo/commit/5bc8aebf7274a38911f44124d1f818fb3616d2ae) · [Demo](docs/DEMO.md) · [Bench evidence](docs/LAB_LOG.md#december-12-live-opencode-push)
+
+The gateway also protects issue writes, webhook sends and transfers. Kev can raise the review tier. [Trust boundaries](docs/THREAT_MODEL.md)
 
 ## Verify the recorded approval without a board
 
-With Python 3 and the `pycryptodomex` and `ecdsa` packages installed in your Python environment, run this single offline command:
+Run this command from the source directory with `uv` installed.
 
 ```bash
-python3 -B scripts/verify_crypto_independent.py --opencode-receipt
+uv run --script scripts/verify_crypto_independent.py --opencode-receipt
 ```
 
-It recomputes the Git action digest from the [public receipt](docs/evidence/opencode_github_receipt.json), checks the pinned T2 ALLOW signature, and proves that changing the commit invalidates approval. It needs no credentials, Rust build, device or network. The signature proves the recorded authorization; the linked GitHub commit and captured run supply the separate delivery and workflow evidence.
+The verifier checks the pinned T2 ALLOW and the Git action digest for `5bc8aebf7274a38911f44124d1f818fb3616d2ae`. Change its first character from `5` to `0` and the same signature fails verification with exit `1`. [Public receipt](docs/evidence/opencode_github_receipt.json) · [Verifier source](scripts/verify_crypto_independent.py)
+
+```bash
+uv run --script scripts/verify_crypto_independent.py --opencode-receipt \
+  --try-commit 0bc8aebf7274a38911f44124d1f818fb3616d2ae
+```
+
+The first uncached run fetches the pinned Python packages. For offline verification, add `--offline` after `uv run` once cached, or run `python3 -B scripts/verify_crypto_independent.py --opencode-receipt` with `pycryptodomex` and `ecdsa` installed. The signed digest binds the remote, branch, force flag and commit. The [demo evidence](docs/DEMO.md) covers the separate review and GitHub observations.
 
 ## Why Baochip-1x open silicon?
 
 | Baochip feature | Signet’s use and evidence |
 | --- | --- |
-| BIO I/O Core 0 | Samples the physical dial at 20 kHz and sends detents to the review app. The separate RTL regression at 10 MHz sampling produced `+1, +1, -1` on unmodified ASIC RTL. [Encoder source and BIO-surfer waveform reproduction](bio/quad_encoder/README.md) · [Recorded simulation output](docs/evidence/bio_sim_proof.txt) |
-| MMU and Xous | USB parsing and signing run in separate address spaces. The paired-image key/counter ACL is compiled and simulated; its distinct-caller silicon test remains open. [Boundary and limits](docs/THREAT_MODEL.md#trust-boundaries) |
+| BIO I/O Core 0 | Samples the physical dial at 20 kHz and sends detents to the review app. At 10 MHz on the published ASIC RTL, four-sample debounce waits for a stable edge where the one-sample control writes early. The regression decodes `+1, +1, -1` in both runs. [Recorded waveform](bio/quad_encoder/quad_encoder.svg) · [Reproduce the RTL run](bio/quad_encoder/README.md#reproducing-build--rtl-simulation) · [Earlier simulation log](docs/evidence/bio_sim_proof.txt) |
+| MMU and Xous | USB parsing and signing run in separate address spaces on the board. The additional key and counter access-control patch has passed compiled and simulated checks. Its distinct-caller test remains pending on silicon. [Boundary and limits](docs/THREAT_MODEL.md#trust-boundaries) |
 | Keystore and RRAM one-way counter | Stores the receipt key on-chip and tracks automatic x402 fixture authorizations across reboots. Receipts use software secp256k1; Git approval uses no payment ticks. [Protocol](docs/PROTOCOL.md) · [Bench proof](docs/LAB_LOG.md) |
 | Corigine USB driver | Signet’s local patch preserves the caller’s IRQ mask and pending events around CDC writes. The bench update restored complete OLED telemetry frames. Fresh USB opens passed 20/20 after idle with the host startup drain. [Patch, reproduction and results](scripts/patches/README.md) |
 
-The RTL run emits `waveform/quad_encoder.fst`; open that file in BIO-surfer to inspect the encoder transitions and FIFO output.
+## Quickstart with the simulator
 
-## Quickstart: simulator in three commands
-
-On Linux, install Git, Rust with Cargo, a C compiler/linker, and bubblewrap with user namespaces enabled. Use a browser for Mission Control. The first build downloads the locked dependencies.
+On Linux, install Git, Rust with Cargo, a C compiler/linker, and bubblewrap with user namespaces enabled. Open a terminal in the top-level directory of the extracted source archive or your clone of the repository. The first build downloads the locked dependencies. [Signet repository](https://github.com/epicexcelsior/signet)
 
 ```bash
-git clone https://github.com/epicexcelsior/signet.git && cd signet
 cargo build --release --locked -p host-proxy --bin signet-proxy
 ./scripts/signet-demo.sh --sim
 ```
 
-Open `http://127.0.0.1:8787`. Request a Git push, turn the on-screen dial through the review and select **HOLD OK**. The simulator signs its own receipt and writes to a disposable local Git remote. **1-Byte Tamper Check** demonstrates rejection of an edited audit copy.
+Open `http://127.0.0.1:8787` and select **Push GitHub**. Turn the on-screen dial through the review and select **HOLD OK**. The simulator signs its own receipt and writes to a disposable local Git remote. Select **1-Byte Tamper Check** to see the edited audit copy fail verification.
+
+If port 8787 is in use, assign a free port and open the URL printed by the server.
+
+```bash
+demo="$(mktemp -d /tmp/signet-cockpit.XXXXXX)"
+target/release/signet-proxy serve --port 0 --sim --playground "$demo"
+```
 
 ### Use a physical Dabao
 
@@ -58,7 +73,7 @@ Use a disposable repository and a fresh candidate commit for each write check. K
 3. **Stop:** request a different commit and flip STOP while review is pending. Confirm the lock, blocked request and unchanged ref. STOP is an unsigned host observation and cannot undo an already released approval.
 4. **Tamper:** verify the pinned audit chain and retained checkpoint, then change one byte in a disposable copy. The altered copy must fail verification while the original still passes. [Verification commands](docs/SANDBOX_GATEWAYS.md#saturday-silicon-check)
 
-The video shows a live GitHub approval and a separate STOP against local Git. The earlier follow-up webhook was blocked by its missing configuration. [Physical rehearsal](docs/SANDBOX_GATEWAYS.md#check-physical-stop-over-usb) · [Evidence and remaining gates](docs/CONTEXT.md)
+[Physical STOP rehearsal](docs/SANDBOX_GATEWAYS.md#check-physical-stop-over-usb) · [Evidence and remaining gates](docs/CONTEXT.md)
 
 ## Firmware and full offline checks
 

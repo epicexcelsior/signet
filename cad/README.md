@@ -1,6 +1,6 @@
 # Signet enclosure — first print
 
-**COMPILED / SIMULATED design; physical fit is PENDING ON SILICON.** Start with the 2 mm [fit wafer](fit_check_wafer.scad), not the full case. The model has a 20° face, a wedge base and a flat screw-on lid, recessed OK / DENY / STOP labels, an oversized left USB cable notch, PB2 piezo slots and an optional right expansion cable notch. Rounded corners, a restrained face and a compact near-square footprint take proportion cues from desktop instruments and Playdate. [Validation evidence](VALIDATION.md) records rendered geometry and remaining fit checks.
+**COMPILED / SIMULATED design; physical fit is PENDING ON SILICON.** Print the small control coupon first, then use the 2 mm [fit wafer](fit_check_wafer.scad) to check placement before committing to the full case. The model has a 20° face, a wedge base and a flat screw-on lid, recessed OK / DENY / STOP labels, an oversized left USB cable notch, PB2 piezo slots and an optional right expansion cable notch. Rounded corners, a restrained face and a compact near-square footprint take proportion cues from desktop instruments and Playdate. [Validation evidence](VALIDATION.md) records rendered geometry and remaining fit checks.
 
 The two printed parts use four M3 screws into PLA pilot bosses; there are no snaps, glued seams or heat-set inserts. The removable perfboard carries the socketed Dabao and OLED. Encoder and STOP switch mount with their own panel nuts and flexible leads, following the [perfboard guide](../docs/PERFBOARD_GUIDE.md). The model does not add wiring or reassign pins.
 
@@ -8,11 +8,25 @@ The two printed parts use four M3 screws into PLA pilot bosses; there are no sna
 
 Edit the variables at the top of [signet_enclosure.scad](signet_enclosure.scad). Both files share this source. Coordinates are millimetres from the lid's front-left corner when looking down from outside; X goes right and Y goes toward the high rear edge. The perfboard sits parallel to the lid.
 
-For Monday, first record `PERFBOARD_W/L`, `OLED_CX/CY`, and the two panel bushing diameters: approximately six initial values. Then confirm encoder, toggle and button centres using the wafer. All five named `*_CX/CY` pairs remain independently editable. Default positions and cutout sizes are layout placeholders, not measurements of the owned parts.
+Before soldering, record `PERFBOARD_W/L`, `OLED_CX/CY`, and the two panel bushing diameters: all in millimetres. Then confirm encoder, toggle and button centres using the wafer. All five named `*_CX/CY` pairs remain independently editable. Default positions and cutout sizes are layout placeholders, not measurements of the owned parts.
 
 **A flat fit check cannot validate height.** Measure `PERFBOARD_TO_PANEL`, `HEADER_STACK_H`, button cap/actuator reach, OLED body/header height and encoder/toggle body and nut clearances before printing the shell. The default 22 mm perfboard-to-lid gap accommodates the assumed Dabao socket stack, but ordinary short 12×12 mm tact switches will require taller actuators/caps. No actuator extender is included. Do not bend the board or preload a button to make it reach. If the measured stack is incompatible, adjust the hardware mounting before the full print.
 
 `PERFBOARD_X=2.8` places its USB edge against the left cavity wall; `DABAO_Y` sets its transverse position. `HEADER_STACK_H` plus the STEP mouth centre determines USB notch height. The notch opens upward to avoid a printed bridge. The 15 mm width also gives a cable overmould room; test the actual cable unpowered. The default dimensions produce a 134 × 114.64 mm base, 30 mm front height and 71.73 mm rear height, with a 134 × 122 mm lid. The case grows for larger perfboards.
+
+## First print — test loose controls at lid thickness
+
+Measure the threaded bushings and widest moving button cap with calipers. Set `ENCODER_THREAD_D`, `TOGGLE_THREAD_D`, `BUTTON_CAP_W` and `BUTTON_CAP_L` to the actual dimensions. The model adds `CLEARANCE` once across each opening. Select `PART="coupon"` and render with F6 or use the export below. Slice flat at 100% in the same orientation and profile as the lid. Check the default **60 × 20 × 2.4 mm** bounds in the slicer. Larger controls can increase the footprint.
+
+Hold the square opening on the right. Try one unpowered part at a time.
+
+| Position | Default opening | Pass condition |
+|---|---|---|
+| Left | Ø7.4 mm | Encoder bushing slides in, washer and nut seat by hand, shaft turns freely |
+| Middle | Ø6.4 mm | STOP bushing fits with its mounting hardware and switch travels fully |
+| Right | 12.4 mm square | Both button caps pass separately through the whole thickness without rubbing |
+
+If a part binds, compare the actual opening and component to the model. Correct the measured parameter or printer compensation and repeat. Avoid scaling the whole lid or changing global clearance to fix one hole, since it also affects screw fit. Keep the coupon to check nut engagement. The thinner wafer tests placement only.
 
 ## Print and assemble
 
@@ -31,6 +45,7 @@ For Monday, first record `PERFBOARD_W/L`, `OLED_CX/CY`, and the two panel bushin
 From the repository root, with OpenSCAD installed:
 
 ```sh
+openscad -o /tmp/signet_coupon.stl -D 'PART="coupon"' cad/signet_enclosure.scad
 openscad -o /tmp/signet_base.stl -D 'PART="base"' cad/signet_enclosure.scad
 openscad -o /tmp/signet_lid.stl -D 'PART="lid"' cad/signet_enclosure.scad
 openscad -o /tmp/signet_wafer.stl cad/fit_check_wafer.scad

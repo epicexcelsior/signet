@@ -1,10 +1,10 @@
 // Signet desktop instrument — millimetres. See README before printing.
 // Print base on its floor, lid flat with engraved face UP. No supports/snaps.
 // All top coordinates: left/front corner, viewed from outside, +Y toward rear.
-PART = "assembly"; // [assembly,base,lid,layout]
+PART = "assembly"; // [assembly,base,lid,layout,coupon]
 $fn = 48;
 
-/* [Monday layout — PLACEHOLDERS, measure the actual assembly] */
+/* [Panel layout — PLACEHOLDERS, measure the actual assembly] */
 PERFBOARD_W = 100;
 PERFBOARD_L = 80;
 OLED_CX = 82;
@@ -94,14 +94,30 @@ module wedge() {
     rotate([90,0,90]) linear_extrude(CASE_W)
         polygon([[0,0],[CASE_L,0],[CASE_L,REAR_H],[0,FRONT_H]]);
 }
-module top_cuts(h=10) {
+module bushing_cut(d,h) {
+    translate([0,0,-1]) cylinder(h=h,d=d+CLEARANCE);
+}
+module cap_cut(h) {
+    translate([0,0,-1]) linear_extrude(h)
+        square([BUTTON_CAP_W+CLEARANCE,BUTTON_CAP_L+CLEARANCE],center=true);
+}
+module top_cuts(h) {
     translate([OLED_CX,OLED_CY,-1]) linear_extrude(h)
         square([OLED_WINDOW_W+CLEARANCE,OLED_WINDOW_L+CLEARANCE],center=true);
-    for (p=[[ENCODER_CX,ENCODER_CY,ENCODER_THREAD_D], [TOGGLE_CX,TOGGLE_CY,TOGGLE_THREAD_D]])
-        translate([p[0],p[1],-1]) cylinder(h=h,d=p[2]+CLEARANCE);
+    translate([ENCODER_CX,ENCODER_CY]) bushing_cut(ENCODER_THREAD_D,h);
+    translate([TOGGLE_CX,TOGGLE_CY]) bushing_cut(TOGGLE_THREAD_D,h);
     for (p=[[OK_CX,OK_CY],[DENY_CX,DENY_CY]])
-        translate([p[0],p[1],-1]) linear_extrude(h)
-            square([BUTTON_CAP_W+CLEARANCE,BUTTON_CAP_L+CLEARANCE],center=true);
+        translate(p) cap_cut(h);
+}
+// One loose control at a time. Square opening on the right identifies orientation.
+module control_coupon() {
+    pitch = max(ENCODER_THREAD_D,TOGGLE_THREAD_D,BUTTON_CAP_W,BUTTON_CAP_L)+8;
+    difference() {
+        linear_extrude(LID_T) outline_2d(3*pitch,pitch,3);
+        translate([pitch/2,pitch/2]) bushing_cut(ENCODER_THREAD_D,LID_T+2);
+        translate([1.5*pitch,pitch/2]) bushing_cut(TOGGLE_THREAD_D,LID_T+2);
+        translate([2.5*pitch,pitch/2]) cap_cut(LID_T+2);
+    }
 }
 module engraved_label(s,x,y,t=LID_T) {
     translate([x,y,t-LABEL_DEPTH]) linear_extrude(LABEL_DEPTH+0.1)
@@ -110,7 +126,7 @@ module engraved_label(s,x,y,t=LID_T) {
 module lid() {
     difference() {
         linear_extrude(LID_T) outline_2d();
-        top_cuts();
+        top_cuts(LID_T+2);
         for(p=SCREWS) translate([p[0],p[1],-1]) cylinder(h=LID_T+2,d=M3_CLEAR_D);
         for(i=[-2:2]) translate([PIEZO_CX+i*2.4,PIEZO_CY,-1])
             linear_extrude(LID_T+2) square([1.2,9-abs(i)*2],center=true);
@@ -123,7 +139,7 @@ module lid() {
 module fit_wafer() {
     difference() {
         linear_extrude(2) outline_2d();
-        top_cuts();
+        top_cuts(4);
     }
 }
 module case_posts() {
@@ -180,7 +196,8 @@ module assembly() {
 }
 
 if(PART=="base") base();
+else if(PART=="coupon") control_coupon();
 else if(PART=="lid") lid();
 else if(PART=="layout") { base(); translate([CASE_W+15,0,0]) lid(); }
 else if(PART=="assembly") assembly();
-else assert(false,"PART must be assembly, base, lid or layout");
+else assert(false,"PART must be assembly, base, lid, coupon or layout");

@@ -18,3 +18,11 @@ The named OpenSCAD commands were run with the extracted executable and its proce
 The default rear face margin was increased to 25 mm to separate the inclined perfboard supports from the rear lid bosses. The piezo vents were placed at (27,84), on the assumed perfboard and away from Dabao's outline and the OLED aperture. The shell's open-top USB and expansion notches avoid bridge roofs. Support-free printing remains a design intent until sliced and printed on the actual machine.
 
 **PENDING ON SILICON:** slicer duration, physical printing, screw pilot tolerance, cable overmould fit, real component positions, OLED/frame clearance, actuator reach, socket/body heights, hand access and post-assembly electrical checks. The wafer is an XY fit proof only. No board was flashed, wired or powered for this work.
+
+## 2026-12-12 — control coupon
+
+**COMPILED / SIMULATED.** OpenSCAD 2021.01 returned exit 0 and CGAL `Simple: yes` for the [coupon, wafer and lid exports](README.md#cli-exports) with temporary output paths. The default coupon had 304 vertices. A top-view PNG render (exit 0) showed two round openings and one square opening. A second coupon export with `-D ENCODER_THREAD_D=8 -D LID_T=3` also exited 0.
+
+A Python comparison of ASCII STL vertex coordinates (exit 0) confirmed identical lid and wafer vertex sets before and after the shared cutout change. The coupon measured 60 × 20 × 2.4 mm with 7.4, 6.4 and 12.4 mm opening widths. The second export changed thickness to 3 mm and encoder width to 8.4 mm, leaving other widths unchanged.
+
+**PENDING ON SILICON.** No slicing, printing or hardware trial. Replace placeholder dimensions before relying on fit.

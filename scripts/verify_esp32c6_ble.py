@@ -39,14 +39,16 @@ async def find_bridge(address=None):
             return False
         if address is not None and device.address.lower() != address.lower():
             return False
+        # The C6 puts the name in the advertisement and the UUID in the
+        # scan response. BlueZ can report the name before adding the UUID.
+        if not any(u.lower() == SERVICE for u in advertisement.service_uuids or []):
+            return False
         seen["rssi"] = advertisement.rssi
         seen["uuids"] = advertisement.service_uuids
         return True
 
     device = await BleakScanner.find_device_by_filter(matches, timeout=20.0)
-    require(device is not None, f"No fresh {NAME} advertisement within 20 seconds")
-    advertised_uuids = [u.lower() for u in (seen.get("uuids") or [])]
-    require(SERVICE in advertised_uuids, f"Custom service UUID {SERVICE} missing from scan response: {advertised_uuids}")
+    require(device is not None, f"No fresh {NAME} advertisement with service {SERVICE} within 20 seconds")
     print(f"SCAN name={NAME} address={device.address} rssi={seen['rssi']} dBm service_uuids={seen['uuids']}", flush=True)
     return device
 

@@ -5,6 +5,20 @@ Standalone bare-metal Rust (`#![no_std]`) BLE 5 GATT radio bridge for Signet Spr
 > **TRUST BOUNDARY:** `UNTRUSTED RADIO BRIDGE — ZERO KEYS ON ESP32-C6`.
 > This firmware holds **no signing keys**, performs **no policy or cryptographic approvals**, and treats every incoming BLE payload as untrusted bytes framed into bounded `<= 4096`-byte (`\n`-terminated) NDJSON lines. All signing, risk enforcement, hardware one-way counters, and physical approval remain exclusively inside the CrossBar Dabao (`Baochip-1x` + Xous `signet-vault`).
 
+## Lab check without soldering
+
+**Keep the C6 separate.** Use its own USB data cable and leave the [perfboard expansion header](../docs/HARDWARE_PINOUT.md#expansion-header) empty. Even if the header is installed, leave all four contacts disconnected from the C6, including 3V3. Photograph both sides of the C6 and record its board revision, connector position and antenna location before planning a mount.
+
+1. With the existing diagnostic firmware, power the C6 by USB and close other BLE clients. From the repository root run the following on Linux with BlueZ. Omit `--offline` once if Bleak is not cached.
+
+   ```bash
+   bluetoothctl power on
+   uv run --offline --with bleak python3 scripts/verify_esp32c6_ble.py
+   ```
+
+2. Look for `SCAN name=SIGNET-BLE`, the zero-keys banner and `uart_pending_dabao_pc11_pb3`. Require exit 0 and the final pass across three connections, including a 4096-byte success, a 4097-byte rejection and recovery. Record the date, firmware provenance if known, MTU and result. [Previous standalone proof](../docs/evidence/esp32c6_ble_proof.txt)
+3. If scanning times out, check the adapter with `bluetoothctl show`, disconnect any competing central and inspect the boot log below. If several boards advertise, append `--address` with the intended BLE address. Stop on a wrong banner or relay mode. Keep Dabao on USB throughout its own demo.
+
 ## Workspace Isolation
 
 `esp32c6-bridge/` is intentionally excluded from the root Cargo workspace (`Cargo.toml`) and owns its own `Cargo.lock` and `rust-toolchain.toml` (`1.100.1`, `riscv32imac-unknown-none-elf`), so offline host/protocol verification (`./scripts/check_all.sh` and `CARGO_NET_OFFLINE=true cargo test --workspace --locked`) stays completely untouched.
@@ -22,7 +36,7 @@ Standalone bare-metal Rust (`#![no_std]`) BLE 5 GATT radio bridge for Signet Spr
 
 ### Current Stub Mode (Pre-Wiring)
 
-Until post-Berlin physical UART wiring to Dabao's reserved 3.3V header pins (`PC11` Pin 4 / `PB3` Pin 32; see [../docs/HARDWARE_PINOUT.md](../docs/HARDWARE_PINOUT.md)), `LineFramer` checks UTF-8 validity and `{...}` object framing (not the full `IntentEnvelope v1` schema) and replies over TX Notify with:
+In the default image, `LineFramer` checks UTF-8 validity and `{...}` object framing (not the full `IntentEnvelope v1` schema) and replies over TX Notify with:
 
 ```json
 {"bridge":"esp32c6-live","status":"uart_pending_dabao_pc11_pb3","zero_keys":true,"seq":1,"rx_bytes":45,"checksum":3161,"note":"UNTRUSTED RADIO BRIDGE — ZERO KEYS ON ESP32-C6"}
@@ -34,7 +48,7 @@ Lines exceeding `4096` bytes emit `{"bridge":"esp32c6-live","status":"error","er
 
 `cargo build --release --locked --features uart-relay` builds an experimental UART1 relay instead of diagnostic object replies. The default build still uses diagnostic loopback and does not initialize UART. Both images negotiate a maximum ATT MTU of **251**: the pinned `trouble-host` packet pool has 255 bytes and subtracts the four-byte L2CAP header (`trouble-host-0.6.0/src/host.rs`, `ConnectionManager::new`).
 
-The opt-in image uses **115200 baud, 8 data bits, no parity, 1 stop bit**, with no flow control. Its candidate wiring is C6 **GPIO6 TX → Dabao PB3 RX** and C6 **GPIO7 RX ← Dabao PC11 TX**, plus shared GND and **3.3V logic**. Verify that GPIO6 and GPIO7 are exposed and unused on the exact C6 board before wiring. This build has not been flashed or tested with a UART peer.
+The opt-in image uses **115200 baud, 8 data bits, no parity, 1 stop bit**, with no flow control. Its candidate wiring is C6 **GPIO6 TX → Dabao PB3 RX** and C6 **GPIO7 RX ← Dabao PC11 TX**, plus shared GND and **3.3V logic**. Before considering this connection, check the exact board schematic for GPIO6/7 availability and review both boards’ power and backfeed paths. First prove the isolated C6 relay with a known 3.3 V UART test peer, including fragmented lines, malformed input and disconnect recovery. Keep Dabao detached for that experiment. This build has not been flashed or tested with a UART peer.
 
 Both directions independently assemble at most 4096 bytes including LF. Complete UTF-8 object lines retain their original bytes, whitespace and CRLF; the bridge does not reserialize or sign them. Invalid BLE lines receive diagnostic errors and are never forwarded. Malformed, oversized or hardware-error UART input ends the BLE connection. Disconnect clears both line assemblers, the TX characteristic and the immediately available UART FIFO. A pending Dabao review can outlive a radio connection; host challenge binding and the required signer pin reject stale replies. The relay has bounded buffers and no hardware flow control: sustained unsolicited UART traffic can overflow the hardware FIFO and fail closed. Continuous OLED telemetry throughput is unverified.
 
@@ -60,29 +74,36 @@ target/debug/signet-proxy --ble AA:BB:CC:DD:EE:FF hook-claude \
 
 Run the seven subprocess/mock-GATT transport checks with `cargo test -p host-proxy --locked ble_transport::tests`. They exercise the actual helper protocol, fragmented replies, pinned receipt acceptance, pin substitution, foreign challenge binding, unsigned/forged receipts, malformed/oversized frames, disconnect and timeout cleanup.
 
-## Build, Unit Test, Flash & Live BLE Verification
+## Offline preparation
 
-1. **Run pure-Rust host framing and relay unit tests (9 tests):**
-   ```bash
-   rustc --test esp32c6-bridge/src/framing.rs -o /tmp/test_c6_framing && /tmp/test_c6_framing && rm -f /tmp/test_c6_framing
-   ```
-2. **Build release firmware (`riscv32imac-unknown-none-elf`):**
-   ```bash
-   (cd esp32c6-bridge && cargo build --release --locked)
-   ```
-3. **Verify attached USB device is Espressif `303a:1001` (NEVER Dabao `1d50:*`) and flash:**
-   ```bash
-   lsusb -d 303a:1001
-   ESPFLASH_SKIP_UPDATE_CHECK=true espflash flash --non-interactive --chip esp32c6 --port /dev/ttyACM0 \
-     esp32c6-bridge/target/riscv32imac-unknown-none-elf/release/esp32c6-bridge
-   ```
-4. **Capture live boot log:**
-   ```bash
-   timeout 12 env ESPFLASH_SKIP_UPDATE_CHECK=true espflash monitor --non-interactive --port /dev/ttyACM0
-   ```
-5. **Run live host-to-ESP32-C6 BLE GATT round-trip verification:**
-   ```bash
-   bluetoothctl power on
-   uv run --with bleak python3 scripts/verify_esp32c6_ble.py
-   ```
-   Verified live silicon transcript is recorded in [../docs/evidence/esp32c6_ble_proof.txt](../docs/evidence/esp32c6_ble_proof.txt).
+From the repository root, run the scanner tests and nine framing tests. Build the diagnostic image last because both feature sets write the same output path.
+
+```bash
+uv run --offline --with bleak python3 -B scripts/test_verify_esp32c6_ble.py
+mkdir -p esp32c6-bridge/target
+rustc --test esp32c6-bridge/src/framing.rs -o esp32c6-bridge/target/test_c6_framing && esp32c6-bridge/target/test_c6_framing
+(cd esp32c6-bridge && cargo build --offline --release --locked --features uart-relay && cargo build --offline --release --locked)
+```
+
+## Optional diagnostic firmware recovery
+
+Skip flashing if the lab check passes. For recovery, isolate the C6 as the only connected development board. After safely disconnecting other boards, identify its USB serial link with `ls -l /dev/serial/by-id/`. Set `C6_PORT` to that exact link. The following Bash check ties the Espressif USB identity to the selected port. Confirm the physical board is a C6 as other Espressif models can share this ID.
+
+```bash
+check_c6_port() {
+    local props
+    props=$(udevadm info --query=property --name="${C6_PORT:?Set the C6 serial link first}") &&
+        grep -qx 'ID_VENDOR_ID=303a' <<<"$props" &&
+        grep -qx 'ID_MODEL_ID=1001' <<<"$props"
+}
+check_c6_port && ESPFLASH_SKIP_UPDATE_CHECK=true espflash monitor --non-interactive --port "$C6_PORT"
+```
+
+The current default build logs `MODE DIAGNOSTIC LOOPBACK` and `SIGNET-BLE advertising; waiting for client` on boot. Exit the monitor before flashing. Only if replacing firmware is intended, rebuild the default image and flash the checked port, then repeat the [lab check](#lab-check-without-soldering).
+
+```bash
+(cd esp32c6-bridge && cargo build --offline --release --locked) &&
+    check_c6_port &&
+    ESPFLASH_SKIP_UPDATE_CHECK=true espflash flash --non-interactive --chip esp32c6 --port "$C6_PORT" \
+        esp32c6-bridge/target/riscv32imac-unknown-none-elf/release/esp32c6-bridge
+```

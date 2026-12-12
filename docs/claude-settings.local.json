@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "cargo run --quiet --manifest-path /home/epic/Documents/Projects/signet/Cargo.toml -p host-proxy --bin signet-proxy -- hook-claude --db /home/epic/Documents/Projects/signet/signet_audit.db"
+            "command": "cargo run --quiet --manifest-path \"${CLAUDE_PROJECT_DIR}/Cargo.toml\" -p host-proxy --bin signet-proxy -- hook-claude --db \"${CLAUDE_PROJECT_DIR}/signet_audit.db\""
           }
         ]
       }

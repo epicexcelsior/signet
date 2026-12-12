@@ -1,13 +1,21 @@
 #!/usr/bin/env python3
-"""Independent pure-Python cryptographic verifier for Signet (anti-lie proof).
+# /// script
+# requires-python = ">=3.9"
+# dependencies = [
+#     "pycryptodomex==3.23.0",
+#     "ecdsa==0.19.1",
+# ]
+# ///
+"""Independent cryptographic verifier for Signet.
 
 Recomputes every EIP-712 / EIP-3009 Keccak-256 digest, SIGNET_RECEIPT_V1
 canonical receipt digest, SIGNET_AUDIT_V2 SHA-256 hash chain entry, and
-secp256k1 ECDSA verification / public-key recovery purely from raw fields
-using Cryptodome (pycryptodome) and python-ecdsa — zero shared Rust crypto
-code and zero precomputed intermediate digests.
+secp256k1 ECDSA verification / public-key recovery from raw fields using
+PyCryptodomeX and python-ecdsa, independently of the Rust implementation.
 
 Verifies:
+  0. Recorded OpenCode Git approval, including the pinned signer and exact
+     Git action. Run separately with --opencode-receipt [--try-commit SHA].
   1. Golden vectors from crates/signet-proto/tests/golden_vectors.rs plus
      deterministic RFC-6979 secp256k1 recoverable (65-byte r||s||v, low-S)
      and compact (64-byte r||s, low-S) signature roundtrips.
@@ -33,6 +41,7 @@ import sys
 
 sys.dont_write_bytecode = True
 
+import argparse
 import dataclasses
 import datetime
 import hashlib
@@ -56,6 +65,8 @@ from ecdsa.util import sigdecode_string, sigencode_string_canonize
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+OPENCODE_RECEIPT = REPO_ROOT / "docs/evidence/opencode_github_receipt.json"
+GIT_COMMIT = re.compile(r"[0-9a-f]{40}")
 
 # secp256k1 curve parameters from python-ecdsa
 SECP256K1_CURVE = SECP256k1.curve
@@ -90,6 +101,10 @@ ATTACKER_RECIPIENT = bytes.fromhex("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef")
 
 class CryptoVerificationError(Exception):
     """Raised when any cryptographic check or invariant fails."""
+
+
+class ReceiptSignatureMismatch(CryptoVerificationError):
+    """The receipt signature failed verification against the computed digest."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -350,7 +365,7 @@ def verify_compact_low_s_signature(digest: bytes, sig64: bytes, pubkey_sec1: byt
     try:
         vk.verify_digest(sig64, digest, sigdecode=sigdecode_string)
     except BadSignatureError as exc:
-        raise CryptoVerificationError(f"ECDSA verify_digest failed: {exc}") from exc
+        raise ReceiptSignatureMismatch(f"ECDSA verify_digest failed: {exc}") from exc
 
 
 def sign_rfc6979_recoverable_low_s(sk: SigningKey, digest: bytes) -> bytes:
@@ -926,9 +941,17 @@ def git_short_head() -> str:
     return proc.stdout.strip() if proc.returncode == 0 else "unknown"
 
 
-def verify_opencode_receipt() -> None:
+def unique_json_keys(pairs: list[tuple[str, object]]) -> dict:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise CryptoVerificationError(f"duplicate JSON field: {key}")
+        result[key] = value
+    return result
+
+
+def verify_opencode_receipt(fixture: dict, try_commit: Optional[str] = None) -> None:
     """Verify the public hardware receipt without the board, database or credentials."""
-    fixture = json.loads((REPO_ROOT / "docs/evidence/opencode_github_receipt.json").read_text())
     action, row = fixture["host_action"], fixture["signed_receipt"]
     pin = bytes.fromhex("02a96c9621e9b07e640141563e477997edb8d25f6f65a4e968c92b2fb5fcf94a3b")
     assert_eq("hardware signer pin", bytes.fromhex(row["signer_pubkey_hex"]), pin)
@@ -936,68 +959,105 @@ def verify_opencode_receipt() -> None:
     assert_eq("receipt effective tier", row["effective_tier"], "T2")
     assert_eq("Git remote", action["remote"], "https://github.com/epicexcelsior/signet-demo.git")
     assert_eq("Git branch", action["branch"], "main")
-    assert_eq("force push", action["force"], False)
-    if not re.fullmatch(r"[0-9a-f]{40}", action["commit"]):
-        raise CryptoVerificationError("expected a full 40-character Git commit SHA")
+    if action["force"] is not False:
+        raise CryptoVerificationError("expected a non-force Git push")
+    commit = action["commit"]
+    if not isinstance(commit, str) or not GIT_COMMIT.fullmatch(commit):
+        raise CryptoVerificationError("recorded Git commit must be 40 lowercase hex characters")
+    for field in ("protocol_version", "policy_epoch", "cumulative_spent_micro_usdc", "device_ts_ms"):
+        if type(row[field]) is not int:
+            raise CryptoVerificationError(f"receipt {field} must be an integer")
+    if type(row["request_voice_steer"]) is not bool:
+        raise CryptoVerificationError("receipt request_voice_steer must be a boolean")
+    assert_eq("receipt protocol version", row["protocol_version"], 1)
+    assert_eq("Git receipt payment signature", row["eip3009_signature_hex"], None)
 
     def action_digest(commit: str) -> bytes:
-        canonical = json.dumps(["SIGNET_GIT_PUSH_V1", action["remote"], action["branch"],
-                                action["force"], commit], separators=(",", ":"))
+        canonical = json.dumps(
+            ["SIGNET_GIT_PUSH_V1", action["remote"], action["branch"], action["force"], commit],
+            separators=(",", ":"),
+        )
         return keccak256(canonical.encode("utf-8"))
 
     signed_digest = bytes.fromhex(row["signed_digest_hex"])
-    assert_eq("canonical Git action digest", action_digest(action["commit"]), signed_digest)
+    assert_eq("canonical Git action digest", action_digest(commit), signed_digest)
     receipt = ReceiptFields(
-        v=row["protocol_version"], challenge_id=row["challenge_id"],
-        effective_tier=row["effective_tier"], decision=row["decision"],
-        request_voice_steer=row["request_voice_steer"], voice_steer_note=row["voice_steer_note"],
-        signed_digest=signed_digest, eip3009_signature=(
-            bytes.fromhex(row["eip3009_signature_hex"]) if row["eip3009_signature_hex"] else None),
-        policy_epoch=row["policy_epoch"], cumulative_spent_micro_usdc=row["cumulative_spent_micro_usdc"],
+        v=row["protocol_version"],
+        challenge_id=row["challenge_id"],
+        effective_tier=row["effective_tier"],
+        decision=row["decision"],
+        request_voice_steer=row["request_voice_steer"],
+        voice_steer_note=row["voice_steer_note"],
+        signed_digest=signed_digest,
+        eip3009_signature=None,
+        policy_epoch=row["policy_epoch"],
+        cumulative_spent_micro_usdc=row["cumulative_spent_micro_usdc"],
         device_ts_ms=row["device_ts_ms"],
     )
     signature = bytes.fromhex(row["signature_hex"])
     verify_compact_low_s_signature(compute_canonical_receipt_digest(receipt), signature, pin)
-    changed_sha = ("0" if action["commit"][0] != "0" else "1") + action["commit"][1:]
-    changed_receipt = dataclasses.replace(receipt, signed_digest=action_digest(changed_sha))
+
+    changed_commit = ("0" if commit[0] != "0" else "1") + commit[1:]
+    candidate = changed_commit if try_commit is None else try_commit
+    candidate_receipt = dataclasses.replace(receipt, signed_digest=action_digest(candidate))
     try:
-        verify_compact_low_s_signature(compute_canonical_receipt_digest(changed_receipt), signature, pin)
-    except CryptoVerificationError:
-        pass
+        verify_compact_low_s_signature(
+            compute_canonical_receipt_digest(candidate_receipt), signature, pin
+        )
+    except ReceiptSignatureMismatch as exc:
+        if try_commit is not None:
+            raise CryptoVerificationError(f"Git commit {candidate} rejected by receipt signature") from exc
     else:
-        raise CryptoVerificationError("changed Git commit unexpectedly verified")
-    print("\n  --- Recorded physical Git approval ---")
-    print(f"  [PASS] Git commit: {action['commit']}")
-    print("  [PASS] Canonical Git action digest and pinned T2 ALLOW receipt signature")
-    print("  [PASS] Changed commit rejected by receipt signature")
-    print("  Host metadata is not signed directly; the action digest binds its Git fields.")
-    print("  This receipt alone does not establish Kev, sandbox, review, or provider delivery.")
+        if try_commit is None:
+            raise CryptoVerificationError("changed Git commit unexpectedly verified")
+
+    print("\n  Recorded Git approval")
+    print(f"  [PASS] T2 ALLOW for {commit} to {action['remote']} on {action['branch']} (force=false)")
+    print(f"  [PASS] Receipt signature matches pinned signer {pin.hex()}")
+    if try_commit is None:
+        print(f"  [PASS] Changed commit {candidate} rejected by receipt signature")
+    else:
+        print(f"  [PASS] Supplied commit {candidate} verified by receipt signature")
+    print("  The signed action digest binds the remote, branch, force flag, and commit.")
+    print("  Kev advice, sandbox isolation, physical review, and GitHub delivery require separate evidence.")
 
 
 def main() -> int:
-    now_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    print("=" * 78)
-    print("SIGNET INDEPENDENT CRYPTOGRAPHIC VERIFIER (PURE PYTHON ANTI-LIE PROOF)")
-    print("=" * 78)
-    print(f"  Command         : python3 -B scripts/verify_crypto_independent.py {' '.join(sys.argv[1:])}".rstrip())
-    print(f"  Timestamp (UTC) : {now_utc}")
-    print(f"  Git HEAD        : {git_short_head()}")
-    print(f"  Python          : {platform.python_version()}")
-    print(f"  Cryptodome      : {Cryptodome.__version__}")
-    print(f"  ecdsa           : {ecdsa.__version__}")
+    parser = argparse.ArgumentParser(
+        description="Verify Signet signatures independently of the Rust implementation.",
+        allow_abbrev=False,
+    )
+    parser.add_argument("--opencode-receipt", action="store_true", help="verify only the recorded Git approval")
+    parser.add_argument("--try-commit", metavar="SHA", help="verify a candidate commit against the receipt signature")
+    args = parser.parse_args()
+    if args.try_commit is not None:
+        if not args.opencode_receipt:
+            parser.error("--try-commit requires --opencode-receipt")
+        if not GIT_COMMIT.fullmatch(args.try_commit):
+            parser.error("--try-commit requires a commit SHA of 40 lowercase hex characters")
+
+    if not args.opencode_receipt:
+        now_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        print("=" * 78)
+        print("SIGNET INDEPENDENT CRYPTOGRAPHIC VERIFIER")
+        print("=" * 78)
+        print(f"  Timestamp (UTC) : {now_utc}")
+        print(f"  Git HEAD        : {git_short_head()}")
+        print(f"  Python          : {platform.python_version()}")
+        print(f"  Cryptodome      : {Cryptodome.__version__}")
+        print(f"  ecdsa           : {ecdsa.__version__}")
 
     try:
-        if sys.argv[1:] not in ([], ["--opencode-receipt"]):
-            raise CryptoVerificationError("usage: verify_crypto_independent.py [--opencode-receipt]")
-        verify_opencode_receipt()
-        if not sys.argv[1:]:
+        fixture = json.loads(
+            OPENCODE_RECEIPT.read_text(encoding="utf-8"), object_pairs_hook=unique_json_keys
+        )
+        verify_opencode_receipt(fixture, args.try_commit)
+        if not args.opencode_receipt:
             verify_golden_vectors()
             intent1, receipt1, eip_sig, rec_sig, pubkey = verify_live_signet_proxy()
             verify_negative_break_it_tests(intent1, receipt1, eip_sig, rec_sig, pubkey)
     except Exception as exc:
-        print("\n" + "!" * 78)
-        print(f"VERIFICATION FAILED: {exc}")
-        print("!" * 78)
+        print(f"\nVERIFICATION FAILED: {exc}", file=sys.stderr)
         return 1
 
     print("\n" + "=" * 78)

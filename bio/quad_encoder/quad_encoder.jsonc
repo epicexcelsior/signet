@@ -6,8 +6,9 @@
 //
 // Stimulus sequence:
 //   1) Idle at (A=0, B=0)
-//   2) CW Detent #1 with realistic contact-bounce glitches on B and A -> expect FIFO0 = +1 (0x00000001)
-//   3) Pure noise/glitch burst (1-sample spikes on A and B) -> expect NO output
+//   2) CW Detent #1 with contact bounce. A short pulse on the last edge must
+//      leave FIFO0 empty until the final phase settles -> then FIFO0 = +1.
+//   3) Pure noise/glitch burst (70-cycle pulses on A and B) -> expect NO output
 //   4) CW Detent #2 (clean 00 -> 01 -> 11 -> 10 -> 00) -> expect FIFO0 = +1 (0x00000001)
 //   5) CCW Detent #1 with contact bounce (00 -> 10 -> 11 -> 01 -> 00) -> expect FIFO0 = -1 (0xffffffff)
 //   6) Debounced 2-bit jumps (00 -> 01 -> 11 -> 00 -> 01 -> 11 -> 00) -> expect NO output
@@ -58,10 +59,14 @@
         { "cycle": 5000,  "pin": 25, "value": 0 },
         { "cycle": 5070,  "pin": 25, "value": 1 },
         { "cycle": 5140,  "pin": 25, "value": 0 },
-        // A falls (10 -> 00) -> completes CW Detent #1 (+1)
+        // A briefly falls after three valid steps. Accepting this pulse
+        // would write +1 early, even though a final drain still reads +1.
+        { "cycle": 6000,  "pin": 26, "value": 0 },
+        { "cycle": 6070,  "pin": 26, "value": 1 },
+        // A settles low (10 -> 00) -> completes CW Detent #1 (+1)
         { "cycle": 6500,  "pin": 26, "value": 0 },
 
-        // --- Glitch burst (short 70-cycle / 1-sample spikes; must be rejected!) ---
+        // --- Glitch burst (70-cycle pulses; must be rejected) ---
         { "cycle": 8500,  "pin": 26, "value": 1 },
         { "cycle": 8570,  "pin": 26, "value": 0 },
         { "cycle": 8900,  "pin": 25, "value": 1 },

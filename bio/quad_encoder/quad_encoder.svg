@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1136" height="565" viewBox="0 0 1136 565"
+ role="img" aria-labelledby="title desc">
+<title id="title">Signet quadrature decoder running on simulated Baochip-1x BIO Core 0</title>
+<desc id="desc">GPIO A and B produce three FIFO0 writes: twice clockwise and once counterclockwise.
+Four-sample debounce lets the first clockwise detent settle before writing +1.
+With one sample the same input triggers +1 prematurely. The noise burst and two-bit jumps produce no writes.</desc>
+<style>
+  text { font: 14px system-ui,sans-serif; fill: #dfe9f5 }
+  .title { font-size: 30px; font-weight: 700; fill: #f5f9ff }
+  .meta { font-size: 13px; fill: #a9bdd3 }
+  .section { font-size: 17px; font-weight: 650; fill: #f5f9ff }
+  .phase { font-size: 13px; fill: #becce0 }
+  .tick { font: 12px ui-monospace,monospace; fill: #a9bdd3 }
+  .a { fill: #a6b8ff; color: #a6b8ff }
+  .b { fill: #ffcf88; color: #ffcf88 }
+  .good { fill: #7ae8c2; color: #7ae8c2 }
+  .early { fill: #ffb2a5; color: #ffb2a5 }
+  .wave,.marker { fill: none; stroke: currentColor; stroke-width: 2 }
+  .grid { fill: none; stroke: #253a54 }
+</style>
+<rect width="1136" height="565" rx="16" fill="#0c1728"/>
+<rect x="20" y="104" width="1096" height="222" rx="10" fill="#132239"/>
+<rect x="20" y="339" width="1096" height="204" rx="10" fill="#132239"/>
+<text x="32.00" y="30" class="meta" text-anchor="start">BAOCHIP-1X BIO CORE 0  /  RTL SIMULATION</text>
+<text x="32.00" y="62" class="title" text-anchor="start">Four valid edges become one detent</text>
+<text x="32.00" y="86" class="label" text-anchor="start">Checked-in Dabao firmware · 700 MHz fabric · 10 MHz sample quantum · 4 consecutive samples</text>
+<rect x="182.00" y="129" width="213.34" height="26" fill="#1c304a" stroke="#132239"/>
+<text x="288.67" y="147" class="phase" text-anchor="middle">Clockwise with bounce</text>
+<rect x="395.34" y="129" width="65.09" height="26" fill="#1c304a" stroke="#132239"/>
+<text x="427.89" y="147" class="phase" text-anchor="middle">Noise</text>
+<rect x="460.43" y="129" width="173.57" height="26" fill="#1c304a" stroke="#132239"/>
+<text x="547.22" y="147" class="phase" text-anchor="middle">Clean clockwise</text>
+<rect x="634.00" y="129" width="195.26" height="26" fill="#1c304a" stroke="#132239"/>
+<text x="731.63" y="147" class="phase" text-anchor="middle">Counterclockwise</text>
+<rect x="829.26" y="129" width="256.74" height="26" fill="#1c304a" stroke="#132239"/>
+<text x="957.63" y="147" class="phase" text-anchor="middle">Two illegal 11 → 00 jumps</text>
+<path d="M182.00 156V276" class="grid"/>
+<text x="182.00" y="293" class="tick" text-anchor="middle">8</text>
+<path d="M272.40 156V276" class="grid"/>
+<text x="272.40" y="293" class="tick" text-anchor="middle">13</text>
+<path d="M362.80 156V276" class="grid"/>
+<text x="362.80" y="293" class="tick" text-anchor="middle">18</text>
+<path d="M453.20 156V276" class="grid"/>
+<text x="453.20" y="293" class="tick" text-anchor="middle">23</text>
+<path d="M543.60 156V276" class="grid"/>
+<text x="543.60" y="293" class="tick" text-anchor="middle">28</text>
+<path d="M634.00 156V276" class="grid"/>
+<text x="634.00" y="293" class="tick" text-anchor="middle">33</text>
+<path d="M724.40 156V276" class="grid"/>
+<text x="724.40" y="293" class="tick" text-anchor="middle">38</text>
+<path d="M814.80 156V276" class="grid"/>
+<text x="814.80" y="293" class="tick" text-anchor="middle">43</text>
+<path d="M905.20 156V276" class="grid"/>
+<text x="905.20" y="293" class="tick" text-anchor="middle">48</text>
+<path d="M995.60 156V276" class="grid"/>
+<text x="995.60" y="293" class="tick" text-anchor="middle">53</text>
+<path d="M1086.00 156V276" class="grid"/>
+<text x="1086.00" y="293" class="tick" text-anchor="middle">58 µs</text>
+<text x="37.00" y="187" class="a" text-anchor="start">ENC A  ·  BIO26</text>
+<text x="37.00" y="227" class="b" text-anchor="start">ENC B  ·  BIO25</text>
+<text x="37.00" y="268" class="good" text-anchor="start">RX FIFO0 push</text>
+<path d="M182.00 192H269.63V170H337.48V192H339.29V170H350.39V192H403.68V170H405.49V192H424.34V170H426.14V192H510.26V170H589.37V192H657.22V170H659.02V192H660.83V170H736.32V192H883.28V170H923.66V192H1002.77V170H1043.15V192H1086.00" class="a wave"/>
+<path d="M182.00 232H230.91V210H232.97V232H235.04V210H310.01V232H311.82V210H313.63V232H414.01V210H415.82V232H424.34V210H426.14V232H469.88V210H550.64V232H695.94V210H776.70V232H842.90V210H923.66V232H962.39V210H1043.15V232H1086.00" class="b wave"/>
+<path d="M182 264H1086" class="grid"/>
+<path d="M359.64 264v-12" class="good marker"/>
+<circle cx="359.64" cy="252" r="4" class="good dot"/>
+<text x="368.64" y="256" class="good" text-anchor="start">+1  ·  17.83 µs</text>
+<path d="M600.00 264v-12" class="good marker"/>
+<circle cx="600.00" cy="252" r="4" class="good dot"/>
+<text x="609.00" y="256" class="good" text-anchor="start">+1  ·  31.12 µs</text>
+<path d="M786.02 264v-12" class="good marker"/>
+<circle cx="786.02" cy="252" r="4" class="good dot"/>
+<text x="795.02" y="256" class="good" text-anchor="start">−1  ·  41.41 µs</text>
+<text x="37.00" y="311" class="meta" text-anchor="start">The noise burst and the two illegal jumps produce zero FIFO0 writes.</text>
+<text x="37.00" y="367" class="section" text-anchor="start">A closer look at the first clockwise detent</text>
+<text x="37.00" y="390" class="meta" text-anchor="start">Only the debounce threshold changes between runs. Both host drains read +1, +1, −1.</text>
+<path d="M182.00 412V514" class="grid"/>
+<text x="182.00" y="531" class="tick" text-anchor="middle">16.4</text>
+<path d="M332.67 412V514" class="grid"/>
+<text x="332.67" y="531" class="tick" text-anchor="middle">16.7</text>
+<path d="M483.33 412V514" class="grid"/>
+<text x="483.33" y="531" class="tick" text-anchor="middle">17</text>
+<path d="M634.00 412V514" class="grid"/>
+<text x="634.00" y="531" class="tick" text-anchor="middle">17.3</text>
+<path d="M784.67 412V514" class="grid"/>
+<text x="784.67" y="531" class="tick" text-anchor="middle">17.6</text>
+<path d="M935.33 412V514" class="grid"/>
+<text x="935.33" y="531" class="tick" text-anchor="middle">17.9</text>
+<path d="M1086.00 412V514" class="grid"/>
+<text x="1086.00" y="531" class="tick" text-anchor="middle">18.2 µs</text>
+<rect x="282.34" y="413" width="50.20" height="33" fill="#47384d"/>
+<text x="307.44" y="409" class="phase" text-anchor="middle">100 ns pulse</text>
+<text x="640.92" y="409" class="phase" text-anchor="middle">Final edge</text>
+<path d="M640.92 413V508" class="grid" stroke-dasharray="3 3"/>
+<text x="37.00" y="438" class="a" text-anchor="start">ENC A  ·  BIO26</text>
+<text x="37.00" y="471" class="good" text-anchor="start">4 samples</text>
+<text x="37.00" y="500" class="early" text-anchor="start">1 sample</text>
+<path d="M182.00 422H282.34V442H332.54V422H640.92V442H1086.00" class="a wave"/>
+<path d="M182 467H1086M182 496H1086" class="grid"/>
+<path d="M897.67 467v-12" class="good marker"/>
+<circle cx="897.67" cy="455" r="4" class="good dot"/>
+<text x="906.67" y="459" class="good" text-anchor="start">+1  ·  17.83 µs</text>
+<path d="M392.78 496v-12" class="early marker"/>
+<circle cx="392.78" cy="484" r="4" class="early dot"/>
+<text x="401.78" y="488" class="early" text-anchor="start">+1  ·  16.82 µs</text>
+</svg>

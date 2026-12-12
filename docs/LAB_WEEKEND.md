@@ -4,9 +4,9 @@ Use the working USB breadboard and the recorded approval and STOP evidence for C
 
 ## Desk review
 
-1. Watch the local `Signet-physical-proof.mp4` at phone size. Check that the December 11 camera take, the December 12 OpenCode approval and the separate STOP test read as three distinct sequences. The same folder contains `Edit-notes.md` with timestamps and source details. [Film checks](LAB_LOG.md#december-12-desk-submission-checks)
+1. Watch the local 2:16.5 `Signet-submission.mp4` at phone size. Check that the December 11 camera take, the December 12 OpenCode approval and the separate STOP test read as three distinct sequences. The 39.5-second `Signet-physical-proof.mp4` is a supplemental teaser. [Film checks](LAB_LOG.md#december-12-desk-submission-checks)
 2. Review the candidate source package with the recorded approval verifier and the BIO waveform. Check that the source package has the build instructions and passes the secret audit. [Approval proof](DEMO.md) · [BIO reproduction](../bio/quad_encoder/README.md) · [Secret audit](SECRET_AUDIT.md)
-3. Get explicit approval for the final repository, video and submission before releasing them.
+3. Review the local form draft in `Submission.md`. Get explicit approval for the final repository, video and submission before releasing them.
 
 ## Deferred hardware work
 

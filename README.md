@@ -45,7 +45,9 @@ cargo build --release --locked -p host-proxy --bin signet-proxy
 ./scripts/signet-demo.sh --sim
 ```
 
-Open `http://127.0.0.1:8787` and select **Push GitHub**. Turn the on-screen dial through the review and select **HOLD OK**. The simulator signs its own receipt and writes to a disposable local Git remote. Select **1-Byte Tamper Check** to see the edited audit copy fail verification.
+Open `http://127.0.0.1:8787` and select **Push GitHub**. Click the clockwise arrow beside the dial until the OLED shows the last review page, then select **HOLD OK**. The simulator signs its own receipt and updates the `signet-demo` branch of a disposable local Git remote. Select **1-Byte Tamper Check** to see `Tamper rejected · original intact`.
+
+If port 8787 is busy, start the simulator on a free port and open the printed URL. [Free-port command](docs/SANDBOX_GATEWAYS.md#mission-control-dashboard)
 
 If port 8787 is in use, assign a free port and open the URL printed by the server.
 

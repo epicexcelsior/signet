@@ -4,11 +4,13 @@ On December 12 (CET), OpenCode read Issue #1 inside a Linux sandbox and prepared
 
 Verify the receipt from the checkout with `uv run --script scripts/verify_crypto_independent.py --opencode-receipt`. Use `--try-commit` to test the one-character change in the README. The signature binds the remote, branch, force flag and commit. The recorded run and independent GitHub read provide the review and delivery evidence. [Verification commands](../README.md#verify-the-recorded-approval-without-a-board)
 
-## 39.5-second physical proof cut
+## Submission film
 
-`Signet-physical-proof.mp4` opens with December 11 camera footage of a separate dashboard-triggered T2 push. It shows the wired prototype, dial, OLED review and held OK. The December 12 OpenCode approval and separate local STOP test are shown through captured USB OLED telemetry and host observations. [December 11 review still](hardware_photos/review.jpg) · [December 11 GitHub commit](https://github.com/epicexcelsior/signet-demo/commit/aa0bf3c9c383e2958914e40ec55812ea5d1b1722)
+The local `Signet-submission.mp4` runs 2:16.5. Its first 13 seconds show a December 11 dashboard-triggered T2 push through physical OK hold and OLED APPROVED. A 3.5-second title identifies the separate December 12 OpenCode run. The last two minutes present that approval and the separate local STOP test using captured USB OLED telemetry and host observations. [December 11 review still](hardware_photos/review.jpg) · [December 11 GitHub commit](https://github.com/epicexcelsior/signet-demo/commit/aa0bf3c9c383e2958914e40ec55812ea5d1b1722)
 
-## Produced 2:12 cut
+The 39.5-second `Signet-physical-proof.mp4` is a supplemental teaser. Local `Edit-notes.md` records source intervals and export checks. [Desk review](LAB_WEEKEND.md#desk-review)
+
+## Source telemetry cut
 
 `Signet.mp4` follows the December 12 OpenCode approval and a separate physical STOP test against a local scratch remote. The OLED playback decodes the captured 128 × 64 framebuffer bytes in SSD1309 page order. The review and STOP excerpts play at recorded speed. The STOP excerpt holds its final captured frame while the unchanged branch is shown.
 

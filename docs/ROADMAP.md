@@ -4,11 +4,11 @@ Make one physical control useful for real agent actions, then study whether peop
 
 ## Now · CrossBar Hackathon
 
-Submit by **Tuesday, December 15, 2026 at 21:00 ET** (**Wednesday, December 16 at 03:00 CET**). The form asks for a public source repository, a board demo video and build/run instructions. CrossBar asks shortlisted teams about a ten-minute call and availability on December 16–17. Winners are announced December 18. [Event](https://crossbar-inc.com/pages/dabao-hackathon) · [Submission form](https://crossbar-inc.com/pages/dabao-submit)
+Submit by **Tuesday, December 15, 2026 at 21:00 ET** (**Wednesday, December 16 at 03:00 CET**). The form asks for a public source repository, a 2–3 minute board demo video and build/run instructions. CrossBar asks shortlisted teams about a ten-minute call and availability on December 16–17. Winners are announced December 18. [Event](https://crossbar-inc.com/pages/dabao-hackathon) · [Submission form](https://crossbar-inc.com/pages/dabao-submit)
 
 **Completed — December 12, 2026:** one continuous sandboxed OpenCode → local Kev → physical Dabao T2 ALLOW → live GitHub push, with the exact commit independently verified. The [public signed receipt](evidence/opencode_github_receipt.json) can be checked offline; the [recorded demo](DEMO.md) replays the captured hardware telemetry. The later webhook request was blocked by missing configuration. [Exact GitHub commit](https://github.com/epicexcelsior/signet-demo/commit/5bc8aebf7274a38911f44124d1f818fb3616d2ae)
 
-1. Review the local 39.5-second submission cut and candidate source package from the wired prototype. Proceed with publication and submission only after explicit approval. [Review card](LAB_WEEKEND.md) · [Secret audit](SECRET_AUDIT.md)
+1. Review the local 2:16.5 submission film and candidate source package from the wired prototype. Keep the 39.5-second teaser as supplemental material. Proceed with publication and submission only after explicit approval. [Review card](LAB_WEEKEND.md) · [Secret audit](SECRET_AUDIT.md)
 2. When lab access resumes, verify denial to a distinct Xous caller on an identified matched image pair. Repeat the USB checks after any firmware update. [Next physical evidence](LAB_LOG.md#next-physical-evidence) · [Paired-image procedure](../scripts/patches/README.md)
 
 The submission uses the breadboard proof. Enclosure measurements, printing and perfboard transfer can resume as separate lab work. [Deferred hardware work](LAB_WEEKEND.md#deferred-hardware-work)

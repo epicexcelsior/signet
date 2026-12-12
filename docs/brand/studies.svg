@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720">
+<rect width="1200" height="720" fill="#FAF7EF"/>
+<text x="52" y="54" font-family="Lato" font-size="15" letter-spacing="3" fill="#19191B">SIGNET    /    IDENTITY STUDIES</text>
+<text x="1032" y="54" font-family="Lato" font-size="15" letter-spacing="2" fill="#19191B">01   —   03</text>
+<path stroke="#BBB6AE" d="M52 82H1148M52 472H1148M416 110V442M784 110V442"/>
+<text x="52" y="141" font-family="Lato" font-size="20" letter-spacing="0" fill="#19191B">01     Crown</text>
+<g transform="translate(140 197) scale(2.5)">
+<path fill="#9C2434" fill-rule="evenodd" d="M12 4H26V15H38V4H52L62 22L54 44Q46 60 32 60Q18 60 10 44L2 22ZM32 28A12 12 0 1 0 32 52A12 12 0 1 0 32 28Z"/>
+</g>
+<g transform="translate(156 398.0) scale(0.25)">
+<path fill="#19191B" fill-rule="evenodd" d="M12 4H26V15H38V4H52L62 22L54 44Q46 60 32 60Q18 60 10 44L2 22ZM32 28A12 12 0 1 0 32 52A12 12 0 1 0 32 28Z"/>
+</g>
+<g transform="translate(204 394.0) scale(0.375)">
+<path fill="#19191B" fill-rule="evenodd" d="M12 4H26V15H38V4H52L62 22L54 44Q46 60 32 60Q18 60 10 44L2 22ZM32 28A12 12 0 1 0 32 52A12 12 0 1 0 32 28Z"/>
+</g>
+<g transform="translate(252 390.0) scale(0.5)">
+<path fill="#19191B" fill-rule="evenodd" d="M12 4H26V15H38V4H52L62 22L54 44Q46 60 32 60Q18 60 10 44L2 22ZM32 28A12 12 0 1 0 32 52A12 12 0 1 0 32 28Z"/>
+</g>
+<text x="420" y="141" font-family="Lato" font-size="20" letter-spacing="0" fill="#19191B">02     Cut</text>
+<g transform="translate(508 197) scale(2.5)">
+<path fill="#19191B" fill-rule="evenodd" d="M4 14L14 4H60V18H20V25H50L60 35V50L50 60H4V46H44V39H14L4 29Z"/>
+</g>
+<g transform="translate(524 398.0) scale(0.25)">
+<path fill="#19191B" fill-rule="evenodd" d="M4 14L14 4H60V18H20V25H50L60 35V50L50 60H4V46H44V39H14L4 29Z"/>
+</g>
+<g transform="translate(572 394.0) scale(0.375)">
+<path fill="#19191B" fill-rule="evenodd" d="M4 14L14 4H60V18H20V25H50L60 35V50L50 60H4V46H44V39H14L4 29Z"/>
+</g>
+<g transform="translate(620 390.0) scale(0.5)">
+<path fill="#19191B" fill-rule="evenodd" d="M4 14L14 4H60V18H20V25H50L60 35V50L50 60H4V46H44V39H14L4 29Z"/>
+</g>
+<text x="788" y="141" font-family="Lato" font-size="20" letter-spacing="0" fill="#19191B">03     Press</text>
+<g transform="translate(876 197) scale(2.5)">
+<path fill="#19191B" fill-rule="evenodd" d="M14 4H50V14H39V28L58 42V49H6V42L25 28V14H14ZM6 54H58V61H6Z"/>
+</g>
+<g transform="translate(892 398.0) scale(0.25)">
+<path fill="#19191B" fill-rule="evenodd" d="M14 4H50V14H39V28L58 42V49H6V42L25 28V14H14ZM6 54H58V61H6Z"/>
+</g>
+<g transform="translate(940 394.0) scale(0.375)">
+<path fill="#19191B" fill-rule="evenodd" d="M14 4H50V14H39V28L58 42V49H6V42L25 28V14H14ZM6 54H58V61H6Z"/>
+</g>
+<g transform="translate(988 390.0) scale(0.5)">
+<path fill="#19191B" fill-rule="evenodd" d="M14 4H50V14H39V28L58 42V49H6V42L25 28V14H14ZM6 54H58V61H6Z"/>
+</g>
+<g transform="translate(52 547) scale(1.48)">
+<path fill="#9C2434" fill-rule="evenodd" d="M12 4H26V15H38V4H52L62 22L54 44Q46 60 32 60Q18 60 10 44L2 22ZM32 28A12 12 0 1 0 32 52A12 12 0 1 0 32 28Z"/>
+<text x="85" y="53" font-family="Nimbus Roman, Times New Roman, serif" font-size="60" letter-spacing="3" fill="#19191B">SIGNET</text>
+</g>
+<text x="652" y="572" font-family="Nimbus Roman, Times New Roman, serif" font-size="39" letter-spacing="0" fill="#19191B">The agent proposes.</text>
+<text x="652" y="621" font-family="Nimbus Roman, Times New Roman, serif" font-size="39" letter-spacing="0" fill="#19191B">You decide what ships.</text>
+</svg>

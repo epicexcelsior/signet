@@ -4,6 +4,8 @@ Signet is a physical approval firewall for sandboxed AI agents. The agent has no
 
 ## Active Stage Gate
 
+[December 12–14 bench card](LAB_WEEKEND.md) · [Preparation evidence](LAB_LOG.md#december-12-lab-preparation). Keep the wired image stable through the carrier transfer. Test the loose controls at lid thickness first and leave the C6 disconnected.
+
 **LIVE ON SILICON / EXTERNALLY VERIFIED · December 12.** OpenCode in bubblewrap → local Kev advice → physical Dabao T2 approval → exact GitHub commit → verified audit. The next bench gate is a distinct-caller keystore test on an identified image pair. [Live run](LAB_LOG.md#december-12-live-opencode-push) · [Demo](DEMO.md) · [Reproduce](SANDBOX_GATEWAYS.md#prove-one-agent-push)
 
 | State | Evidence |

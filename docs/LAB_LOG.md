@@ -50,3 +50,13 @@ The [local rehearsal](SANDBOX_GATEWAYS.md#rehearse-locally-with-physical-review)
 ## Next physical evidence
 
 **PENDING ON SILICON.** Confirm matched-image boot and denial to a distinct Xous caller, then retest the wired assembly after transfer to perfboard. [Acceptance procedure](SANDBOX_GATEWAYS.md#saturday-silicon-check)
+
+## December 12 lab preparation
+
+**COMPILED / SIMULATED.** [Bench card](LAB_WEEKEND.md) for the socketed transfer. No device writes or new external actions.
+
+- `CARGO_NET_OFFLINE=true ./scripts/check_all.sh` exited 0, including 165 Rust tests, five demo verifier tests, formatting, Clippy, simulated approvals, rejection and tamper checks. `cargo test --locked -p host-proxy --test end_to_end` passed 30 tests (exit 0, also included in the workspace total). `python3 -B scripts/verify_crypto_independent.py --opencode-receipt` verified the recorded approval and rejected a different commit (exit 0).
+- The [C6 offline commands](../esp32c6-bridge/README.md) built both locked firmware variants and passed nine framing tests (exit 0). The scanner regression command exited 1 before the fix and 0 after (two tests). A name arriving before the service UUID now leaves discovery active. `cargo test --offline -p host-proxy --locked ble_transport::tests` passed seven tests (exit 0).
+- [OpenSCAD exports and dimensions](../cad/VALIDATION.md#2026-12-12--control-coupon) passed (exit 0). Python CSV comparison of the two mirrored header maps against `_refs/dabao/docs/pinout/pins.csv` matched all 64 entries (exit 0). Rendered the [identity studies](brand/studies.svg) with CairoSVG and inspected all three marks.
+
+**PENDING ON SILICON.** Distinct-caller keystore rejection, printed fit, carrier continuity, post-transfer USB controls and STOP, and a fresh standalone C6 check. No Dabao radio link exists.

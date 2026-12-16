@@ -6,7 +6,7 @@
 
 **The sandboxed agent can prepare a commit. For this push, Signet’s trusted gateway waits for approval on a CrossBar Dabao.** The gateway keeps protected credentials outside the sandbox. For a T2 Git push, turn the dial through every OLED page and hold OK. Review shows the repository, branch and exact commit. Press DENY to reject the request or flip STOP to cancel a pending review.
 
-[Read the demo walkthrough](docs/DEMO.md) · [Simulator quickstart](#quickstart-with-the-simulator) · [Offline receipt check](#verify-the-recorded-approval-without-a-board)
+**[Watch the 5-minute Demo Video](https://youtu.be/JGYX1iAIPYE)** · [Read the demo walkthrough](docs/DEMO.md) · [Simulator quickstart](#quickstart-with-the-simulator) · [Offline receipt check](#verify-the-recorded-approval-without-a-board)
 
 <table>
   <tr>

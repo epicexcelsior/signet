@@ -8,6 +8,12 @@
 
 **[Watch the 5-minute Demo Video](https://youtu.be/JGYX1iAIPYE)** · [Read the demo walkthrough](docs/DEMO.md) · [Simulator quickstart](#quickstart-with-the-simulator) · [Offline receipt check](#verify-the-recorded-approval-without-a-board)
 
+<p>
+  <a href="https://youtu.be/JGYX1iAIPYE">
+    <img src="docs/images/demo_video_cover.jpg" width="760" alt="Watch the 5-minute Signet live hardware demo on YouTube — GitHub push, red STOP kill switch, Solana Devnet, live webhook, and Baochip-1x deep dive">
+  </a>
+</p>
+
 <table>
   <tr>
     <td width="48%" valign="top">

@@ -4,27 +4,33 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Signet Mission Control</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='22' fill='%23221E22'/%3E%3Cpath fill='%23F4F0EA' transform='translate(7 0)' d='M 103 8 C 94 23 82 27 66 24 C 49 21 39 25 39 33 C 40 44 57 46 75 54 C 92 61 102 73 100 88 C 97 110 69 122 44 113 C 32 109 22 112 12 119 C 21 103 32 99 47 101 C 66 104 80 99 80 90 C 79 80 62 75 44 68 C 24 60 15 49 18 35 C 21 13 49 4 72 12 C 83 16 93 15 103 8 Z'/%3E%3C/svg%3E">
 <style>
 :root {
   color-scheme: light;
-  --shell: #d8dfd8;
-  --panel: #e6ece6;
-  --inset: #cfd7cf;
-  --ink: #161d19;
-  --muted: #526057;
+  --shell: #eae4db;
+  --panel: #f4f0ea;
+  --inset: #e2dbd0;
+  --paper: #faf7ef;
+  --ink: #221e22;
+  --muted: #5f585a;
+  --border: #b2a89c;
+  --accent: #692933;
   --green: #167653;
-  --red: #a42e26;
-  font: 14px/1.5 "Courier New",ui-monospace,monospace;
+  --red: #9c2434;
+  --font-display: "Liberation Serif", "Nimbus Roman", Georgia, "Times New Roman", serif;
+  --font-sans: Lato, system-ui, -apple-system, sans-serif;
+  font: 16px/1.45 "Courier New",ui-monospace,monospace;
   color: var(--ink);
   background: var(--shell);
 }
 * { box-sizing: border-box; }
 body {
   margin: 0;
-  background: linear-gradient(90deg,#ffffff18 1px,transparent 1px),linear-gradient(#ffffff18 1px,transparent 1px),var(--shell);
+  background: linear-gradient(90deg,#ffffff24 1px,transparent 1px),linear-gradient(#ffffff24 1px,transparent 1px),var(--shell);
   background-size: 4px 4px;
 }
-button,input { font: inherit; min-width: 0; }
+button,input,textarea { font: inherit; min-width: 0; }
 button {
   border: 2px solid var(--ink);
   border-radius: 5px;
@@ -37,37 +43,37 @@ button {
   cursor: pointer;
   touch-action: manipulation;
 }
-button:hover:not(:disabled) { background: #f5faf2; }
+button:hover:not(:disabled) { background: var(--paper); }
 button:active:not(:disabled) { transform: translateY(3px); box-shadow: inset 1px 1px 0 #fff; }
 button:disabled { opacity: .58; cursor: default; }
-button:focus-visible,input:focus-visible,summary:focus-visible,a:focus-visible {
-  outline: 3px solid var(--green);
+button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible,a:focus-visible {
+  outline: 3px solid var(--accent);
   outline-offset: 3px;
 }
-input {
+input,textarea {
   width: 100%;
   border: 2px solid var(--ink);
   border-radius: 4px;
   padding: 9px;
-  background: #f0f4ed;
+  background: var(--paper);
   color: var(--ink);
 }
 p,h1,h2,h3 { margin: 0; }
-h2 { font-size: 19px; letter-spacing: -.5px; }
-h3 { font-size: 15px; }
-a { color: #145c44; text-underline-offset: 3px; overflow-wrap: anywhere; }
+h2 { font-family: var(--font-display); font-size: 25px; letter-spacing: -.2px; line-height: 1.2; }
+h3 { font-size: 17px; }
+a { color: var(--accent); text-underline-offset: 3px; overflow-wrap: anywhere; }
 pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 small,.muted { color: var(--muted); }
 [hidden] { display: none!important; }
-.technical { font-size: 13px; overflow-wrap: anywhere; }
+.technical { font-size: 15px; overflow-wrap: anywhere; }
 .badge {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  border: 1px solid #8e9d90;
+  border: 1px solid var(--border);
   border-radius: 4px;
   padding: 4px 7px;
-  font-size: 13px;
+  font-size: 15px;
   font-weight: bold;
   white-space: nowrap;
 }
@@ -77,20 +83,30 @@ header {
   min-height: 74px;
   display: flex;
   align-items: center;
-  gap: 24px;
-  padding: 16px 30px;
+  gap: 18px;
+  flex-wrap: wrap;
+  padding: 14px 26px;
+  border-top: 3px solid var(--accent);
   border-bottom: 2px solid var(--ink);
-  box-shadow: 0 2px 0 #b6c0b6;
+  box-shadow: 0 2px 0 #cfc7bb;
   background: var(--panel);
 }
-.brand { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: bold; letter-spacing: -.5px; }
-.brand svg { width: 27px; height: 27px; }
-.connection,.bezel-actions { display: flex; align-items: center; gap: 8px; }
+.brand { display: flex; align-items: center; gap: 10px; color: var(--ink); }
+.brand svg { display: block; height: 26px; width: auto; }
+.connection,.bezel-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .led:before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #b6812c; }
 .led[data-link="usb"]:before { background: var(--green); }
 .led[data-link="offline"]:before { background: var(--red); }
+#kev-health-badge { color: var(--muted); border-radius: 20px; padding-inline: 10px; }
+#kev-health-badge:before { background: currentColor; }
+#kev-health-badge[data-status="online"] { color: #145c44; background: #dcecdf; border-color: #9eb9a3; }
+#kev-health-badge[data-status="starting"] { color: #86500c; }
+@media (prefers-reduced-motion:no-preference) {
+  #kev-health-badge[data-status="starting"]:before { animation: checking 1.4s ease-in-out infinite alternate; }
+  @keyframes checking { to { opacity: .35; } }
+}
 .bezel-actions { margin-left: auto; }
-.bezel-actions button { min-height: 40px; padding: 7px 10px; font-size: 13px; }
+.bezel-actions button { min-height: 40px; padding: 7px 10px; font-size: 14px; }
 main { max-width: 1530px; margin: auto; padding: 30px 30px 20px; }
 .flow {
   display: grid;
@@ -99,11 +115,11 @@ main { max-width: 1530px; margin: auto; padding: 30px 30px 20px; }
   margin: 0 0 18px;
 }
 .flow-step { display: flex; align-items: center; gap: 9px; }
-.flow-step:before { content: ""; width: 8px; height: 8px; border: 2px solid #849287; border-radius: 50%; }
+.flow-step:before { content: ""; width: 8px; height: 8px; border: 2px solid #998f84; border-radius: 50%; }
 .flow-step[data-state="active"]:before { border-color: var(--ink); background: #ffbe57; }
 .flow-step[data-state="pass"]:before { border-color: var(--green); background: var(--green); }
 .flow-step[data-state="blocked"]:before { border-color: var(--red); background: var(--red); }
-.flow-pipe { position: relative; height: 24px; margin: 0 10px; color: #87988a; }
+.flow-pipe { position: relative; height: 24px; margin: 0 10px; color: #9c9287; }
 .flow-pipe:before { content: ""; position: absolute; top: 11px; left: -9px; right: -5px; height: 3px; background: currentColor; }
 .flow-pipe:after { content: ""; position: absolute; right: -8px; top: 7px; width: 9px; height: 9px; border-top: 3px solid currentColor; border-right: 3px solid currentColor; transform: rotate(45deg); }
 .flow-pipe[data-state="pass"] { color: var(--green); }
@@ -125,17 +141,17 @@ main { max-width: 1530px; margin: auto; padding: 30px 30px 20px; }
   gap: 16px;
 }
 .actions { display: grid; gap: 10px; }
-.primary-actions button { min-height: 54px; text-align: left; padding: 12px 14px; font-size: 16px; }
-.primary-actions button:first-child { background: var(--ink); color: #edf3e6; box-shadow: 0 3px 0 #5c6e60,inset 1px 1px 0 #526457; }
-.primary-actions button:first-child:hover:not(:disabled) { background: #2f4739; }
-#agent-status { font-size: 13px; min-height: 17px; color: var(--muted); }
+.primary-actions button { min-height: 58px; text-align: left; padding: 12px 16px; font-size: 18px; }
+.primary-actions button:first-child { background: var(--ink); color: var(--panel); box-shadow: 0 3px 0 #6b6163,inset 1px 1px 0 #4d454d; }
+.primary-actions button:first-child:hover:not(:disabled) { background: var(--accent); }
+#agent-status { font-family: var(--font-sans); font-size: 15px; overflow-wrap: anywhere; min-height: 17px; color: var(--muted); }
 .trace-shell { background: #202824; color: #d9e8d1; border: 2px solid var(--ink); box-shadow: inset 0 3px 0 #0c100e; border-radius: 5px; padding: 12px; }
-#trace { font-size: 13px; line-height: 1.5; height: 100px; overflow: auto; }
+#trace { font-size: 15px; line-height: 1.45; height: 7.25em; overflow: auto; }
 .more-tests { margin-top: auto; }
 .live-terminal pre { padding: 10px; height: 236px; overflow: auto; background: #202824; color: #d9e8d1; border-radius: 4px; }
 #terminal-state { display: block; margin: 0 0 8px; color: var(--muted); font-size: 13px; }
 .request-path { list-style: none; padding: 0; margin: 12px 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
-.request-path li { padding: 10px 12px; border: 1px solid #8e9d90; border-radius: 5px; background: var(--panel); }
+.request-path li { padding: 10px 12px; border: 1px solid var(--border); border-radius: 5px; background: var(--panel); }
 .request-path strong,.request-path span { display: block; }
 .request-path span { font-size: 13px; color: var(--muted); }
 #kev-explain { margin-bottom: 12px; overflow-wrap: anywhere; }
@@ -143,15 +159,19 @@ main { max-width: 1530px; margin: auto; padding: 30px 30px 20px; }
 .kev-commands button { margin: 8px 0 4px; min-height: 38px; }
 .secondary-actions { grid-template-columns: 1fr 1fr; gap: 9px; margin-bottom: 14px; }
 .secondary-actions button { font-size: 13px; padding: 8px; min-height: 42px; text-align: left; }
-.secondary-actions .danger { background: #eadbcf; }
+.secondary-actions .danger { background: #efdcd7; }
 .command { display: flex; gap: 7px; margin: 14px 0; }
 .command input,.command button { font-size: 13px; }
-.message-field { display: grid; gap: 5px; font-size: 13px; }
-.message-field input { font-size: 13px; }
-.twin { padding: 12px; border: 2px solid var(--ink); border-radius: 10px; background: #c4cfc5; box-shadow: inset 2px 2px 0 #fafff5,inset -3px -3px 0 #9caa9d; }
-.screen-bezel { background: #262c29; padding: 9px; border: 2px solid var(--ink); border-radius: 7px; box-shadow: inset 0 4px 0 #0a0e0b,0 1px 0 #eff7eb; }
+.alert-composer { display: grid; gap: 8px; border-top: 1px solid #bfb6a9; padding-top: 12px; }
+.message-field { display: grid; gap: 5px; font-weight: bold; }
+#alert-mode { font-family: var(--font-sans); font-size: 14px; font-weight: normal; color: var(--muted); overflow-wrap: anywhere; }
+#alert-mode[data-live="true"] { color: #145c44; font-weight: bold; }
+.message-field textarea { resize: vertical; font: 16px/1.4 var(--font-sans); }
+.alert-composer button { background: var(--inset); }
+.twin { padding: 12px; border: 2px solid var(--ink); border-radius: 10px; background: #dcd4c8; box-shadow: inset 2px 2px 0 #faf7ef,inset -3px -3px 0 #b5aba0; }
+.screen-bezel { background: #262c29; padding: 9px; border: 2px solid var(--ink); border-radius: 7px; box-shadow: inset 0 4px 0 #0a0e0b,0 1px 0 #faf7ef; }
 .screen-bezel canvas { display: block; width: 100%; aspect-ratio: 2/1; max-width: 384px; margin: auto; background: #101710; image-rendering: pixelated; }
-#screen-source { display: block; margin-top: 7px; text-align: center; font-size: 13px; color: #526057; min-height: 14px; }
+#screen-source { display: block; margin-top: 7px; text-align: center; font-size: 13px; color: var(--muted); min-height: 14px; }
 .physical-controls { display: grid; grid-template-columns: 116px 1fr; gap: 18px; align-items: center; margin-top: 20px; }
 .dial-wrap { text-align: center; }
 .dial { width: 88px; height: 88px; margin: 0 auto 13px; border: 3px solid var(--ink); border-radius: 50%; background: repeating-conic-gradient(#404b44 0deg 5deg,#aebbb0 5deg 9deg); box-shadow: 0 5px 0 #16191d; position: relative; transition: transform .12s steps(3); }
@@ -164,66 +184,68 @@ main { max-width: 1530px; margin: auto; padding: 30px 30px 20px; }
 .key-grid .ok { background: #167653; color: #f2fae9; box-shadow: 0 4px 0 #16191d,inset 1px 1px 0 #6caf8a; }
 .key-grid .hold { font-size: 13px; }
 .key-grid .deny { background: #e5a56a; }
-.key-grid .stop { background: #b93a31; color: #fff; }
+.key-grid .stop { background: var(--red); color: #fff; }
 .key-grid button[aria-pressed="true"] { transform: translateY(3px); box-shadow: inset 0 3px 0 #16191d70; outline: 2px solid #f1f7e9; outline-offset: -5px; }
-.key-grid .stop[data-stopped="true"] { background: #791c1c; }
+.key-grid .stop[data-stopped="true"] { background: #691823; }
 .twin[data-mode="usb"] .key-grid { grid-template-columns: repeat(3, 1fr); }
 .twin[data-mode="usb"] .key-grid .hold { display: none; }
 .twin[data-mode="usb"] .key-grid button:disabled { opacity: 1; box-shadow: inset 0 2px 6px #16191d55; }
 .twin[data-mode="usb"] .key-grid button[aria-pressed="true"] { box-shadow: 0 0 12px #fff9b780; }
-.input-note { margin: 14px 0 0; font-size: 13px; text-align: center; min-height: 14px; color: var(--muted); }
-.policy-switch { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.input-note { margin: 14px 0 0; font-family: var(--font-sans); font-size: 13px; text-align: center; min-height: 14px; color: var(--muted); }
+.policy-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; font-size: 13px; }
 .policy-switch span { margin-right: auto; }
-.policy-switch button { font-size: 13px; padding: 6px 9px; box-shadow: none; background: var(--inset); }
-.policy-switch button[aria-pressed="true"] { background: var(--ink); color: #e4eedb; }
-.kev { font-size: 13px; color: var(--muted); min-height: 15px; align-self: flex-start; }
+.policy-switch button { font-size: 15px; padding: 6px 9px; box-shadow: none; background: var(--inset); }
+.policy-switch button[aria-pressed="true"] { background: var(--ink); color: var(--panel); }
+.kev { font-size: 15px; color: var(--muted); min-height: 15px; align-self: flex-start; }
 .kev[data-active="true"] { color: #9c4e18; font-weight: bold; }
-.meter { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: auto; padding-top: 14px; border-top: 1px solid #a3b3a4; font-size: 13px; }
+.meter { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: auto; padding-top: 14px; border-top: 1px solid #bfb6a9; font-size: 13px; }
 #spend { font-size: 18px; }
 #spend-label { font-size: 14px; }
-#device-state { font-size: 13px; color: var(--muted); }
+#device-state { font-size: 15px; color: var(--muted); }
 #device-state:empty { display: none; }
 .outcome { display: flex; align-items: flex-start; gap: 9px; min-height: 52px; }
 .outcome-icon { display: none; flex-shrink: 0; color: var(--red); }
 .outcome[data-tone="red"] .outcome-icon { display: block; }
-#verdict { font-size: 19px; font-weight: bold; line-height: 1.4; letter-spacing: -.4px; }
-.cartridge { background: var(--inset); border: 1px solid #9caa9e; border-radius: 5px; padding: 12px; min-height: 88px; box-shadow: inset 1px 1px 0 #f3faed; }
+#verdict { font-family: var(--font-display); font-size: clamp(24px,1.75vw,28px); overflow-wrap: anywhere; font-weight: bold; line-height: 1.3; letter-spacing: -.2px; }
+.cartridge { background: var(--inset); border: 1px solid #b8aea1; border-radius: 5px; padding: 12px; min-height: 88px; box-shadow: inset 1px 1px 0 var(--paper); }
 .cartridge-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
-.status-line { font-size: 13px; font-weight: bold; color: #34443b; background: #e6ece6; border: 1px solid #aeb9af; border-radius: 20px; padding: 2px 8px; text-align: center; }
+.status-line { font-size: 15px; font-weight: bold; color: #3c373a; background: var(--panel); border: 1px solid var(--border); border-radius: 20px; padding: 2px 8px; text-align: center; }
 .status-line[data-state="live"] { color: #16583e; background: #dcecdf; border-color: #9eb9a3; }
-.status-line[data-state="blocked"] { color: #962e27; background: #f0dfda; border-color: #c99d8e; }
-.cartridge p,.cartridge a { font-size: 13px; }
+.status-line[data-state="blocked"] { color: #8c202e; background: #f2dfe2; border-color: #cca2a8; }
+.cartridge p,.cartridge a { font-size: 16px; overflow-wrap: anywhere; }
+#webhook-proof { white-space: pre-line; }
 .cartridge a { display: inline-block; margin-top: 4px; }
 .tamper-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: auto; }
-.tamper-panel button { font-size: 13px; padding: 8px; }
-#tamper-result { font-size: 13px; color: var(--muted); flex: 1; min-width: 110px; }
+.tamper-panel button { font-size: 15px; padding: 8px; }
+#tamper-result { font-size: 15px; color: var(--muted); flex: 1; min-width: 110px; }
 #tamper-result[data-rejected="true"] { color: var(--green); font-weight: bold; }
-details { border: 1px solid #9ca99e; border-radius: 5px; background: #dce4d8; }
-summary { padding: 12px; min-height: 44px; font-size: 14px; font-weight: bold; cursor: pointer; }
+details { border: 1px solid var(--border); border-radius: 5px; background: #e8e1d6; }
+summary { padding: 12px; min-height: 44px; font-size: 15px; font-weight: bold; cursor: pointer; }
 .details-content { padding: 2px 12px 13px; overflow: auto; }
 #audit-drawer .details-content { max-height: 220px; }
 .inspect { margin-top: 24px; }
 .inspect-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
 .inspect-grid h3 { margin: 12px 0 8px; }
-.inspect pre { max-height: 280px; overflow: auto; padding: 10px; background: #e9eee5; border: 1px solid #acb7a9; border-radius: 3px; }
-#terminal,#log { font-size: 13px; line-height: 1.6; }
+.inspect pre { max-height: 280px; overflow: auto; padding: 10px; background: var(--paper); border: 1px solid var(--border); border-radius: 3px; }
+#terminal,#log { font-size: 15px; line-height: 1.6; }
 #discrepancy { color: var(--red); margin: 8px 0; }
 #discrepancy span { display: block; }
 #sim-review { margin: 8px 0; }
-#error { color: #8e1e16; padding: 9px; border: 1px solid #9a6659; border-radius: 4px; background: #f2dfcf; margin: 0 0 16px; }
+#error { color: #821b28; padding: 9px; border: 1px solid #b88289; border-radius: 4px; background: #f5e3e5; margin: 0 0 16px; }
 dl { display: grid; grid-template-columns: 110px 1fr; gap: 5px 10px; margin: 10px 0; }
 dd { margin: 0; overflow-wrap: anywhere; }
 dt { color: var(--muted); }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
-td,th { text-align: left; padding: 6px; border-bottom: 1px solid #a7b3a5; overflow-wrap: anywhere; }
+td,th { text-align: left; padding: 6px; border-bottom: 1px solid #bfb6a9; overflow-wrap: anywhere; }
 #chain { padding: 5px 0 10px; }
 #proof-links { display: flex; gap: 8px 15px; flex-wrap: wrap; font-size: 13px; margin: 12px 0; }
 #proof-links h3 { width: 100%; }
+#proof-links .badge { white-space: normal; overflow-wrap: anywhere; }
 footer { display: flex; justify-content: space-between; gap: 15px; margin-top: 17px; color: var(--muted); font-size: 13px; }
-dialog { width: min(720px,calc(100% - 32px)); padding: 23px; border: 2px solid var(--ink); border-radius: 10px; box-shadow: 5px 7px 0 #16191d; background: var(--panel); color: var(--ink); }
-dialog::backdrop { background: #17251a88; }
-dialog h2 { font-size: 19px; margin: 0 0 15px; }
-dialog p,dialog li { font-size: 14px; line-height: 1.7; }
+dialog { width: min(720px,calc(100% - 32px)); padding: 23px; border: 2px solid var(--ink); border-radius: 10px; box-shadow: 5px 7px 0 var(--ink); background: var(--panel); color: var(--ink); }
+dialog::backdrop { background: #221e2288; }
+dialog h2 { font-size: 25px; margin: 0 0 15px; }
+dialog p,dialog li { font-family: var(--font-sans); font-size: 15px; line-height: 1.65; }
 dialog li+li { margin-top: 12px; }
 .modal-close { float: right; }
 .tabs { display: flex; gap: 7px; margin: 16px 0; }
@@ -239,7 +261,7 @@ dialog li+li { margin-top: 12px; }
   main { padding: 25px 20px 20px; }
   .demo { gap: 18px; }
   .stage { padding: 14px; gap: 13px; }
-  .primary-actions button { font-size: 14px; }
+  .primary-actions button { font-size: 16px; }
   .physical-controls { grid-template-columns: 96px 1fr; gap: 12px; }
   .dial { width: 76px; height: 76px; }
   .dial:after { left: 33px; }
@@ -259,20 +281,20 @@ dialog li+li { margin-top: 12px; }
   .flow-pipe { margin: 0 8px; }
   .demo { grid-template-columns: 1fr; gap: 22px; }
   .stage { padding: 18px; }
-  .primary-actions { grid-template-columns: 1fr 1fr; }
-  .primary-actions button { font-size: 15px; }
+  .actions.primary-actions { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .primary-actions button { font-size: 17px; }
   .twin { width: 100%; max-width: 460px; margin: auto; }
   .physical-controls { grid-template-columns: 116px 1fr; gap: 18px; }
   .dial { width: 88px; height: 88px; }
   .dial:after { left: 39px; }
   .policy-switch { max-width: 460px; width: 100%; margin: auto; }
-  .inspect-grid { grid-template-columns: 1fr; }
+  .inspect-grid { grid-template-columns: minmax(0,1fr); overflow-wrap: anywhere; }
   footer { flex-wrap: wrap; }
 }
-@media (max-width:420px) {
-  .connection { gap: 5px; }
+@media (max-width:560px) {
+  .connection { gap: 5px; margin-left: 0; }
   .badge { font-size: 12px; padding: 4px; }
-  .primary-actions { grid-template-columns: 1fr; }
+  .actions.primary-actions { grid-template-columns: 1fr; }
   .primary-actions button { min-height: 48px; }
   .physical-controls { grid-template-columns: 96px 1fr; gap: 10px; }
   .key-grid button { font-size: 13px; }
@@ -286,9 +308,9 @@ dialog li+li { margin-top: 12px; }
 </head>
 <body>
 <header>
-  <div class="brand"><svg viewBox="0 0 28 28" aria-hidden="true"><path fill="currentColor" d="M12 0h4v8h4v4h8v4h-8v4h-4v8h-4v-8H8v-4H0v-4h8V8h4z"/></svg><span>SIGNET</span></div>
-  <div class="connection"><span class="badge led" id="mode">CONNECTING</span><span class="badge" id="armed">—</span></div>
-  <nav class="bezel-actions" aria-label="Cockpit setup"><button id="plug-mcp">Connect agent</button><button id="reconnect">Reconnect USB</button><button id="silicon-info">Hardware</button><button id="reset" disabled>Reset</button></nav>
+  <div class="brand"><svg viewBox="0 0 402 116" role="img" aria-label="Signet"><g fill="currentColor"><path transform="translate(12.75 20.2) scale(.574)" d="M 103 8 C 94 23 82 27 66 24 C 49 21 39 25 39 33 C 40 44 57 46 75 54 C 92 61 102 73 100 88 C 97 110 69 122 44 113 C 32 109 22 112 12 119 C 21 103 32 99 47 101 C 66 104 80 99 80 90 C 79 80 62 75 44 68 C 24 60 15 49 18 35 C 21 13 49 4 72 12 C 83 16 93 15 103 8 Z"/><path d="M100.17 83.41 L107.91 84.62 L107.91 87 L83.83 87 L83.83 84.62 L91.55 83.41 L91.55 30.31 L83.83 29.14 L83.83 26.77 L107.91 26.77 L107.91 29.14 L100.17 30.31 Z"/><path d="M175.32 83.86 C171.84 85 168.23 85.95 164.48 86.73 C160.74 87.52 156.71 87.91 152.4 87.91 C142.64 87.91 135.04 85.27 129.59 80 C124.14 74.72 121.42 67.25 121.42 57.58 C121.42 47.04 124.06 39.15 129.34 33.92 C134.62 28.7 142.37 26.08 152.59 26.08 C159.89 26.08 166.94 26.98 173.75 28.78 L173.75 41.72 L170.73 41.72 L169.53 34.27 C167.45 32.8 164.97 31.67 162.07 30.88 C159.19 30.07 156.14 29.67 152.95 29.67 C145.28 29.67 139.67 31.96 136.12 36.53 C132.57 41.09 130.79 48.08 130.79 57.48 C130.79 66.32 132.62 73.02 136.28 77.59 C139.93 82.16 145.34 84.44 152.5 84.44 C155.02 84.44 157.65 84.14 160.4 83.55 C163.16 82.95 165.26 82.23 166.7 81.39 L166.7 64.27 L158.96 63.09 L158.96 60.67 L181.2 60.67 L181.2 63.09 L175.32 64.27 Z"/><path d="M243.77 30.31 L235.67 29.14 L235.67 26.77 L256.2 26.77 L256.2 29.14 L248.48 30.31 L248.48 87 L244.12 87 L206.97 32.83 L206.97 83.41 L215.06 84.62 L215.06 87 L194.53 87 L194.53 84.62 L202.25 83.41 L202.25 30.31 L194.53 29.14 L194.53 26.77 L212.77 26.77 L243.77 71.36 Z"/><path d="M267.77 84.62 L275.49 83.41 L275.49 30.31 L267.77 29.14 L267.77 26.77 L312.96 26.77 L312.96 41.17 L309.99 41.17 L308.55 31.44 C305.2 31.01 300.35 30.8 294.01 30.8 L284.16 30.8 L284.16 54.34 L300.43 54.34 L301.82 47.16 L304.7 47.16 L304.7 65.66 L301.82 65.66 L300.43 58.39 L284.16 58.39 L284.16 82.95 L296.02 82.95 C303.75 82.95 308.81 82.71 311.21 82.23 L313.77 71.09 L316.73 71.09 L315.88 87 L267.77 87 Z"/><path d="M339.87 87 L339.87 84.62 L349.43 83.41 L349.43 30.62 L347.13 30.62 C339.56 30.62 334.38 30.92 331.6 31.52 L330.38 40.91 L327.37 40.91 L327.37 26.77 L380.38 26.77 L380.38 40.91 L377.32 40.91 L376.12 31.52 C375.22 31.31 373.26 31.12 370.23 30.97 C367.2 30.8 363.9 30.72 360.3 30.72 L358.1 30.72 L358.1 83.41 L367.66 84.62 L367.66 87 Z"/></g></svg></div>
+  <div class="connection"><span class="badge led" id="mode">CONNECTING</span><span class="badge" id="armed">—</span><span class="badge led" id="kev-health-badge" role="status">Kev: Connecting…</span></div>
+  <nav class="bezel-actions" aria-label="Cockpit setup"><button id="plug-mcp">Connect agent</button><button id="reconnect">Reconnect USB</button><button id="silicon-info">Hardware</button><button id="exploded-view">Enclosure</button><button id="reset" disabled>Reset</button></nav>
 </header>
 <main>
   <div class="flow" aria-label="Action progress">
@@ -304,8 +326,14 @@ dialog li+li { margin-top: 12px; }
       <div class="actions primary-actions">
         <button data-trigger="opencode" disabled>Run OpenCode Agent</button>
         <button data-trigger="git-push" disabled>Push GitHub</button>
-        <button data-trigger="webhook-send" data-capability="webhook_ready" disabled>Send Alert</button>
         <button data-trigger="solana-transfer" title="Request an offline Solana signature" disabled><span id="solana-action">Send 0.001 SOL</span></button>
+      </div>
+      <div class="alert-composer primary-actions">
+        <label class="message-field" for="webhook-message">Alert message
+          <span id="alert-mode">Waiting for connection</span>
+          <textarea id="webhook-message" rows="2" maxlength="160" autocomplete="off" disabled>Signet live alert: agent release approved on Dabao</textarea>
+        </label>
+        <button data-trigger="webhook-send" aria-describedby="alert-mode" disabled>Send Alert</button>
       </div>
       <p id="agent-status" role="status"></p>
       <div class="trace-shell"><pre id="trace" tabindex="0" aria-label="Recent agent output">No agent output yet.</pre></div>
@@ -319,7 +347,6 @@ dialog li+li { margin-top: 12px; }
           <button data-trigger="direct-bypass" disabled>Direct Bypass</button>
         </div>
         <form id="command-form" class="command"><input id="command" aria-label="Custom sandbox command" placeholder="Custom command" maxlength="4096" autocomplete="off" required><button id="execute" type="submit" disabled>Run</button></form>
-        <label class="message-field" for="webhook-message">Custom alert text<input id="webhook-message" data-capability="webhook_ready" maxlength="160" value="Signet live alert: agent release approved on Dabao" autocomplete="off" disabled></label>
       </div></details>
     </section>
     <section class="stage" id="stage-device" aria-labelledby="device-title">
@@ -439,6 +466,10 @@ document.querySelectorAll('[data-trigger]').forEach(button => {
   button.addEventListener('click', () => {
     const trigger = button.dataset.trigger;
     const message = trigger === 'webhook-send' && $('webhook-message').value.trim();
+    if (trigger === 'webhook-send' && !message) {
+      showError('Enter an alert message before sending.');
+      return;
+    }
     post('/api/trigger/' + trigger, message ? { message } : {});
   });
 });
@@ -596,7 +627,12 @@ function render(s) {
   set('live-badge', live.enabled ? (live.gh_repo ? 'Live · ' + live.gh_repo : 'Live integrations') : 'Offline playground');
   set('git-target', live.github_synced ? live.gh_repo + ' · main' : 'Scratch remote · signet-demo');
   set('issue-target', live.github_ready ? live.gh_repo + ' · Issue #1' : 'Requires live GitHub access');
-  set('webhook-target', live.webhook_host || 'Requires a live webhook');
+  const liveAlert = live.webhook_ready === true;
+  const alertMode = liveAlert ? 'Live → ' + (live.webhook_host || 'configured webhook')
+    : 'Simulated · --live for real delivery';
+  set('alert-mode', alertMode);
+  $('alert-mode').dataset.live = String(liveAlert);
+  set('webhook-target', alertMode);
   set('solana-action', 'Send 0.001 SOL');
   set('solana-target', live.solana_live_ready ? 'Live Devnet · confirmed explorer link' : 'Offline signature demo');
   $('solana-action').parentElement?.setAttribute('title', live.solana_live_ready
@@ -703,7 +739,7 @@ function renderTrace(s) {
       + (last.error ? ' · ' + concise(last.error, 65) : ''));
     else if (sandboxRunning) lines.push('[agent] Waiting for the first gateway request');
   }
-  if (s.kev?.status === 'checking') lines.push('[Kev] Checking ' + (s.kev_endpoint ? 'configured service' : 'local rules'));
+  if (s.kev?.status === 'checking') lines.push('[Kev] Checking ' + (kevEndpoint(s) ? 'configured service' : 'local rules'));
   else if (s.kev?.source) lines.push('[Kev] ' + kevOutcome(s.kev) + ' · ' + concise(s.kev.reason, 85));
   else if (s.kev?.status === 'skipped') lines.push('[Kev] Off · Strict policy');
   else if (agentRun && activeCall === 'gh-issue-read') lines.push('[Kev] GitHub read needs no review');
@@ -751,17 +787,21 @@ function renderResults(s) {
 
   const webhook = s.webhook;
   const alertAction = s.action === 'webhook-send';
-  const alertBlocked = webhook?.status === 'BLOCKED' || (alertAction && !s.busy && Boolean(s.error));
   const deliveredLive = webhook?.delivered === true && webhook.status === 'DELIVERED LIVE';
-  const simulated = webhook?.simulated === true;
+  const simulated = webhook?.simulated === true && webhook.delivered === false && webhook.status === 'SIMULATED';
+  const deliveryFailed = webhook?.status === 'DELIVERY FAILED';
+  const alertBlocked = webhook?.status === 'BLOCKED' || (alertAction && !s.busy && Boolean(s.error));
+  const message = concise(webhook?.message, 81);
+  const snippet = message.length > 80 ? message.slice(0, 80) + '…' : message;
   resultStatus('webhook-status', deliveredLive ? 'Live' : simulated ? 'Simulated'
-    : alertBlocked ? 'Blocked' : webhook?.status === 'DELIVERY FAILED' ? 'Delivery failed'
-    : !s.live?.webhook_ready ? 'Not configured'
-    : alertAction && s.busy ? 'Awaiting result' : 'Waiting', deliveredLive ? 'live' : alertBlocked ? 'blocked' : '');
-  set('webhook-proof', deliveredLive ? 'HTTP ' + webhook.http_status + ' · ' + (webhook.target_host || webhook.channel || 'webhook')
-    : simulated ? 'Local fixture · no external delivery'
-    : alertBlocked ? 'No alert delivered.' : webhook?.status === 'DELIVERY FAILED' ? 'Delivery could not be verified.'
-    : !s.live?.webhook_ready ? 'Enable live alerts to send.' : 'No alert yet.');
+    : deliveryFailed ? 'Delivery failed' : alertBlocked ? 'Blocked'
+    : alertAction && s.busy ? 'Awaiting result' : 'Waiting',
+  deliveredLive ? 'live' : deliveryFailed || alertBlocked ? 'blocked' : '');
+  const alertProof = deliveredLive ? 'HTTP ' + webhook.http_status + ' · ' + (webhook.target_host || 'webhook')
+    : simulated ? 'Simulated · no external delivery'
+    : deliveryFailed ? 'Delivery could not be verified.' : alertBlocked ? 'No alert delivered.'
+    : alertAction && s.busy ? 'Waiting for approval.' : 'No alert yet.';
+  set('webhook-proof', alertProof + (snippet && (deliveredLive || simulated) ? '\n“' + snippet + '”' : ''));
 
   const solana = s.solana;
   const transfer = solana?.signed || solana;
@@ -838,6 +878,24 @@ function drawDisplay() {
 let lastUiTick = null;
 let lastSimDial = null;
 let dialAngle = 0;
+function kevEndpoint(s) {
+  return s.kev_health?.status === 'unconfigured' ? null : s.kev_health?.endpoint || s.kev_endpoint;
+}
+function renderKevHealth(s) {
+  const health = s.kev_health;
+  const endpoint = kevEndpoint(s);
+  const status = ['online', 'starting', 'offline', 'unconfigured'].includes(health?.status)
+    ? health.status : endpoint ? 'unknown' : 'unconfigured';
+  const label = { online: 'Online', starting: 'Starting…', offline: 'Offline',
+    unconfigured: 'Local rules', unknown: 'Unknown' }[status];
+  const badge = $('kev-health-badge');
+  set('kev-health-badge', 'Kev: ' + label);
+  badge.dataset.status = status;
+  const detail = health?.detail || label;
+  const model = health?.model && !detail.includes(health.model) ? health.model : '';
+  badge.title = [detail, model, endpoint].filter(Boolean).join(' · ');
+  return label;
+}
 function renderHardware(s) {
   const sim = s.mode === 'sim';
   const connected = s.device_connected !== false && Boolean(liveServerId);
@@ -877,19 +935,21 @@ function renderHardware(s) {
     button.setAttribute('aria-pressed', String(Boolean(pressed)));
     button.title = sim ? 'Simulator input' : 'Use the physical control on Dabao';
   });
+  const healthLabel = renderKevHealth(s);
+  const endpoint = kevEndpoint(s);
   const kev = s.kev || {};
   const smart = s.policy_mode === 'lease_kev';
   const checked = Boolean(kev.source);
   const source = kev.source === 'FailClosed' ? 'Service unavailable'
-    : kev.source === 'KevLive' ? 'Service response' : s.kev_endpoint ? 'Service configured' : 'Local rules';
+    : kev.source === 'KevLive' ? 'Service response' : kev.source === 'OfflineDeterministic' ? 'Local rules' : healthLabel;
   const tier = checked ? (kev.floor === kev.tier ? kev.tier + ' kept' : kev.floor + ' → ' + kev.tier) : 'waiting';
   $('kev-radar').dataset.active = String(kev.status === 'escalating');
   $('kev-radar').hidden = false;
-  set('kev-radar', !smart ? 'Kev off · Strict' : kev.status === 'checking' ? 'Kev · Checking ' + source.toLowerCase()
-    : checked ? 'Kev · ' + kevOutcome(kev) : 'Kev · ' + source + ' · Waiting for a protected action');
+  set('kev-radar', !smart ? 'Strict · skips Kev' : kev.status === 'checking' ? 'Kev · Checking request'
+    : checked ? 'Kev · ' + kevOutcome(kev) : 'Kev · ' + source + ' · Awaiting request');
   $('kev-radar').title = kev.reason || '';
-  const kevSetup = s.kev_endpoint ? 'Kev endpoint ' + s.kev_endpoint + '.'
-    : 'The host proxy runs local rules. No Kev model is connected.';
+  const kevSetup = endpoint ? 'Kev endpoint ' + endpoint + ' · ' + healthLabel + '.'
+    : healthLabel !== 'Local rules' ? 'Kev · ' + healthLabel + '.' : 'The host proxy runs local rules. No Kev model is connected.';
   set('kev-explain', smart ? kevSetup + ' ' + (checked
     ? tier + ' · ' + kev.reason + (kev.source === 'KevLive' ? ' · Score ' + kev.risk_percent + '/100' : '')
       + (kev.source === 'FailClosed' ? ' · Continuing with signer review.' : '')
@@ -960,6 +1020,7 @@ document.querySelectorAll('[data-copy-command]').forEach(button => button.addEve
 }));
 $('reconnect').addEventListener('click', () => post('/api/usb/reconnect'));
 $('silicon-info').addEventListener('click', () => $('silicon-modal').showModal());
+$('exploded-view').addEventListener('click', () => window.open('/exploded', '_blank', 'noopener'));
 $('plug-mcp').addEventListener('click', () => { $('mcp-modal').showModal(); loadConnectors(); });
 document.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => $(button.dataset.close).close()));
 document.querySelectorAll('[data-client]').forEach(button => button.addEventListener('click', () => { selectedClient = button.dataset.client; renderSnippet(); }));
@@ -970,6 +1031,15 @@ $('copy-mcp').addEventListener('click', async () => {
 drawDisplay();
 
 function clearLiveControls() {
+  set('kev-health-badge', 'Kev: Unknown');
+  $('kev-health-badge').dataset.status = 'unknown';
+  $('kev-health-badge').title = '';
+  $('kev-radar').title = '';
+  $('kev-radar').dataset.active = 'false';
+  set('kev-radar', 'Kev status unavailable');
+  set('kev-explain', 'Reconnect the dashboard to check Kev.');
+  set('alert-mode', 'Waiting for connection');
+  $('alert-mode').dataset.live = 'false';
   set('mode', 'DASHBOARD OFFLINE');
   $('mode').dataset.link = 'offline';
   set('armed', 'State unavailable');

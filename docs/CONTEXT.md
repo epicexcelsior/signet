@@ -4,7 +4,13 @@ Signet is a physical approval firewall for sandboxed AI agents. The agent has no
 
 ## Active Stage Gate
 
-**Desk-only through Sunday.** Review the local 2:16.5 submission film and the source package from the wired prototype. The 39.5-second cut is a supplemental teaser. Keep the release local until approved. [Review card](LAB_WEEKEND.md) · [Film and software checks](LAB_LOG.md#december-12-desk-submission-checks)
+**December 16.** Keep the release local pending approval. Review the 2:16.5 film and source package together. The 39.5-second cut is a supplemental teaser. [Film and software checks](LAB_LOG.md#december-12-desk-submission-checks)
+
+**COMPILED / SIMULATED, Dec 16.** [Sandboxed OpenCode](LAB_LOG.md#december-16-opencode-startup) reached push review in 34.08 seconds with file watching disabled. Restart Mission Control to load the rebuilt proxy.
+
+**COMPILED / SIMULATED, Dec 16.** The [OLED boot reveal](LAB_LOG.md#december-16-oled-boot-reveal) runs before vault registration. Allow three extra seconds before the first host request. Physical timing remains **PENDING ON SILICON**.
+
+**COMPILED / SIMULATED, Dec 16.** Mission Control’s Enclosure view and [static sheet](../cad/exploded.svg) use [Hero v3](../cad/README.md#exploded-diagram-judge-materials). The December 14 log describes the earlier model. Physical fit remains **PENDING ON SILICON**. [Verification](LAB_LOG.md#december-16-release-checks)
 
 **LIVE ON SILICON / EXTERNALLY VERIFIED · December 12.** OpenCode in bubblewrap → local Kev advice → physical Dabao T2 approval → exact GitHub commit → verified audit. The next bench gate is a distinct-caller keystore test on an identified image pair. [Live run](LAB_LOG.md#december-12-live-opencode-push) · [Demo](DEMO.md) · [Reproduce](SANDBOX_GATEWAYS.md#prove-one-agent-push)
 

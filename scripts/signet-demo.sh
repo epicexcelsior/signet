@@ -4,11 +4,14 @@ set -euo pipefail
 usage() {
     cat <<'USAGE'
 Usage:
-  scripts/signet-demo.sh --ui  [--usb PATH] [--expected-pubkey HEX] [--live] [--kev-url URL] [--arrange-windows]
+  scripts/signet-demo.sh --ui  [--usb PATH] [--expected-pubkey HEX] [--live] [--kev-url URL | --no-kev] [--arrange-windows]
   scripts/signet-demo.sh --cli [--usb PATH] [--expected-pubkey HEX] [--live] [--arrange-windows]
-  scripts/signet-demo.sh --sim [--kev-url URL] [--arrange-windows]
+  scripts/signet-demo.sh --sim [--kev-url URL | --no-kev] [--arrange-windows]
 
-Start offline by default. Use --live to load ~/.config/signet-live.env
+Dashboards reuse or start local Kev at http://127.0.0.1:8009 by default.
+Set SIGNET_KEV_DIR to override ../kev. Use --kev-url URL for another service
+or --no-kev to skip Kev entirely. The first local run may download weights.
+External actions are simulated by default. Use --live to load ~/.config/signet-live.env
 on the host. Open http://127.0.0.1:8787 and start with Push commit to GitHub.
 --arrange-windows asks before opening and arranging dedicated demo windows.
 Supports Hyprland, Sway, X11 (wmctrl), then tmux; otherwise prints manual steps.
@@ -141,6 +144,8 @@ arrange=false
 pin=${SIGNET_EXPECTED_PUBKEY:-02a96c9621e9b07e640141563e477997edb8d25f6f65a4e968c92b2fb5fcf94a3b}
 live_args=()
 kev_args=()
+kev_url=
+no_kev=false
 while (($#)); do
     case "$1" in
         --arrange-windows) arrange=true; shift ;;
@@ -155,12 +160,23 @@ while (($#)); do
         --live)
             if [[ $mode == --sim ]]; then usage >&2; exit 2; fi
             live_args=(--live); shift ;;
+        --no-kev)
+            if [[ $mode == --cli || -n $kev_url ]]; then usage >&2; exit 2; fi
+            no_kev=true; shift ;;
         --kev-url)
             if [[ $mode == --cli ]] || (($# < 2)) || [[ -z $2 || $2 == --* ]]; then
                 printf '%s\n' '--kev-url requires a URL and dashboard mode (--ui or --sim).' >&2
                 exit 2
             fi
-            kev_args=(--kev-url "$2"); shift 2 ;;
+            if [[ $no_kev == true || -n $kev_url ]]; then usage >&2; exit 2; fi
+            kev_url=${2%/}
+            # Restrict the probe before curl sees any user-supplied URL.
+            if [[ ! $kev_url =~ ^http://(127[.]0[.]0[.]1|localhost):[0-9]+$ &&
+                  ! $kev_url =~ ^https://([a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\])(:[0-9]+)?$ ]]; then
+                printf '%s\n' 'Use a loopback HTTP URL with a port or an HTTPS origin without a path.' >&2
+                exit 2
+            fi
+            kev_args=(--kev-url "$kev_url"); shift 2 ;;
         *) usage >&2; exit 2 ;;
     esac
 done
@@ -178,7 +194,10 @@ if [[ -n $usb ]]; then
     approval=(--usb "$usb" --expected-pubkey "$pin")
 fi
 
-playground="$(mktemp -d /tmp/signet-demo.XXXXXX)"
+demo_dir="$(mktemp -d /tmp/signet-demo.XXXXXX)"
+playground=$demo_dir
+# The proxy requires an empty playground and replaces it on every reset.
+if [[ $mode != --cli ]]; then playground=$demo_dir/playground; fi
 if [[ $arrange == true ]]; then
     printf -v sandbox_command '%q ' "$proxy" sandbox --playground "$playground" "${approval[@]}" "${live_args[@]}" -- /bin/bash
     # Expand PWD and positional arguments in the new terminal's shell.
@@ -186,13 +205,70 @@ if [[ $arrange == true ]]; then
     terminal_ready='printf "Ready in %s\nSandbox command:\n  %s\n" "$PWD" "$1"; exec /bin/bash --noprofile --norc -i'
     arrange_windows || printf '%s\n' 'Warning: window arrangement failed; continuing demo startup.' >&2
 fi
+kev_pid=
+proxy_pid=
+stop_dashboard() {
+    trap '' INT TERM
+    if [[ -n $proxy_pid ]]; then
+        kill -TERM "$proxy_pid" 2>/dev/null || true
+    fi
+    if [[ -n $kev_pid ]]; then
+        # setsid isolates uv and its Python child from the invoking terminal.
+        kill -TERM -- "-$kev_pid" 2>/dev/null || kill -TERM "$kev_pid" 2>/dev/null || true
+        for ((i=0; i<20; i++)); do
+            kill -0 -- "-$kev_pid" 2>/dev/null || break
+            sleep 0.1
+        done
+        kill -KILL -- "-$kev_pid" 2>/dev/null || true
+        wait "$kev_pid" 2>/dev/null || true
+    fi
+    if [[ -n $proxy_pid ]]; then wait "$proxy_pid" 2>/dev/null || true; fi
+}
+
+prepare_kev() {
+    local url=${kev_url:-http://127.0.0.1:8009} kev_dir=${SIGNET_KEV_DIR:-"$repo_dir/../kev"}
+    if ! command -v curl >/dev/null; then
+        printf '%s\n' 'Cannot probe Kev without curl. Skipping automatic startup.' >&2
+        return
+    fi
+    if curl -q -fsS --globoff --noproxy localhost,127.0.0.1 --max-time 1 "$url/v1/models" >/dev/null 2>&1; then
+        printf 'Kev already online at %s\n' "$url"
+    elif [[ $url != http://127.0.0.1:8009 && $url != http://localhost:8009 ]]; then
+        printf '%s\n' 'Configured Kev endpoint unavailable. Mission Control will keep checking.' >&2
+    elif [[ ! -d $kev_dir ]] || ! command -v uv >/dev/null || ! command -v setsid >/dev/null; then
+        printf '%s\n' 'Skipping Kev startup. Check ../kev or SIGNET_KEV_DIR, uv and setsid.' >&2
+        return
+    else
+        trap stop_dashboard EXIT
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+        (
+            cd -- "$kev_dir" || exit 1
+            export OMP_NUM_THREADS=4 MKL_NUM_THREADS=4
+            exec setsid uv run --locked --no-dev --extra serve python -m kev.serve \
+                --run jaredpalmer/kev-0.8b@v1.0 --device cpu --port 8009
+        ) >"$demo_dir/kev.log" 2>&1 &
+        kev_pid=$!
+        printf 'Kev starting in background on %s (log: %s/kev.log)\n' "$url" "$demo_dir"
+    fi
+    kev_args=(--kev-url "$url")
+}
+
 if [[ $mode != --cli ]]; then
-    exec "$proxy" serve --port 8787 --playground "$playground" "${approval[@]}" "${live_args[@]}" "${kev_args[@]}"
+    if [[ $no_kev == false ]]; then prepare_kev; fi
+    serve=("$proxy" serve --port 8787 --playground "$playground" "${approval[@]}" "${live_args[@]}" "${kev_args[@]}")
+    if [[ -z $kev_pid ]]; then exec "${serve[@]}"; fi
+    "${serve[@]}" &
+    proxy_pid=$!
+    wait "$proxy_pid"
+    proxy_pid=
+    exit 0
 fi
 
 # The script body below runs inside bubblewrap. The intent socket is its only
 # route to external actions. It receives no configuration values or credentials.
 host_net="$(readlink /proc/self/ns/net)"
+# shellcheck disable=SC2016 # Expand the proof only inside the sandbox shell.
 exec "$proxy" sandbox --reset --playground "$playground" "${approval[@]}" "${live_args[@]}" -- \
     /bin/bash -c '
 set -euo pipefail

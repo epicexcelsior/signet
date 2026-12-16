@@ -251,8 +251,13 @@ pub(crate) fn sandbox_command_options(
             "--setenv",
             "GIT_CONFIG_GLOBAL",
             "/dev/null",
-            "--",
         ]);
+    if options.opencode_bin.is_some() {
+        // One-shot runs need no watcher. OpenCode can stall before creating
+        // a session when the host user's inotify quota is exhausted.
+        cmd.args(["--setenv", "OPENCODE_DISABLE_FILEWATCHER", "1"]);
+    }
+    cmd.arg("--");
     if options.llm_sock.is_some() {
         cmd.args([
             "/run/signet/bin/signet-proxy",

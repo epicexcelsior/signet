@@ -2,7 +2,7 @@
 
 Start with [the active stage and next proof](docs/CONTEXT.md#active-stage-gate). Before changing code or pins, also read the [protocol](docs/PROTOCOL.md), [pinout](docs/HARDWARE_PINOUT.md), and [trust boundaries](docs/THREAT_MODEL.md).
 
-For a milestone, demo direction review, or request to apply Gabriel’s master prompt, use the [Signet project review skill](.agents/skills/signet-project-review/SKILL.md).
+For a milestone, demo direction review, or request to apply the Signet master prompt, use the [Signet project review skill](.agents/skills/signet-project-review/SKILL.md).
 
 ## Dabao safety
 

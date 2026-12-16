@@ -823,6 +823,7 @@ set -eu
 test "$1" = run
 test "$2" = --standalone
 test "$3" = --auto
+test "$OPENCODE_DISABLE_FILEWATCHER" = 1
 test "$4" = "offline lifecycle proof"
 test -S /run/signet/llm/egress.sock
 test -n "$HTTPS_PROXY"
@@ -944,6 +945,7 @@ set -eu
 test "$1" = run
 test "$2" = --standalone
 test "$3" = --auto
+test "$OPENCODE_DISABLE_FILEWATCHER" = 1
 test "$4" = --format
 test "$5" = json
 test -n "$HTTPS_PROXY"

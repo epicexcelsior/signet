@@ -312,13 +312,68 @@ impl Ssd1309 {
         &self.fb
     }
 
-    pub fn render_boot(&mut self) -> Result<(), xous::Error> {
-        self.render_scene(&Scene {
-            state: BitAnimState::Review,
-            tier: "SIGNET",
-            review_text: "STARTING",
-            ..Scene::default()
-        })
+    pub fn render_boot(&mut self, tt: &ticktimer::Ticktimer) -> Result<(), xous::Error> {
+        // docs/brand/cipher-lockup.svg (same path as cipher.svg), alpha trimmed,
+        // 116 × 20 at 35% coverage. One column per word, top pixel in bit 0.
+        const LOCKUP: [u32; 116] = [
+            0x80000, 0x400f8, 0x601fc, 0x603fe, 0x603fe, 0x607ef, 0x607c7, 0x60f87, 0xe0f87,
+            0xe0f87, 0xe1f07, 0x71f06, 0x7fe06, 0x3fe06, 0x3fc06, 0x1f803, 0x00000, 0x00000,
+            0x00000, 0x00000, 0x00000, 0xc0003, 0xc0003, 0xfffff, 0xfffff, 0xfffff, 0xc0003,
+            0xc0003, 0x00000, 0x00000, 0x00000, 0x00000, 0x00000, 0x07fe0, 0x1fff0, 0x3fff8,
+            0x3c03c, 0x7000e, 0x60006, 0xc0002, 0xc0003, 0xc0003, 0x80003, 0xc0003, 0xc0003,
+            0xc0803, 0xc0803, 0x7f806, 0x7f81e, 0x7f81e, 0x01800, 0x00800, 0x00000, 0x00000,
+            0x00000, 0x00000, 0x80003, 0xc0003, 0xc0003, 0xfffff, 0xc000f, 0xc000f, 0x8003e,
+            0x0007c, 0x001f0, 0x003e0, 0x00f80, 0x01f00, 0x07e00, 0x0f800, 0x1f003, 0x7c003,
+            0xfffff, 0x7ffff, 0x00003, 0x00003, 0x00000, 0x00000, 0x00000, 0x00000, 0xc0003,
+            0xc0003, 0xfffff, 0xfffff, 0xfffff, 0xc0603, 0xc0603, 0xc0603, 0xc0603, 0xc0603,
+            0xc1f83, 0xc1f83, 0xc0003, 0xc001f, 0xf8000, 0x18000, 0x00000, 0x00000, 0x00000,
+            0x0001f, 0x00003, 0x00003, 0x00003, 0x80003, 0xc0003, 0xc0003, 0xfffff, 0xfffff,
+            0xfffff, 0xc0003, 0xc0003, 0x80003, 0x00003, 0x00003, 0x00007, 0x0001f,
+        ];
+        // Pixel-snapped anticipation, then a faster ease-out to the left margin.
+        const SLIDE: [usize; 29] = [
+            56, 57, 58, 59, 61, 63, 65, 67, 69, 71, 73, 75, 76, 77, 78, 78, 67, 57, 48, 40, 33, 27,
+            21, 16, 12, 9, 7, 6, 6,
+        ];
+        let start = tt.elapsed_ms();
+        for frame in 0..=38 {
+            self.clear();
+            let x = SLIDE.get(frame).copied().unwrap_or(6);
+            let y = 22 - frame.saturating_sub(15).min(11);
+            for (col, bits) in LOCKUP.iter().enumerate() {
+                let left = if col < 16 {
+                    x + col
+                } else if frame >= 16 && col + 6 >= x + 20 {
+                    col + 6
+                } else {
+                    continue;
+                };
+                for row in 0..20 {
+                    self.set_pixel(left, y + row, bits & (1 << row) != 0);
+                }
+            }
+            if frame > 28 {
+                let half = (frame - 28).min(9) * 6;
+                self.fill_rect(64 - half, 39, half * 2, 1, true);
+            }
+            if frame == 38 {
+                self.draw_text(14, 47, "BAOCHIP-1X");
+                self.fill_rect(81, 50, 2, 2, true);
+                self.draw_text(92, 47, "XOUS");
+            }
+            self.flush()?;
+            // Absolute deadlines include SPI transfer time in the frame budget.
+            let deadline = if frame == 38 {
+                3000
+            } else {
+                400 + frame as u64 * 32
+            };
+            let remaining = (start + deadline).saturating_sub(tt.elapsed_ms());
+            if remaining > 0 {
+                tt.sleep_ms(remaining as usize)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn render_idle(&mut self, armed: bool, spent_micro_usdc: u64) -> Result<(), xous::Error> {

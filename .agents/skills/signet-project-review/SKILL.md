@@ -1,6 +1,6 @@
 ---
 name: signet-project-review
-description: Apply Gabriel's master prompt to Signet before a milestone, demo, substantial redesign, or cross-session reset. Recover intent from the original prompts, challenge direction, simplify one slice, and verify it against current evidence.
+description: Apply the Signet master prompt to Signet before a milestone, demo, substantial redesign, or cross-session reset. Recover intent from the original prompts, challenge direction, simplify one slice, and verify it against current evidence.
 ---
 
 # Review Signet's direction

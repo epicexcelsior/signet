@@ -987,6 +987,89 @@ fn busy_review_rejects_reconnect_and_mode_changes_and_kev_never_bypasses_review(
 }
 
 #[test]
+fn kev_health_tracks_model_discovery() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let f = Fixture::with_config(CockpitConfig {
+        kev_url: Some(endpoint.clone()),
+        ..CockpitConfig::default()
+    });
+    let initial = f.get();
+    assert_eq!(initial["kev_health"]["status"], "starting");
+    listener.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(10))
+            }
+            Err(e) => panic!("missing Kev probe: {e}"),
+        }
+    };
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let mut reader = BufReader::new(&stream);
+    let mut request = String::new();
+    while !request.ends_with("\r\n\r\n") {
+        assert!(reader.read_line(&mut request).unwrap() > 0);
+    }
+    assert!(request.starts_with("GET /v1/models "));
+    let body = r#"{"data":[{"id":"kev-latest"}]}"#;
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let state = f.wait(|s| s["kev_health"]["status"] == "online");
+    let health = &state["kev_health"];
+    assert_eq!(health["endpoint"], endpoint);
+    assert_eq!(health["model"], "kev-latest");
+    assert_eq!(health["detail"], "Online (kev-latest)");
+    assert!(health["checked_at_ms"].is_u64());
+    assert!(state["revision"].as_u64() > initial["revision"].as_u64());
+}
+
+#[test]
+fn simulated_alert_requires_signed_review_and_records_audit() {
+    let f = Fixture::new();
+    let initial = f.get();
+    assert_eq!(
+        initial["kev_health"],
+        json!({"status":"unconfigured","endpoint":null,
+        "model":null,"checked_at_ms":null,"detail":"No Kev endpoint configured"})
+    );
+    assert_eq!(initial["live"]["webhook_ready"], false);
+    assert!(initial["live"]["webhook_host"].is_null());
+    f.post("/api/mode", json!({"policy_mode":"lease_kev"}));
+    f.trigger("webhook-send");
+    let pending = f.pending();
+    assert_eq!(pending["prompt"]["effective_tier"], "T2");
+    assert_eq!(pending["kev"]["source"], "OfflineDeterministic");
+    f.input("PressDeny");
+    let denied = f.idle();
+    assert_eq!(denied["webhook"]["status"], "BLOCKED");
+    assert_eq!(denied["webhook"]["simulated"], true);
+    f.verify(&denied, 1);
+    f.post(
+        "/api/trigger/webhook-send",
+        json!({"channel":"alerts","message":"reviewed"}),
+    );
+    let state = f.approve();
+    assert_eq!(state["receipt"]["decision"], "ALLOW");
+    assert!(state["receipt"]["signer_pubkey"].is_string());
+    assert_eq!(
+        state["webhook"],
+        json!({"channel":"alerts","message":"reviewed",
+        "delivered":false,"simulated":true,"http_status":200,
+        "target_host":"local-simulator","status":"SIMULATED"})
+    );
+    f.verify(&state, 2);
+}
+
+#[test]
 fn unavailable_kev_keeps_the_action_in_signed_review() {
     // Hold the listener open without sending a response so the client hits its deadline.
     let kev = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -997,6 +1080,7 @@ fn unavailable_kev_keeps_the_action_in_signed_review() {
     f.trigger("x402-quote");
     let pending = f.pending();
     assert_eq!(pending["kev"]["source"], "FailClosed");
+    assert_eq!(pending["kev_health"]["status"], "offline");
     assert_eq!(pending["kev"]["floor"], "T0");
     assert_eq!(pending["kev"]["tier"], "T2");
     assert_eq!(pending["prompt"]["effective_tier"], "T2");

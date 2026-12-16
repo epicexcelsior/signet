@@ -1,6 +1,6 @@
 _refs/
 target/
-*.db
+*.db*
 *.sqlite
 *.sqlite-journal
 *.sqlite-wal
@@ -8,6 +8,14 @@ target/
 .DS_Store
 *.swp
 .env
+.env.*
+!.env.example
+signet-live.env
+signer.json
+secrets/
+*.pem
+*.p12
+*.pfx
 .claude/settings.local.json
 __pycache__/
 *.pyc
@@ -15,3 +23,5 @@ __pycache__/
 *.uf2
 *.key
 HANDOFF.md
+
+studio/

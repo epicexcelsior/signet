@@ -40,6 +40,16 @@ If a part binds, compare the actual opening and component to the model. Correct 
 
 `EXPANSION_PORT=false` leaves the right wall solid; setting it true adds an open-top 13 mm cable bay for the future 1×4 harness. This is a cable outlet, not a removable breakaway membrane or a validated ESP32-C6 module cradle. It carries no present authorization to wire the bridge. The canonical future order is PC11, PB3, 3.3V, GND. PB2 piezo vent position is adjustable; locate the physical piezo beneath it with strain relief.
 
+## Exploded diagram (judge materials)
+
+Mission Control embeds the [interactive WebGL viewer](exploded.html) at `/exploded` (Enclosure). The [static sheet](exploded.svg) and viewer use the separate [Hero v3 model](signet_enclosure_v3_hero.scad) (130 × 154 × 37 mm). The first-print instructions above apply only to `signet_enclosure.scad`. After changing Hero v3, regenerate both outputs before rebuilding Mission Control.
+
+```sh
+python3 cad/make_exploded.py
+```
+
+**COMPILED / SIMULATED.** Hero v3 fit remains **PENDING ON SILICON**. The first-print wafer cannot establish fit for this variant.
+
 ## CLI exports
 
 From the repository root, with OpenSCAD installed:
@@ -49,6 +59,7 @@ openscad -o /tmp/signet_coupon.stl -D 'PART="coupon"' cad/signet_enclosure.scad
 openscad -o /tmp/signet_base.stl -D 'PART="base"' cad/signet_enclosure.scad
 openscad -o /tmp/signet_lid.stl -D 'PART="lid"' cad/signet_enclosure.scad
 openscad -o /tmp/signet_wafer.stl cad/fit_check_wafer.scad
+python3 cad/make_exploded.py # exploded.html (interactive) + exploded.svg (static sheet)
 openscad -o cad/preview_enclosure.png --imgsize=1200,900 --viewall --autocenter cad/signet_enclosure.scad
 openscad -o cad/preview_wafer.png --imgsize=1200,900 --viewall --autocenter cad/fit_check_wafer.scad
 python3 cad/inspect_dabao_step.py

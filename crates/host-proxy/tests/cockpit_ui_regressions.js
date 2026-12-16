@@ -54,6 +54,7 @@ function harness() {
       if (attr[1].startsWith('data-')) node.dataset[attr[1].slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = attr[2];
       else node[attr[1]] = attr[2];
     }
+    if (node.tagName === 'textarea') node.value = html.slice(match.index + match[0].length).split('</textarea>')[0];
     node.disabled = /\bdisabled(?:\s|$)/.test(attrs);
     node.hidden = /\bhidden(?:\s|$)/.test(attrs);
     nodes.push(node);
@@ -267,14 +268,41 @@ function framebuffer() {
   assert.equal(canvas.pixels.size, 0, 'a new server starts its own display');
 }
 
+function kevHealth() {
+  const h = harness();
+  h.open();
+  const badge = h.element('kev-health-badge');
+  const endpoint = 'http://127.0.0.1:8009';
+  let revision = 0;
+  for (const [status, label] of Object.entries({
+    online: 'Online', starting: 'Starting…', offline: 'Offline', unconfigured: 'Local rules',
+  })) {
+    const kev_health = status === 'unconfigured' ? { status, endpoint: null }
+      : { status, endpoint, model: 'kev-latest' };
+    h.emit(snapshot('server-a', ++revision, { kev_health, policy_mode: 'lease_kev' }));
+    assert.equal(badge.textContent, 'Kev: ' + label);
+    assert.equal(badge.dataset.status, status);
+    assert.ok(h.element('kev-radar').textContent.includes(label));
+    if (status === 'online') assert.ok(badge.title.includes('kev-latest · ' + endpoint));
+  }
+  h.emit(snapshot('server-a', ++revision, { policy_mode: 'strict', kev_health: { status: 'online', endpoint } }));
+  assert.equal(badge.textContent, 'Kev: Online');
+  assert.match(h.element('kev-explain').textContent, /Strict policy skips Kev.*Online/);
+  h.emit(snapshot('server-a', ++revision, { kev_health: null }));
+  assert.equal(badge.textContent, 'Kev: Local rules');
+  h.disconnect();
+  assert.equal(badge.textContent, 'Kev: Unknown');
+}
+
 function controls() {
+  kevHealth();
   const h = harness();
   h.open();
   const input = name => h.query('[data-input]').find(button => button.dataset.input === name);
   h.emit(snapshot('server-a', 1));
   assert.equal(input('SetArmed').disabled, false);
   assert.equal(input('PressOk').disabled, true, 'simulator requires a pending prompt');
-  assert.equal(h.query('[data-trigger]').find(button => button.dataset.trigger === 'webhook-send').disabled, true, 'alert remains unavailable without a backend capability');
+  assert.equal(h.query('[data-trigger]').find(button => button.dataset.trigger === 'webhook-send').disabled, false, 'alert can simulate without a configured webhook');
   assert.equal(h.element('tamper').disabled, true, 'tamper probe requires signed evidence');
   const prompt = { challenge_id: 'p1', scroll_pos: 0, total_lines: 2, lines: ['first', 'second'], wheel: '0', effective_tier: 'T3', dial_index: 0 };
   h.emit(snapshot('server-a', 2, { pending: true, prompt }));
@@ -426,17 +454,55 @@ function artifacts() {
   assert.equal(h.element('solana-link').href, undefined, 'unsafe replacement clears previous URL');
 }
 
-async function wiring() {
+async function simulatedAlert() {
   const h = harness();
   h.open();
-  h.emit(snapshot('server-a', 1, { live: { webhook_ready: true } }));
+  const send = h.query('[data-trigger]').find(button => button.dataset.trigger === 'webhook-send');
+  const field = h.element('webhook-message');
+  const live = { webhook_ready: false };
+  h.emit(snapshot('server-a', 1, { live }));
+  assert.match(h.element('alert-mode').textContent, /Simulated.*--live/);
+  assert.equal(field.disabled, false);
+  h.click(send);
+  const request = h.requests.shift();
+  assert.equal(request.url, '/api/trigger/webhook-send');
+  assert.deepEqual(JSON.parse(request.options.body), { message: 'Signet live alert: agent release approved on Dabao' });
+  assert.equal(send.disabled, true);
+  const webhook = { status: 'SIMULATED', simulated: true, delivered: false, message: field.value };
+  request(snapshot('server-a', 2, { live, action: 'webhook-send', webhook }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.element('webhook-status').textContent, 'Simulated');
+  assert.match(h.element('webhook-proof').textContent, /no external delivery.*agent release/s);
+  field.value = '  ';
+  h.click(send);
+  assert.equal(h.requests.length, 0);
+  assert.match(h.element('error').textContent, /Enter an alert/);
+  h.emit(snapshot('server-a', 3, { live, action: 'webhook-send', webhook: { ...webhook, status: 'BLOCKED' } }));
+  assert.equal(h.element('webhook-status').textContent, 'Blocked');
+  assert.equal(h.element('webhook-proof').textContent, 'No alert delivered.');
+  h.disconnect();
+  assert.ok(field.disabled && send.disabled);
+}
+
+async function wiring() {
+  await simulatedAlert();
+  const h = harness();
+  h.open();
+  const live = { webhook_ready: true, webhook_host: 'alerts.example' };
+  h.emit(snapshot('server-a', 1, { live }));
+  assert.equal(h.element('alert-mode').textContent, 'Live → alerts.example');
+  assert.equal(h.element('webhook-message').disabled, false);
   h.element('webhook-message').value = 'Review the release';
   h.click(h.query('[data-trigger]').find(button => button.dataset.trigger === 'webhook-send'));
   const alert = h.requests.shift();
   assert.equal(alert.url, '/api/trigger/webhook-send');
   assert.deepEqual(JSON.parse(alert.options.body), { message: 'Review the release' });
-  alert(snapshot('server-a', 2));
+  alert(snapshot('server-a', 2, { live, action: 'webhook-send', webhook: {
+    status: 'DELIVERED LIVE', delivered: true, http_status: 204, target_host: live.webhook_host, message: 'Review the release',
+  } }));
   await new Promise(resolve => setImmediate(resolve));
+  h.element('webhook-message').value = 'Next draft';
+  assert.equal(h.element('webhook-proof').textContent, 'HTTP 204 · alerts.example\n“Review the release”');
   h.click(h.element('plug-mcp'));
   assert.equal(h.element('mcp-modal').open, true);
   const inventory = h.requests.shift();
@@ -463,9 +529,13 @@ async function wiring() {
 }
 
 const cases = { 'amount-banner': amountBanner, reconnect, 'proof-links': proofLinks, framebuffer, controls, 'trusted-trace': trustedTrace, artifacts, wiring };
-assert.ok(cases[process.argv[2]], 'unknown dashboard regression');
+const selected = process.argv[2];
+if (selected) assert.ok(Object.hasOwn(cases, selected), 'unknown dashboard regression');
+async function run() {
+  for (const name of selected ? [selected] : Object.keys(cases)) await cases[name]();
+}
 const deadline = setTimeout(() => { console.error('Dashboard regression did not complete'); process.exitCode = 1; }, 3000);
-Promise.resolve(cases[process.argv[2]]()).then(
+run().then(
   () => clearTimeout(deadline),
   error => { clearTimeout(deadline); console.error(error); process.exitCode = 1; },
 );

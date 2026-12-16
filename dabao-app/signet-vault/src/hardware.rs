@@ -88,7 +88,7 @@ impl Hardware {
         let stop = encoder::StopSwitch::new();
         #[cfg(feature = "hw-oled")]
         let display = match signet_oled::Ssd1309::init(_tt).and_then(|mut oled| {
-            oled.render_boot()?;
+            oled.render_boot(_tt)?;
             Ok(oled)
         }) {
             Ok(oled) => Some(oled),
